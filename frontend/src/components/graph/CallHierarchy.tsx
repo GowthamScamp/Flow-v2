@@ -22,10 +22,13 @@ function nameOf(node: GraphNodeRef): string {
 export function CallHierarchy({
   workspaceId,
   root,
+  refreshKey = 0,
   onJump,
 }: {
   workspaceId: string;
   root: string;
+  /** Changes when the code did: who calls what may have changed with it. */
+  refreshKey?: number;
   onJump: (node: GraphNodeRef) => void;
 }) {
   const [direction, setDirection] = useState<CallDirection>("incoming");
@@ -75,6 +78,18 @@ export function CallHierarchy({
   useEffect(() => {
     load(root);
   }, [load, root]);
+
+  // The code changed: read every level on screen again. Each keeps what it
+  // shows until its answer is here, and the branches opened stay open.
+  const readAt = useRef(refreshKey);
+  useEffect(() => {
+    if (readAt.current === refreshKey) return;
+    readAt.current = refreshKey;
+    const levels = [...requested.current].map((key) => key.slice(key.indexOf(":") + 1));
+    requested.current = new Set();
+    setError(null);
+    for (const id of levels) load(id);
+  }, [refreshKey, load]);
 
   const toggle = (branch: string, id: string) => {
     const opening = !open.has(branch);

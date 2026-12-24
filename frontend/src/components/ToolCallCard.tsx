@@ -142,7 +142,9 @@ export function ToolCallCard({
                 <TerminalSquare aria-hidden size={12} />
                 {card.status === "running" ? "live output" : "output"}
               </div>
-              <pre className="output" aria-live={card.status === "running" ? "polite" : "off"}>
+              {/* Not a live region: it is one growing text, read again from
+                  the top at every line. The heading above says it is running. */}
+              <pre className="output">
                 {output}
                 {card.status === "running" && <span className="caret">▋</span>}
               </pre>

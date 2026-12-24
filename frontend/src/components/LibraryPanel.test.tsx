@@ -57,7 +57,7 @@ describe("LibraryPanel", () => {
       .mockResolvedValue(undefined as never);
   });
 
-  it("says semantic memory is off before a file is picked, with the way to turn it on", async () => {
+  it("says memory is off before a file is picked, with the way to turn it on", async () => {
     // Off is the fresh-install default; every add then failed with a 409 only
     // after the user had already chosen a file.
     useApp.setState({
@@ -70,9 +70,9 @@ describe("LibraryPanel", () => {
       </ConfirmProvider>,
     );
 
-    expect(await screen.findByText(/needs semantic memory/)).toBeInTheDocument();
+    expect(await screen.findByText(/needs memory, which is switched off/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add documents/i })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: /turn on semantic memory/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Open memory settings" }));
     expect(onOpenSettings).toHaveBeenCalledWith("memory");
     useApp.setState({ bootstrap: null });
   });
@@ -176,7 +176,7 @@ describe("LibraryPanel", () => {
 
   it("reports an upload failure instead of appearing to succeed", async () => {
     vi.mocked(backend.addDocument).mockRejectedValue(
-      new Error("The document library needs semantic memory"),
+      new Error("The document library needs memory"),
     );
     const { container } = show();
     await screen.findByText(/Nothing here yet/);
@@ -185,7 +185,7 @@ describe("LibraryPanel", () => {
       target: { files: [file("notes.md", [104])] },
     });
 
-    expect(await screen.findByRole("status")).toHaveTextContent(/needs semantic memory/);
+    expect(await screen.findByRole("status")).toHaveTextContent(/needs memory/);
   });
 
   it("confirms before deleting, because indexing is not cheap to redo", async () => {

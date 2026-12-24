@@ -7,7 +7,13 @@ import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { ConfirmProvider } from "./ConfirmDialog";
 
 vi.mock("../api/client", () => ({
-  backend: { revertCheckpoint: vi.fn(), rollbackTurn: vi.fn(), previewRollback: vi.fn() },
+  backend: {
+    revertCheckpoint: vi.fn(),
+    rollbackTurn: vi.fn(),
+    previewRollback: vi.fn(),
+    previewUndoRollback: vi.fn(),
+    undoRollback: vi.fn(),
+  },
 }));
 
 function checkpoint(
@@ -210,7 +216,7 @@ describe("CheckpointWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("2 files restored, 1 file removed");
+    expect(dialog).toHaveTextContent("2 files restored, 1 file removed. Removed: new.ts.");
     expect(dialog).not.toHaveTextContent("lost if you roll back");
     expect(backend.rollbackTurn).not.toHaveBeenCalled();
     await confirmDialog(/Cancel/);
@@ -314,6 +320,63 @@ describe("CheckpointWorkspace", () => {
         "Rolled back: 1 file restored, 1 removed, 1 left unchanged (behind a link, or open in another program).",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("undoes a roll back, and leaves alone what was reverted by itself", async () => {
+    vi.mocked(backend.previewRollback).mockResolvedValue({
+      restore: ["one.ts"],
+      remove: [],
+      changed_since: [],
+    });
+    vi.mocked(backend.rollbackTurn).mockResolvedValue({
+      status: "rolled_back",
+      run_id: "run-1",
+      restored: 1,
+      removed: [],
+      undo_commit: "def5678",
+    });
+    vi.mocked(backend.previewUndoRollback).mockResolvedValue({
+      restore: ["one.ts"],
+      remove: ["back.ts"],
+      changed_since: [],
+      left_out: [".env"],
+    });
+    vi.mocked(backend.undoRollback).mockResolvedValue({
+      status: "rollback_undone",
+      run_id: "run-1",
+      restored: 1,
+      removed: ["back.ts"],
+      skipped: [],
+      left_out: [".env"],
+    });
+    show([...snapshotted(), checkpoint("b", "two.ts", "run-1", 2, true)]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
+    let dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Roll back turn/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo roll back" }));
+
+    dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Removed: back.ts.");
+    expect(dialog).toHaveTextContent(
+      "Kept as they are, because the snapshot does not hold them: .env.",
+    );
+    expect(backend.undoRollback).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Undo roll back" }));
+
+    expect(await screen.findByRole("button", { name: "Roll back turn" })).toBeEnabled();
+    const [one, , two] = useSession.getState().artifacts;
+    expect(one.metadata.reverted).toBeFalsy();
+    expect(two.metadata.reverted).toBe(true);
+  });
+
+  it("offers it for a turn rolled back before the session was opened", () => {
+    const [file, turn] = snapshotted();
+    show([file, { ...turn, metadata: { ...turn.metadata, rolled_back_at: 5, undo_commit: "d" } }]);
+
+    expect(screen.getByRole("button", { name: "Undo roll back" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Roll back turn/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reverted" })).toBeDisabled();
   });
 
   it("still reverts a single file on its own", async () => {

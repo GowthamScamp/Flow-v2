@@ -30,6 +30,8 @@ const MAX_ATTACHMENTS = 10;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 /** Mirrors PromptMessage in backend/app/realtime/schemas.py. */
 const MAX_PROMPT_CHARACTERS = 64 * 1024;
+/** Mirrors ResearchControlMessage there: a direction for research under way. */
+const MAX_DIRECTION_CHARACTERS = 1_000;
 const ATTACH_ACCEPT =
   "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*," +
   ".md,.markdown,.txt,.csv,.json,.yaml,.yml,.toml,.ini,.log,.py,.js,.jsx,.ts,.tsx," +
@@ -470,6 +472,15 @@ export function Composer({
       else setAttachmentStatus("The queue is full. Send or remove a queued message first.");
       return;
     }
+    if (busy && mode === "research" && expanded.length > MAX_DIRECTION_CHARACTERS) {
+      // Refused by the server too, after the box has been emptied.
+      setAttachmentStatus(
+        `That is ${expanded.length.toLocaleString()} characters, and research that is running ` +
+          `takes ${MAX_DIRECTION_CHARACTERS.toLocaleString()} at a time. Shorten it, or press ` +
+          "Alt+Enter to send it when this ends.",
+      );
+      return;
+    }
     if (busy && word) {
       // A run keeps the composer open: what is typed steers it. A Work or Code
       // agent reads it at its next step.
@@ -823,6 +834,7 @@ export function Composer({
         <textarea
           ref={inputRef}
           className="composer-input"
+          dir="auto"
           // A combobox while @ completion is possible: assistive technology
           // hears the highlighted option without focus leaving the text.
           role={workspaceId ? "combobox" : undefined}

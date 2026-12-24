@@ -11,7 +11,7 @@ import {
   savedScroll,
   type StartKind,
 } from "../lib/modeMemory";
-import { useSession, type TimelineItem } from "../store/session";
+import { isNotice, useSession, type RetryItem, type TimelineItem } from "../store/session";
 import { addToDraft, useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { useProjects } from "../store/projects";
@@ -716,6 +716,60 @@ function ToolCardWithSources({ card }: { card: Extract<TimelineItem, { kind: "to
 
 const EMPTY_SOURCES: never[] = [];
 
+/** What Continue sends: a plain request, as the user would type it. */
+export const CONTINUE_PROMPT =
+  "Go on from where you stopped. First check what is already done, then finish the rest.";
+
+/**
+ * A turn the user stopped, with the way to carry on: on the last turn only,
+ * where "go on" means this one. Research has its own offer above the composer;
+ * asked as a question, these words would start a run about themselves.
+ */
+function StoppedNotice({ id, message }: { id: string; message: string }) {
+  const sendPrompt = useSession((state) => state.sendPrompt);
+  const canContinue = useSession((state) => {
+    if (state.busy || state.submitting || !state.connected || state.mode === "research")
+      return false;
+    const at = state.timeline.findIndex((entry) => entry.id === id);
+    return at >= 0 && !state.timeline.slice(at + 1).some((entry) => entry.kind === "user");
+  });
+  return (
+    <div className="conversation-notice">
+      <span>{message}</span>
+      {canContinue && (
+        <button type="button" onClick={() => void sendPrompt(CONTINUE_PROMPT)}>
+          Continue
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The provider did not answer: tried again now, or what became of it. */
+function RetryNotice({ item }: { item: RetryItem }) {
+  // Whatever came after it says that the wait is over, and so does the end.
+  const trying = useSession((state) => state.busy && state.timeline.at(-1)?.id === item.id);
+  if (trying) {
+    return (
+      <div className="retry-message" role="status">
+        <span />
+        <strong>
+          The model provider did not answer; retrying ({item.attempt} of {item.maxAttempts})
+        </strong>
+        <code>{item.reason}</code>
+      </div>
+    );
+  }
+  return (
+    <div className="conversation-notice">
+      <span>
+        The model provider did not answer; retried ({item.attempt} of {item.maxAttempts})
+      </span>{" "}
+      <code>{item.reason}</code>
+    </div>
+  );
+}
+
 const ConversationItem = memo(function ConversationItem({ item }: { item: TimelineItem }) {
   let content: React.ReactNode;
   if (item.kind === "user") {
@@ -757,29 +811,31 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
   } else if (item.kind === "turn_report") {
     content = <TurnReportCard item={item} />;
   } else if (item.kind === "retry") {
-    content = (
-      <div className="retry-message" role="status">
-        <span />
-        <strong>
-          The model provider did not answer; retrying ({item.attempt} of {item.maxAttempts})
-        </strong>
-        <code>{item.reason}</code>
-      </div>
-    );
+    content = <RetryNotice item={item} />;
   } else if (item.code === "stopped") {
+    content = <StoppedNotice id={item.id} message={item.message} />;
+  } else if (isNotice(item)) {
     content = <div className="conversation-notice">{item.message}</div>;
   } else {
     const friendly = errorTitle(item.code);
+    const hint = item.hint ?? errorHint(item.code);
     content = (
       <div className="conversation-error" role="alert">
         {friendly && <strong>{friendly}</strong>}
         <span>{item.message}</span>
-        <p>{item.hint ?? errorHint(item.code)}</p>
+        {hint && <p>{hint}</p>}
       </div>
     );
   }
   return <div className={`transcript-item transcript-${item.kind}`}>{content}</div>;
 });
+
+/** Whether the model or its provider is what failed, so that advice about it fits. */
+function aboutProvider(code: string): boolean {
+  return (
+    /^(provider|ollama|model)_/.test(code) || code.includes("upstream") || code === "run_error"
+  );
+}
 
 /** What happened, in words, for the error codes a run can end with. */
 function errorTitle(code: string | undefined): string | null {
@@ -789,6 +845,8 @@ function errorTitle(code: string | undefined): string | null {
   if (code === "run_stuck") return "The run stopped going round in circles";
   if (code === "run_tools_failed") return "The tool calls kept failing";
   if (code === "empty_response") return "The model returned an empty answer";
+  if (code === "model_out_of_memory") return "The model ran out of memory";
+  if (!aboutProvider(code)) return null;
   if (code.includes("rate_limit")) return "The model provider is rate-limiting requests";
   if (code.includes("overloaded")) return "The model provider is overloaded";
   if (code.includes("auth")) return "The model provider rejected the credentials";
@@ -800,15 +858,22 @@ function errorTitle(code: string | undefined): string | null {
   return null;
 }
 
-/** What to do next, when the server did not send a more specific hint. */
-function errorHint(code: string | undefined): string {
-  if (code?.includes("rate_limit") || code?.includes("overloaded")) {
+/**
+ * What to do next, when the server did not send a more specific hint. None for
+ * what is not the provider's doing: testing it fixes no expired request.
+ */
+function errorHint(code: string | undefined): string | null {
+  if (!code || !aboutProvider(code)) return null;
+  if (code === "model_out_of_memory") {
+    return "Close other apps, lower the context size in Settings, or choose a smaller model.";
+  }
+  if (code.includes("rate_limit") || code.includes("overloaded")) {
     return "Wait a moment, then send the message again.";
   }
-  if (code?.includes("auth")) {
+  if (code.includes("auth")) {
     return "Check the provider's API key in Settings → Providers & models.";
   }
-  if (code?.includes("context")) {
+  if (code.includes("context")) {
     return "Start a new task or session, or let Flow summarize older messages and retry.";
   }
   return "Retry the message. If it keeps failing, test the provider in Settings → Providers & models.";

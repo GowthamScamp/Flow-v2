@@ -78,6 +78,23 @@ describe("ProjectList", () => {
     expect(backend.createProject).toHaveBeenCalledWith({ name: "Thesis", origin_mode: "work" });
   });
 
+  it("goes back to the + button when naming a project is given up", async () => {
+    render(<ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />);
+    const plus = screen.getByRole("button", { name: "New project" });
+
+    fireEvent.click(plus);
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "New project name" }), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(plus).toHaveFocus());
+
+    fireEvent.click(plus);
+    const cancel = screen.getByRole("button", { name: "Cancel new project" });
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(plus).toHaveFocus());
+  });
+
   it("folds away, and remembers it, but still shows a search's matches", async () => {
     const { rerender } = render(
       <ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />,

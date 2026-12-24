@@ -77,6 +77,15 @@ describe("TaskCenter polling", () => {
     expect(backend.runs).toHaveBeenCalledTimes(2);
   });
 
+  it("says how many tasks run in the button's name, as its badge shows", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([activeRun]);
+    mount();
+    expect(screen.getByRole("button", { name: "Open Task Center" })).toBeInTheDocument();
+    await advance(0);
+
+    expect(screen.getByRole("button", { name: "Open Task Center, 1 active" })).toBeInTheDocument();
+  });
+
   it("stops entirely while the window is hidden", async () => {
     vi.mocked(backend.runs).mockResolvedValue([activeRun]);
     mount();
@@ -131,7 +140,7 @@ describe("TaskCenter polling", () => {
       </MemoryNavigationProvider>,
     );
     await advance(0);
-    fireEvent.click(screen.getByRole("button", { name: "Open Task Center" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Task Center, 1 active" }));
     await advance(10_000);
 
     expect(backend.sessions).toHaveBeenCalledTimes(1);

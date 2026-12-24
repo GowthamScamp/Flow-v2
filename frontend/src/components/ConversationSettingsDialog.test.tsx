@@ -9,6 +9,9 @@ vi.mock("../api/client", () => ({
     session: vi.fn(async () => ({ id: "s1", mode: "work", title: "Plan", settings: null })),
     projects: vi.fn(async () => []),
     updateSession: vi.fn(async () => ({})),
+    exportSessionMarkdown: vi.fn(async () => "# Plan"),
+    exportSessionJson: vi.fn(async () => ({ format: "flow/1" })),
+    exportSessionDocument: vi.fn(async () => new Blob(["file"], { type: "application/pdf" })),
   },
 }));
 
@@ -55,6 +58,69 @@ describe("ConversationSettingsDialog", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
 
     expect(resumeSession).not.toHaveBeenCalled();
+  });
+
+  describe("export", () => {
+    const saved: { name: string; type: string }[] = [];
+
+    beforeEach(() => {
+      saved.length = 0;
+      vi.mocked(backend.exportSessionDocument).mockClear();
+      let type = "";
+      vi.stubGlobal(
+        "URL",
+        Object.assign(URL, {
+          createObjectURL: vi.fn((blob: Blob) => ((type = blob.type), "blob:x")),
+          revokeObjectURL: vi.fn(),
+        }),
+      );
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        saved.push({ name: this.download, type });
+      });
+    });
+
+    it.each([
+      ["Word", "docx"],
+      ["PDF", "pdf"],
+      ["HTML", "html"],
+    ] as const)("saves the task as %s", async (name, format) => {
+      render(<ConversationSettingsDialog open onOpenChange={vi.fn()} sessionId="s1" />);
+      fireEvent.click(await screen.findByRole("button", { name: `Export ${name}` }));
+
+      await waitFor(() =>
+        expect(saved).toEqual([{ name: `Plan.${format}`, type: "application/pdf" }]),
+      );
+      expect(backend.exportSessionDocument).toHaveBeenLastCalledWith("s1", format);
+    });
+
+    it("still saves Markdown and JSON", async () => {
+      render(<ConversationSettingsDialog open onOpenChange={vi.fn()} sessionId="s1" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Export Markdown" }));
+      await waitFor(() => expect(saved).toHaveLength(1));
+      fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+      await waitFor(() => expect(saved).toHaveLength(2));
+      expect(saved.map((file) => file.name)).toEqual(["Plan.md", "Plan.json"]);
+    });
+
+    it("waits for a file being made, and says why one could not be", async () => {
+      let refuse: (cause: Error) => void = () => undefined;
+      vi.mocked(backend.exportSessionDocument).mockReturnValueOnce(
+        new Promise((_resolve, reject) => (refuse = reject)),
+      );
+      render(<ConversationSettingsDialog open onOpenChange={vi.fn()} sessionId="s1" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Export PDF" }));
+      expect(screen.getByRole("button", { name: "Exporting…" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Export Word" }));
+      expect(backend.exportSessionDocument).toHaveBeenCalledTimes(1);
+
+      await act(async () => refuse(new Error("Export it as Markdown instead.")));
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Export it as Markdown instead.");
+      expect(screen.getByRole("button", { name: "Export PDF" })).toBeInTheDocument();
+      expect(saved).toEqual([]);
+    });
   });
 
   it("calls the task a task", async () => {

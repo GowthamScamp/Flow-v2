@@ -14,9 +14,10 @@ import {
   thinkingOn,
   useConversationModel,
 } from "./conversationModel";
-import { useFollowups } from "./followups";
+import { addToDraft, useComposer } from "./composer";
+import { useFollowups, type QueuedMessage } from "./followups";
 import { useProjects } from "./projects";
-import { useResearchRun } from "./researchRun";
+import { useResearchRun, type ResearchRunView } from "./researchRun";
 import { ACTIVE_RUN_STATUSES } from "./runs";
 import { useApp } from "./app";
 import { isNotFound } from "../lib/apiErrors";
@@ -25,10 +26,12 @@ import type {
   AgentState,
   AttachmentInfo,
   BranchInfo,
+  ErrorEvent,
   ModelStatusEvent,
   NotificationEvent,
   PlanStep,
   RestoredMessage,
+  ResumableResearch,
   RunProgressState,
   ServerEvent,
   Usage,
@@ -47,6 +50,33 @@ export interface UserMessage {
   attachments?: AttachmentInfo[];
   /** The run this prompt started; its answer shows that run's usage. */
   runId?: string;
+  /** Typed while a run worked and read by it: part of the turn above it. */
+  steered?: boolean;
+}
+
+/**
+ * A prompt that was sent and has not started yet. The server may still refuse
+ * it (another session works in the folder), and then nothing may be lost: what
+ * it replaced comes back on screen, and its text and files go back where they
+ * came from.
+ */
+export interface OutgoingPrompt {
+  /** Its bubble in the timeline. */
+  itemId: string;
+  text: string;
+  attachments: AttachmentInfo[];
+  /** What an edit or a regeneration took off the screen. */
+  replaced: TimelineItem[];
+  /** Goes back into the box as the edit of this prompt. */
+  editOf?: number;
+  /** The same question asked again: nothing was typed. */
+  regenerated?: boolean;
+  /** Came from the queue, and goes back to the front of it. */
+  queued?: QueuedMessage;
+  /** The research shown before this prompt cleared it. */
+  research?: { run: ResearchRunView; resumable: ResumableResearch | null };
+  /** Another window's run started meanwhile: it goes on when this is refused. */
+  overtaken?: boolean;
 }
 
 /** Options for a prompt beyond its text. */
@@ -154,13 +184,20 @@ export type TimelineItem =
   | VerificationItem
   | TurnReportItem;
 
+/** Recorded in the transcript as something that happened, not as a failure. */
+const NOTICE_CODES: ReadonlySet<string | undefined> = new Set(["stopped", "approval_expired"]);
+
+export function isNotice(item: TimelineItem): boolean {
+  return item.kind === "error" && NOTICE_CODES.has(item.code);
+}
+
 /**
  * An error worth surfacing as a problem. A stop the user asked for is recorded
  * in the transcript too, but counting it opened the runtime panel and raised
  * an alert badge on Trace every time someone pressed Stop.
  */
 export function isProblem(item: TimelineItem): item is ErrorItem {
-  return item.kind === "error" && item.code !== "stopped";
+  return item.kind === "error" && !isNotice(item);
 }
 
 export interface PendingApproval {
@@ -384,6 +421,8 @@ export interface SessionState {
   projectId: string | null;
   /** A conversation moved into or out of a project; keeps `projectId` in step. */
   noteProjectOf: (sessionId: string, projectId: string | null) => void;
+  /** A conversation was renamed from a list; keeps `sessionTitle` in step. */
+  noteTitleOf: (sessionId: string, title: string) => void;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
   answerApproval: (
     approved: boolean,
@@ -415,6 +454,8 @@ export interface SessionState {
   createdSessionId: string | null;
   /** Messages sent to steer the run that the server has not yet confirmed. */
   pendingSteers: string[];
+  /** The prompt just sent, until the server says that it started. */
+  outgoing: OutgoingPrompt | null;
   /** How the last run ended, which decides whether queued messages go next. */
   lastTurnOutcome: TurnOutcome | null;
   /** Research: continue an interrupted run. */
@@ -589,18 +630,67 @@ function userItem(text: string, attachments: AttachmentInfo[], branch?: BranchIn
   };
 }
 
+/**
+ * Whether this error, before the prompt just sent has started, means that the
+ * server did not take it. It then stored nothing, and starts no run for it.
+ */
+function refusesPrompt(ev: ErrorEvent): boolean {
+  return (
+    ev.retryable === false ||
+    ev.code === "workspace_busy" ||
+    ev.code === "session_busy" ||
+    ev.code === "invalid_message" ||
+    ev.code === "run_persistence_unavailable"
+  );
+}
+
+/** The transcript as it was before a prompt that was refused. */
+function withoutRefused(timeline: TimelineItem[], refused: OutgoingPrompt): TimelineItem[] {
+  const at = timeline.findIndex((item) => item.id === refused.itemId);
+  if (at < 0) return timeline;
+  return [...timeline.slice(0, at), ...refused.replaced, ...timeline.slice(at + 1)];
+}
+
 /** The transcript before the prompt with this seq: what an edit replaces. */
 function truncateAtPrompt(timeline: TimelineItem[], seq: number): TimelineItem[] {
   const index = timeline.findIndex((item) => item.kind === "user" && item.seq === seq);
   return index < 0 ? timeline : timeline.slice(0, index);
 }
 
-function lastPrompt(timeline: TimelineItem[]): UserMessage | null {
-  for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    const item = timeline[index];
-    if (item.kind === "user") return item;
+/** Prompts that have no stored place yet take the one the server has for them. */
+function withStoredPlaces(timeline: TimelineItem[], history: RestoredMessage[]): TimelineItem[] {
+  const stored = history.filter((message) => message.role === "user" && message.seq !== undefined);
+  const known = new Set(timeline.map((item) => (item.kind === "user" ? item.seq : undefined)));
+  const next = [...timeline];
+  // From the newest back, in step: the same words may have been sent before.
+  for (let index = next.length - 1; index >= 0; index -= 1) {
+    const item = next[index];
+    if (item.kind !== "user") continue;
+    let match = stored.pop();
+    while (match && match.content !== item.text) match = stored.pop();
+    if (!match) break;
+    if (item.seq !== undefined) continue;
+    // Another question's place: this one, in the same words, was not stored.
+    if (known.has(match.seq)) break;
+    next[index] = {
+      ...item,
+      seq: match.seq,
+      ...(match.branch ? { branch: match.branch } : {}),
+      ...(match.attachments?.length ? { attachments: match.attachments } : {}),
+      ...(match.run_id ? { runId: match.run_id } : {}),
+    };
   }
-  return null;
+  return next;
+}
+
+/** Where the turn on screen starts: at its prompt, not at what steered it. */
+function turnStart(timeline: TimelineItem[]): number {
+  let index = timeline.length - 1;
+  for (; index >= 0; index -= 1) {
+    const item = timeline[index];
+    if (item.kind === "user" && !item.steered) break;
+  }
+  return index;
 }
 
 /** How long the server may take to store a finished turn before it is asked. */
@@ -632,6 +722,12 @@ export const useSession = create<SessionState>((set, get) => {
   let textDeltaFrame: number | null = null;
   let reasoningDeltaBuffer = "";
   let reasoningDeltaFrame: number | null = null;
+  /**
+   * What was sent to the running research and not confirmed: a direction, or
+   * null for "write now". Once it writes it takes neither, so the ones refused
+   * are always the last ones sent.
+   */
+  let researchSent: (string | null)[] = [];
 
   function flushTextDeltas(): void {
     // Reasoning is flushed first so the two streams cannot be reordered: an
@@ -672,6 +768,7 @@ export const useSession = create<SessionState>((set, get) => {
     settleAbandonedOpen();
     socket?.close();
     socket = null;
+    researchSent = [];
     resetTextDeltas();
   }
 
@@ -679,6 +776,41 @@ export const useSession = create<SessionState>((set, get) => {
     const abandon = abandonPendingOpen;
     abandonPendingOpen = null;
     abandon?.();
+  }
+
+  /**
+   * A message the run could not take any more runs next, as its own prompt,
+   * instead of being lost to an error. False when the queue is full: it is back
+   * in the box, and the error says why.
+   */
+  function queueInstead(text: string): boolean {
+    const { sessionId } = get();
+    if (!sessionId) return false;
+    if (useFollowups.getState().enqueue(sessionId, text)) return true;
+    addToDraft(`session:${sessionId}`, text);
+    return false;
+  }
+
+  /** A refused prompt's text and files, back where they came from. */
+  function putBack(refused: OutgoingPrompt): void {
+    if (refused.research) useResearchRun.setState(refused.research);
+    const { sessionId } = get();
+    // An edit goes back through `editing`, with what was on screen (reduce).
+    if (!sessionId || refused.editOf !== undefined || refused.regenerated) return;
+    if (refused.queued) {
+      useFollowups.getState().putBack(sessionId, refused.queued);
+      useFollowups.getState().setPaused(sessionId, true);
+      return;
+    }
+    const context = `session:${sessionId}`;
+    addToDraft(context, refused.text);
+    useComposer.getState().setFiles(context, (files) => [...refused.attachments, ...files]);
+  }
+
+  /** Research as it is on screen, before a new prompt clears it. */
+  function shownResearch(): OutgoingPrompt["research"] {
+    const { run, resumable } = useResearchRun.getState();
+    return { run, resumable };
   }
 
   function handleEvent(ev: ServerEvent): void {
@@ -727,6 +859,12 @@ export const useSession = create<SessionState>((set, get) => {
       ) {
         research.startRun(get().sessionId);
       }
+      if (ev.kind === "steer" || ev.kind === "write_now") {
+        const taken = ev.kind === "steer" ? String(ev.data.text ?? "") : null;
+        // The server tidies the spaces of a direction before it repeats it.
+        const at = researchSent.findIndex((sent) => (sent?.replace(/\s+/g, " ") ?? null) === taken);
+        if (at >= 0) researchSent.splice(at, 1);
+      }
       useResearchRun.getState().apply(ev.kind, ev.data);
       return;
     }
@@ -741,9 +879,15 @@ export const useSession = create<SessionState>((set, get) => {
       // A message sent to steer the run reached it too late to be read: it
       // runs next, as its own prompt, instead of being lost to an error.
       const [text, ...rest] = get().pendingSteers;
-      const sessionId = get().sessionId;
-      set({ pendingSteers: rest });
-      if (sessionId && useFollowups.getState().enqueue(sessionId, text)) return;
+      // The prompt before it was taken: it is what the server is busy with.
+      set({ pendingSteers: rest, outgoing: null });
+      if (queueInstead(text)) return;
+    } else if (ev.type === "error" && ev.code === "research_not_running") {
+      const text = researchSent.pop();
+      if (text && queueInstead(text)) return;
+    } else if (ev.type === "error" && refusesPrompt(ev)) {
+      const { outgoing } = get();
+      if (outgoing) putBack(outgoing);
     }
     set((s) => reduce(s, ev));
     if (
@@ -758,40 +902,26 @@ export const useSession = create<SessionState>((set, get) => {
       runQueuedFollowUp();
       const generation = connectionGeneration;
       window.setTimeout(() => {
-        if (generation === connectionGeneration) void adoptStoredPrompt();
+        if (generation === connectionGeneration) void adoptStoredPrompts();
       }, STORED_PROMPT_WAIT_MS);
     }
   }
 
   /**
-   * Give the last question its stored place, which Edit, Regenerate and Rewind
-   * need. The server tells the window that sent it; one that came back while
-   * the run was going never hears, and those buttons stayed missing.
+   * Give the questions of the last turn their stored places, which Edit,
+   * Regenerate and Rewind need. The server tells the window that sent one; one
+   * that came back while the run was going never hears, and of a run that was
+   * steered it names only the newest message: those buttons stayed missing.
    */
-  async function adoptStoredPrompt(): Promise<void> {
+  async function adoptStoredPrompts(): Promise<void> {
     const generation = connectionGeneration;
-    const { sessionId, busy } = get();
-    const asked = lastPrompt(get().timeline);
-    if (!sessionId || busy || !asked || asked.seq !== undefined) return;
+    const { sessionId, busy, timeline } = get();
+    const placed = (item: TimelineItem) => item.kind !== "user" || item.seq !== undefined;
+    if (!sessionId || busy || timeline.every(placed)) return;
     try {
       const { history } = await backend.transcript(sessionId);
       if (generation !== connectionGeneration) return;
-      const stored = history.filter((message) => message.role === "user").at(-1);
-      if (stored?.seq === undefined || stored.content !== asked.text) return;
-      const { seq, branch, attachments, run_id: runId } = stored;
-      set((state) => ({
-        timeline: state.timeline.map((item) =>
-          item.id === asked.id && item.kind === "user"
-            ? {
-                ...item,
-                seq,
-                ...(branch ? { branch } : {}),
-                ...(attachments?.length ? { attachments } : {}),
-                ...(runId ? { runId } : {}),
-              }
-            : item,
-        ),
-      }));
+      set((state) => ({ timeline: withStoredPlaces(state.timeline, history) }));
     } catch {
       // Only those buttons wait; opening the task again brings them back.
     }
@@ -1044,15 +1174,24 @@ export const useSession = create<SessionState>((set, get) => {
             if (pendingInitialPrompt !== undefined) {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
-              if (mode === "research") useResearchRun.getState().startRun(get().sessionId);
+              const research = mode === "research" ? shownResearch() : undefined;
+              if (research) useResearchRun.getState().startRun(get().sessionId);
               const sent = nextSocket.send(
                 promptMessage(prompt, initialAttachments, undefined, mode),
               );
               if (sent) {
+                const item = userItem(prompt, initialAttachments);
                 set((state) => ({
                   busy: true,
                   stopping: false,
-                  timeline: [...state.timeline, userItem(prompt, initialAttachments)],
+                  timeline: [...state.timeline, item],
+                  outgoing: {
+                    itemId: item.id,
+                    text: prompt,
+                    attachments: initialAttachments,
+                    replaced: [],
+                    research,
+                  },
                 }));
               }
               finishOpen(sent);
@@ -1266,21 +1405,35 @@ export const useSession = create<SessionState>((set, get) => {
         const mode = get().mode;
         const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom, mode));
         if (!ok) return false;
-        if (mode === "research") useResearchRun.getState().startRun(get().sessionId);
+        const research = mode === "research" ? shownResearch() : undefined;
+        if (research) useResearchRun.getState().startRun(get().sessionId);
+        researchSent = [];
         set((s) => {
           const base =
             branchFrom === undefined ? s.timeline : truncateAtPrompt(s.timeline, branchFrom);
           const edited = s.timeline.find(
             (item): item is UserMessage => item.kind === "user" && item.seq === branchFrom,
           );
+          const item = userItem(trimmed, attachments, edited ? nextBranch(edited) : undefined);
           return {
             busy: true,
             stopping: false,
             editing: null,
-            timeline: [
-              ...base,
-              userItem(trimmed, attachments, edited ? nextBranch(edited) : undefined),
-            ],
+            // Of the run before: whatever it did not read, it said so itself.
+            pendingSteers: [],
+            timeline: [...base, item],
+            outgoing: {
+              itemId: item.id,
+              text: trimmed,
+              attachments,
+              replaced: s.timeline.slice(base.length),
+              ...(branchFrom === undefined
+                ? {}
+                : s.editing?.seq === branchFrom
+                  ? { editOf: branchFrom }
+                  : { regenerated: true }),
+              research,
+            },
           };
         });
         return true;
@@ -1308,10 +1461,15 @@ export const useSession = create<SessionState>((set, get) => {
     sessionTitle: null,
     projectId: null,
     pendingSteers: [],
+    outgoing: null,
     lastTurnOutcome: null,
 
     noteProjectOf: (sessionId, projectId) => {
       if (get().sessionId === sessionId) set({ projectId });
+    },
+
+    noteTitleOf: (sessionId, title) => {
+      if (get().sessionId === sessionId) set({ sessionTitle: title });
     },
 
     startEdit: (seq) => {
@@ -1389,21 +1547,28 @@ export const useSession = create<SessionState>((set, get) => {
           sessionId: created.id,
           createdSessionId: created.id,
           projectId: created.project_id ?? null,
+          // A task made a moment ago has nothing to restore.
+          historyLoaded: true,
         });
+        // Its first message is still being written: without a connection the
+        // window said "Connecting…" and offered to retry until it was sent.
+        void openSocket(get().mode, get().demo, created.id);
         return created.id;
       } catch {
         return null;
       }
     },
 
+    // Only once the answer went out: the dialog closes for good on these, and
+    // while disconnected it left the run waiting for an answer nobody could give.
     approveRemainingWrites: () => {
-      set({ autoApproveWrites: true });
       get().answerApproval(true);
+      if (!get().approval) set({ autoApproveWrites: true });
     },
 
     approveRemainingWeb: () => {
-      set({ autoApproveWeb: true });
       get().answerApproval(true);
+      if (!get().approval) set({ autoApproveWeb: true });
     },
 
     answerApproval: (approved, editedContent, rememberSession, options) => {
@@ -1440,11 +1605,16 @@ export const useSession = create<SessionState>((set, get) => {
     steerResearch: (text) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
-      return Boolean(socket?.send({ type: "research_control", action: "steer", text: trimmed }));
+      const sent = socket?.send({ type: "research_control", action: "steer", text: trimmed });
+      if (sent) researchSent.push(trimmed);
+      return Boolean(sent);
     },
 
-    writeNowResearch: () =>
-      Boolean(socket?.send({ type: "research_control", action: "write_now" })),
+    writeNowResearch: () => {
+      const sent = socket?.send({ type: "research_control", action: "write_now" });
+      if (sent) researchSent.push(null);
+      return Boolean(sent);
+    },
 
     steerAgent: (text) => {
       const trimmed = text.trim();
@@ -1467,8 +1637,14 @@ export const useSession = create<SessionState>((set, get) => {
         // Kept, in its place, for the user to send when they are ready.
         followups.putBack(sessionId, next);
         followups.setPaused(sessionId, true);
+        return false;
       }
-      return sent;
+      set((state) =>
+        state.outgoing?.text === next.text && state.sessionId === sessionId
+          ? { outgoing: { ...state.outgoing, queued: next } }
+          : {},
+      );
+      return true;
     },
 
     resumeResearch: (runId) => {
@@ -1534,6 +1710,7 @@ const FRESH = {
   sessionTitle: null as string | null,
   projectId: null as string | null,
   pendingSteers: [] as string[],
+  outgoing: null as OutgoingPrompt | null,
   lastTurnOutcome: null as TurnOutcome | null,
 };
 
@@ -1591,8 +1768,12 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
 
     case "verification": {
       // "running" then "passed"/"failed" for the same round update one card.
+      // Rounds start at 1 again every turn: an earlier turn's card is not it.
       const tl = finalizeStreaming(s);
-      const index = tl.findIndex((item) => item.kind === "verification" && item.round === ev.round);
+      const start = turnStart(tl);
+      const index = tl.findIndex(
+        (item, at) => at > start && item.kind === "verification" && item.round === ev.round,
+      );
       const card: VerificationItem = {
         kind: "verification",
         id: index >= 0 ? tl[index].id : nextId(),
@@ -1657,7 +1838,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       const index = s.pendingSteers.indexOf(ev.text);
       return {
         pendingSteers: index < 0 ? s.pendingSteers : s.pendingSteers.filter((_, i) => i !== index),
-        timeline: [...s.timeline, { kind: "user", id: nextId(), text: ev.text }],
+        timeline: [...s.timeline, { kind: "user", id: nextId(), text: ev.text, steered: true }],
       };
     }
 
@@ -1668,6 +1849,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       const steered = s.pendingSteers.indexOf(ev.text);
       return {
         ...(steered < 0 ? {} : { pendingSteers: s.pendingSteers.filter((_, i) => i !== steered) }),
+        // It started, or another window's run did and this one's answer is to come.
+        outgoing:
+          s.outgoing && s.outgoing.text !== ev.text ? { ...s.outgoing, overtaken: true } : null,
         busy: true,
         stopping: false,
         modelStatus: null,
@@ -1921,7 +2105,11 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     case "approval_expired":
       return {
         approval: s.approval?.id === ev.id ? null : s.approval,
-        timeline: [...s.timeline, { kind: "error", id: nextId(), message: ev.message }],
+        // Nothing went wrong: nobody answered in time.
+        timeline: [
+          ...s.timeline,
+          { kind: "error", id: nextId(), message: ev.message, code: "approval_expired" },
+        ],
       };
 
     case "retry": {
@@ -1942,29 +2130,49 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     }
 
     case "error": {
+      const refused = refusesPrompt(ev) ? s.outgoing : null;
       // Refused for another conversation's run: this one never started, so nothing
       // further will end the turn, whatever the person may try again later.
       const terminal =
-        ev.retryable === false || ev.code === "workspace_busy"
+        (ev.retryable === false || ev.code === "workspace_busy" || refused) && !refused?.overtaken
           ? { busy: false, stopping: false, agentState: "idle" as AgentState }
           : {};
+      const restored: Partial<SessionState> = refused
+        ? {
+            outgoing: null,
+            // Nothing ran, so nothing completed: the queue waits for the user.
+            lastTurnOutcome: "failed",
+            timeline: withoutRefused(s.timeline, refused),
+            ...(refused.editOf === undefined
+              ? {}
+              : {
+                  editing: {
+                    seq: refused.editOf,
+                    text: refused.text,
+                    attachments: refused.attachments,
+                  },
+                }),
+          }
+        : {};
+      const timeline = restored.timeline ?? s.timeline;
       // A duplicate only within this turn. Matching the whole conversation hid
       // the same failure under every later prompt that hit it (B-079).
-      let turnStart = s.timeline.length - 1;
-      while (turnStart >= 0 && s.timeline[turnStart].kind !== "user") turnStart -= 1;
+      let asked = timeline.length - 1;
+      while (asked >= 0 && timeline[asked].kind !== "user") asked -= 1;
       if (
-        s.timeline
-          .slice(turnStart + 1)
+        timeline
+          .slice(asked + 1)
           .some(
             (item) => item.kind === "error" && item.message === ev.message && item.code === ev.code,
           )
       ) {
-        return terminal;
+        return { ...terminal, ...restored };
       }
       return {
         ...terminal,
+        ...restored,
         timeline: [
-          ...s.timeline,
+          ...timeline,
           { kind: "error", id: nextId(), message: ev.message, code: ev.code, hint: ev.hint },
         ],
       };
@@ -1986,7 +2194,13 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         (item) => (item.kind === "assistant" || item.kind === "thinking") && item.streaming,
       );
       if (!s.busy && !s.stopping && !hasStreamingContent)
-        return { approval: null, autoApproveWrites: false, autoApproveWeb: false, usingApp: null };
+        return {
+          approval: null,
+          autoApproveWrites: false,
+          autoApproveWeb: false,
+          usingApp: null,
+          outgoing: null,
+        };
       const timeline = finalizeStreaming(
         s,
         ev.stopped
@@ -1994,6 +2208,11 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           : ev.status === "failed"
             ? (ev.error_code ?? "run_failed")
             : undefined,
+        // A step with no result by now never gets one: it reopens as failed.
+      ).map((item) =>
+        item.kind === "tool" && item.status === "running"
+          ? { ...item, status: "error" as const }
+          : item,
       );
       if (ev.stopped) {
         // Coded so the transcript can show it as the user's own action rather
@@ -2011,6 +2230,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         approval: null,
         // Nothing uses an app once the turn is over, whatever frame was lost.
         usingApp: null,
+        outgoing: null,
         // "Approve the rest of this turn" ends with the turn. Carrying it over
         // would silently turn one considered decision into a standing grant.
         autoApproveWrites: false,

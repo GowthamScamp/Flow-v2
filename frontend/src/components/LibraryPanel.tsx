@@ -33,7 +33,7 @@ export function LibraryPanel({
 }: {
   onOpenSettings?: (section: string) => void;
 } = {}) {
-  // Semantic memory is off on a fresh install, and every add then failed with
+  // Memory is off on a fresh install, and every add then failed with
   // a 409 telling the user to go and switch it on -- after they had already
   // picked a file. Say so before they try, with the way there.
   const memoryEnabled = useApp((state) => state.bootstrap?.settings.memory.enabled ?? true);
@@ -160,12 +160,12 @@ export function LibraryPanel({
       {!memoryEnabled && (
         <div className="library-disabled" role="status">
           <p>
-            The library needs semantic memory, which is switched off. Once it is on, documents you
-            add are searchable from any task.
+            The library needs memory, which is switched off. Once it is on, documents you add are
+            searchable from any task.
           </p>
           {onOpenSettings && (
             <button type="button" onClick={() => onOpenSettings("memory")}>
-              Turn on semantic memory
+              Open memory settings
             </button>
           )}
         </div>

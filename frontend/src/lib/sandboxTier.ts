@@ -24,7 +24,8 @@ export function sandboxTier(name: string | null | undefined): SandboxTier | null
     return {
       label: "Commands off",
       tone: "off",
-      detail: "This folder does not run commands. Change that in Settings > Workspaces.",
+      detail:
+        "This folder does not run commands. Change that in Settings → Permissions & sandbox → “Where commands run”.",
     };
   }
   if (name === "trusted-host" || name === "local") {

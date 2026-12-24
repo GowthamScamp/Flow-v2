@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LogIn, LogOut, Mail } from "lucide-react";
 import { backend } from "../../api/client";
 import type { Connector, ConnectorUpdateInput } from "../../api/types";
@@ -81,6 +81,7 @@ export function ConnectorCard({
   const [busy, setBusy] = useState<Busy>("idle");
   const [status, setStatus] = useState("");
   const [clientId, setClientId] = useState(connector.client_id ?? "");
+  const attempt = useRef(0);
 
   async function update(value: ConnectorUpdateInput, saved = "") {
     setBusy("saving");
@@ -96,16 +97,21 @@ export function ConnectorCard({
   }
 
   async function signIn() {
+    // Started again, only the newest sign-in's answer counts: Flow ended the
+    // one before it.
+    const mine = ++attempt.current;
     setBusy("signing-in");
     setStatus("");
     try {
       const result = await backend.signInConnector(connector.id);
+      if (mine !== attempt.current) return;
       onChanged(result.connector);
       setStatus(result.ok ? result.message : result.message || "Signing in did not finish.");
     } catch (cause) {
+      if (mine !== attempt.current) return;
       setStatus(`Signing in did not finish: ${errorText(cause)}`);
     } finally {
-      setBusy("idle");
+      if (mine === attempt.current) setBusy("idle");
     }
   }
 
@@ -224,11 +230,11 @@ export function ConnectorCard({
           <button
             type="button"
             className="primary-action"
-            disabled={disabled || connector.state === "needs_setup"}
+            disabled={busy === "saving" || connector.state === "needs_setup"}
             onClick={() => void signIn()}
           >
             <LogIn aria-hidden size={13} />
-            Sign in
+            {busy === "signing-in" ? "Start again" : "Sign in"}
           </button>
         )}
       </div>

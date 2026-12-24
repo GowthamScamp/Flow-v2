@@ -114,6 +114,18 @@ export function GraphPanel({
     void refresh();
   }, [refresh, liveState]);
 
+  // And after edits: the counts and the overview are the graph's as it is now.
+  // The agent writes files in bursts, so once they pause, like the map.
+  const askedAt = useRef(version);
+  useEffect(() => {
+    if (askedAt.current === version) return;
+    const timer = window.setTimeout(() => {
+      askedAt.current = version;
+      void refresh();
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [version, refresh]);
+
   const building = status?.state === "building" || status?.state === "idle";
   useEffect(() => {
     if (!building) return;

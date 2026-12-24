@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FolderClosed, Plus, X } from "lucide-react";
 import { appModeOf, type AppMode } from "../lib/modeMemory";
 import { matchesProject, PROJECT_MODE_LABEL, useProjects } from "../store/projects";
+import { useFocusOnceDrawn } from "./rowFocus";
 import { Tip } from "./Tip";
 import { Skeleton } from "./ui/StateViews";
 
@@ -63,6 +64,8 @@ export function ProjectList({
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const focusOnceDrawn = useFocusOnceDrawn();
 
   useEffect(() => {
     if (projects === null) void load();
@@ -80,14 +83,20 @@ export function ProjectList({
     });
   }
 
+  /** Close the name field, and go back to the button that opened it. */
+  function endNaming() {
+    setNaming(false);
+    setName("");
+    focusOnceDrawn(() => newButton.current);
+  }
+
   async function submit() {
     if (!name.trim() || creating) return;
     setCreating(true);
     const project = await create(name, mode);
     setCreating(false);
     if (!project) return;
-    setName("");
-    setNaming(false);
+    endNaming();
     onOpenProject(project.id);
   }
 
@@ -109,6 +118,7 @@ export function ProjectList({
         </button>
         <Tip label="New project">
           <button
+            ref={newButton}
             type="button"
             className="icon-button"
             aria-label="New project"
@@ -143,8 +153,7 @@ export function ProjectList({
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    setNaming(false);
-                    setName("");
+                    endNaming();
                   }
                 }}
               />
@@ -159,10 +168,7 @@ export function ProjectList({
                 type="button"
                 className="icon-button"
                 aria-label="Cancel new project"
-                onClick={() => {
-                  setNaming(false);
-                  setName("");
-                }}
+                onClick={endNaming}
               >
                 <X aria-hidden size={13} />
               </button>

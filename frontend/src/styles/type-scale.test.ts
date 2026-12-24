@@ -47,6 +47,18 @@ describe("type scale", () => {
     }
   });
 
+  it("sizes the report card's downloads like its title", () => {
+    // With no size of their own they took the message text's 15px, larger than
+    // the title and Open beside them.
+    const chat = readFileSync(join(process.cwd(), "src", "styles", "chat.css"), "utf8");
+
+    for (const part of ["-title", "-downloads button"]) {
+      expect(chat).toMatch(
+        new RegExp(`\\.report-card${part} \\{[^}]*font-size:\\s*var\\(--text-sm\\)`),
+      );
+    }
+  });
+
   it("sizes the new-task greeting through the display step", () => {
     // The opening page is gone (2026-12-20); a new task's greeting is the one
     // display-size line in the product, and it scales with the font setting.

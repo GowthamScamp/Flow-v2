@@ -60,6 +60,7 @@
 .settings-drawer-head h2 {
   margin: 0;
   font-size: var(--text-lg);
+  font-weight: 650;
 }
 
 .settings-drawer > .settings-layout {
@@ -163,6 +164,7 @@
 .settings-content > header h2 {
   margin: 0;
   font-size: var(--text-2xl);
+  font-weight: 650;
   letter-spacing: -0.025em;
 }
 
@@ -204,9 +206,14 @@
   gap: var(--flow-space-3);
 }
 
+.permission-card-head > div {
+  min-width: 0;
+}
+
 .permission-card-head strong,
 .permission-card-head small {
   display: block;
+  overflow-wrap: anywhere;
 }
 
 .permission-card-head small,
@@ -297,6 +304,8 @@
 .settings-card-main code {
   margin-top: 3px;
   font-size: var(--text-sm);
+  /* A folder's path has nowhere to break, and ran out of its card. */
+  overflow-wrap: anywhere;
 }
 
 /* Card descriptions are explanations and errors, so they wrap: a one-line
@@ -451,6 +460,22 @@
   justify-content: space-between;
   gap: var(--flow-space-4);
   margin-bottom: var(--flow-space-1);
+}
+
+/* What sits at the heading's right keeps to its own size and leaves the room
+   to the text. */
+.settings-subsection-heading > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.settings-subsection-heading > .toggle-row {
+  min-height: 0;
+  flex: none;
+  grid-template-columns: auto auto;
+  gap: var(--flow-space-1);
+  border-bottom: 0;
+  padding: 0;
 }
 
 .settings-subsection-heading strong {
@@ -761,6 +786,8 @@
   color: var(--text-faint);
   font-size: var(--text-sm);
   line-height: var(--leading-snug);
+  /* It can name a folder, whose path has nowhere to break. */
+  overflow-wrap: anywhere;
 }
 
 .settings-hint code {

@@ -92,6 +92,21 @@ test("with update checks off nothing is ever asked", (t) => {
   t.mock.timers.tick(7 * 24 * 60 * 60 * 1000);
 });
 
+test("the portable version never loads the updater, which would run Setup", () => {
+  const logged = [];
+  assert.equal(
+    startUpdateChecks({
+      isPackaged: true,
+      env: { PORTABLE_EXECUTABLE_FILE: "D:/Flow-portable.exe" },
+      log: (...parts) => logged.push(parts.join(" ")),
+      feedOf: () => ({ kind: "file" }),
+      load: () => assert.fail("the updater was loaded"),
+    }),
+    false,
+  );
+  assert.match(logged[0], /portable/);
+});
+
 test("an explicit feed must be https", () => {
   assert.deepEqual(
     updateFeed({

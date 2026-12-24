@@ -541,6 +541,26 @@ describe("Composer", () => {
     });
   });
 
+  it("keeps a direction that is too long for research under way, and says so", () => {
+    const steerResearch = vi.fn(() => true);
+    useSession.setState({ busy: true, mode: "research", sessionId: "r-1", steerResearch });
+    render(<Composer />);
+    const input = screen.getByLabelText("Message");
+    const long = "x".repeat(1_001);
+    fireEvent.change(input, { target: { value: long } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(steerResearch).not.toHaveBeenCalled();
+    expect(input).toHaveValue(long);
+    expect(screen.getByText(/1,001 characters.*takes 1,000 at a time/)).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "x".repeat(1_000) } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(steerResearch).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue("");
+    useSession.setState({ busy: false, mode: "coding" });
+  });
+
   it("offers no coding shortcuts in a Work task and sends a slash verbatim", () => {
     // One command list for every mode offered `/test` in a chat that has no
     // workspace, and expanded it into instructions the model could not follow.
@@ -1121,6 +1141,31 @@ describe("Composer attachments", () => {
     await waitFor(() => expect(box).toHaveValue("My next question"));
     expect(sendPrompt).toHaveBeenCalledWith("Old prompt", { attachments: [], branchFrom: 3 });
     expect(screen.getByText("notes.md")).toBeInTheDocument();
+  });
+
+  it("shows a refused edit again as the edit it was, over what was in the box", async () => {
+    render(<Composer />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "My next question" } });
+    act(() => useSession.setState({ editing: { seq: 3, text: "Old prompt", attachments: [] } }));
+    fireEvent.change(box, { target: { value: "Old prompt, improved" } });
+    sendPrompt.mockImplementationOnce(async () => {
+      useSession.setState({ editing: null });
+      return true;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send edit" }));
+    await waitFor(() => expect(box).toHaveValue("My next question"));
+
+    // The server refused it (store/session.ts, "error").
+    act(() =>
+      useSession.setState({
+        editing: { seq: 3, text: "Old prompt, improved", attachments: [] },
+      }),
+    );
+
+    expect(box).toHaveValue("Old prompt, improved");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(box).toHaveValue("My next question");
   });
 
   it("puts back what was in the box when an edit is cancelled or left", () => {

@@ -21,6 +21,7 @@ vi.mock("../api/client", () => ({
 }));
 
 import { useApp } from "./app";
+import { useComposer } from "./composer";
 import { useConversationModel } from "./conversationModel";
 import { useFollowups } from "./followups";
 import { useResearchRun } from "./researchRun";
@@ -376,6 +377,52 @@ describe("session transport coordination", () => {
     expect(useSession.getState().submitting).toBe(false);
   });
 
+  it("connects a task that a first file created, before any message is sent", async () => {
+    // It said "Connecting…" and "Restoring the history…" until the first send.
+    useSession.getState().startConversation("coding");
+    useSession.getState().setTransportEnabled(true);
+
+    expect(await useSession.getState().ensureSession()).toBe("new-session");
+    expect(useSession.getState().historyLoaded).toBe(true);
+    await waitForSockets(1);
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    ws.message({ ...ready(), session_id: "new-session" });
+    expect(useSession.getState().connected).toBe(true);
+
+    await useSession.getState().sendPrompt("Read this file");
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(ws.sent.map((value) => JSON.parse(value).text)).toEqual(["Read this file"]);
+  });
+
+  it("does not approve the rest of a turn with an answer that was not sent", async () => {
+    useSession.getState().connect("coding", "session-1");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message(ready());
+    const ask = (id: string, kind: string) =>
+      envelope("approval_required", { id, kind, summary: "?", detail: "" }, 1);
+    socket.message(ask("write-1", "write"));
+    socket.close();
+
+    // The dialog closed for good on the flag, and the run waited ten minutes.
+    useSession.getState().approveRemainingWrites();
+    useSession.getState().approveRemainingWeb();
+    expect(useSession.getState()).toMatchObject({
+      autoApproveWrites: false,
+      autoApproveWeb: false,
+      approval: { id: "write-1" },
+    });
+
+    useSession.getState().reconnectNow();
+    await waitForSockets(2);
+    FakeWebSocket.instances[1].open();
+    useSession.getState().approveRemainingWrites();
+    expect(useSession.getState()).toMatchObject({ autoApproveWrites: true, approval: null });
+  });
+
   it("latches first-prompt submission before session creation can race", async () => {
     let resolveCreate!: (value: { id: string }) => void;
     api.createSession.mockImplementationOnce(
@@ -666,6 +713,53 @@ describe("moving between tasks while one works", () => {
     }
   });
 
+  it("gives a question that was steered its own place, not only the last message", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const socket = await openTask("a");
+      for (const frame of runSoFar("a", "Long job")) socket.message(frame);
+      socket.message(envelope("steer_accepted", { text: "in metres" }, 4, "run-9"));
+      socket.message(envelope("run_completed", { status: "completed" }, 5, "run-9"));
+      socket.message(envelope("turn_persisted", { user_seq: 7 }, 6, null));
+      api.transcript.mockResolvedValue({
+        ...row("a"),
+        history: [
+          stored("user", "Long job", { seq: 4 }),
+          stored("assistant", "Half"),
+          stored("user", "in metres", { seq: 7 }),
+          stored("assistant", "All of it"),
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(1_100);
+
+      const asked = useSession.getState().timeline.filter((item) => item.kind === "user");
+      expect(asked).toMatchObject([
+        { text: "Long job", seq: 4 },
+        { text: "in metres", seq: 7 },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not take the place of an earlier question in the same words", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const first = stored("user", "Go on", { seq: 1 });
+      const socket = await openTask("a", [first, stored("assistant", "Done.")]);
+      for (const frame of runSoFar("a", "Go on")) socket.message(frame);
+      // This one was not stored.
+      api.transcript.mockResolvedValue({ ...row("a"), history: [first] });
+      socket.message(envelope("run_completed", { status: "completed" }, 5, "run-9"));
+      await vi.advanceTimersByTimeAsync(1_100);
+
+      const asked = useSession.getState().timeline.filter((item) => item.kind === "user");
+      expect(asked.map((item) => ("seq" in item ? item.seq : undefined))).toEqual([1, undefined]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts a research run's view over when it is replayed, on its own task", async () => {
     const update = (kind: string, data: Record<string, unknown>, sequence: number) =>
       envelope("research_update", { kind, ...data }, sequence, "run-9");
@@ -741,6 +835,222 @@ describe("moving between tasks while one works", () => {
 
       await vi.waitFor(() => expect(useFollowups.getState().paused.a).toBe(true));
       expect(socket.sent).toEqual([]);
+    });
+  });
+});
+
+describe("a message the server does not take", () => {
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    localStorage.clear();
+    useFollowups.setState({ queues: {}, paused: {} });
+    useComposer.setState({ context: "session:a", draft: "", files: {}, setAside: null });
+    api.session.mockReset().mockImplementation(async (id: string) => row(id));
+    api.runs.mockReset().mockResolvedValue([]);
+    useSession.getState().setTransportEnabled(false);
+    useSession.setState({ mode: "coding", sessionId: null, timeline: [], busy: false });
+    useSession.getState().setTransportEnabled(true);
+  });
+
+  afterEach(() => {
+    useSession.getState().setTransportEnabled(false);
+    vi.unstubAllGlobals();
+  });
+
+  const before = [
+    stored("user", "First", { seq: 0 }),
+    stored("assistant", "One."),
+    stored("user", "Second", { seq: 2 }),
+    stored("assistant", "Two."),
+  ];
+  const everything = ["user: First", "assistant: One.", "user: Second", "assistant: Two."];
+  const refusal = (extra: Record<string, unknown> = {}) =>
+    envelope(
+      "error",
+      {
+        code: "workspace_busy",
+        message: "Another session is working in this folder.",
+        retryable: true,
+        ...extra,
+      },
+      90,
+      null,
+    );
+  const file = { id: "f1", filename: "notes.md", kind: "text", byte_size: 5 } as never;
+
+  it("puts a message back in its task's box, with its files", async () => {
+    const socket = await openTask("a", before);
+    await useSession.getState().sendPrompt("Third", { attachments: [file] });
+    expect(shown()).toEqual([...everything, "user: Third"]);
+    // Typed since: it stays, after what comes back.
+    useComposer.getState().setDraft("and one more thing");
+
+    socket.message(refusal());
+
+    expect(shown()).toEqual([...everything, "error"]);
+    expect(useSession.getState()).toMatchObject({ busy: false, outgoing: null });
+    expect(useComposer.getState().draft).toBe("Third\n\nand one more thing");
+    expect(useComposer.getState().files["session:a"]).toEqual([file]);
+  });
+
+  it("puts a new task's first message back in that task's box", async () => {
+    useComposer.setState({ context: "draft:coding", draft: "" });
+    api.createSession.mockResolvedValueOnce({ id: "a" });
+    useSession.getState().startConversation("coding");
+    const sending = useSession.getState().sendPrompt("Hello");
+    await waitForSockets(1);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({ ...ready(), session_id: "a" });
+    expect(await sending).toBe(true);
+
+    socket.message(refusal());
+
+    expect(shown()).toEqual(["error"]);
+    useComposer.getState().setContext("session:a");
+    expect(useComposer.getState().draft).toBe("Hello");
+  });
+
+  it("restores what a refused edit had taken off the screen, and the edit itself", async () => {
+    const socket = await openTask("a", before);
+    useSession.getState().startEdit(0);
+    await useSession.getState().sendPrompt("First, but better", { branchFrom: 0 });
+    expect(shown()).toEqual(["user: First, but better"]);
+    expect(useSession.getState().editing).toBeNull();
+
+    socket.message(
+      refusal({ code: "session_sync_pending", message: "Still saving.", retryable: false }),
+    );
+
+    expect(shown()).toEqual([...everything, "error"]);
+    expect(useSession.getState().editing).toEqual({
+      seq: 0,
+      text: "First, but better",
+      attachments: [],
+    });
+    expect(useComposer.getState().draft).toBe("");
+  });
+
+  it("restores the answer when asking again was refused, with nothing in the box", async () => {
+    const socket = await openTask("a", before);
+    await useSession.getState().regenerate();
+    expect(shown()).toEqual(["user: First", "assistant: One.", "user: Second"]);
+
+    socket.message(refusal());
+
+    expect(shown()).toEqual([...everything, "error"]);
+    expect(useSession.getState().editing).toBeNull();
+    expect(useComposer.getState().draft).toBe("");
+  });
+
+  it("puts a queued message back at the front of the queue, waiting for the user", async () => {
+    const socket = await openTask("a", before);
+    useFollowups.getState().enqueue("a", "then this");
+    useFollowups.getState().enqueue("a", "then that");
+    await useSession.getState().sendNextQueued();
+    expect(useFollowups.getState().queues.a).toHaveLength(1);
+
+    socket.message(refusal());
+
+    expect(useFollowups.getState().queues.a.map((item) => item.text)).toEqual([
+      "then this",
+      "then that",
+    ]);
+    expect(useFollowups.getState().paused.a).toBe(true);
+    expect(useComposer.getState().draft).toBe("");
+  });
+
+  it("brings back the research that was on screen", async () => {
+    api.session.mockImplementation(async (id: string) => row(id, { mode: "research" }));
+    const socket = await openTask("a", before);
+    useSession.setState({ mode: "research" });
+    useResearchRun.getState().startRun("a");
+    useResearchRun.getState().apply("run", { mode: "deep" });
+    await useSession.getState().sendPrompt("Another question");
+    expect(useResearchRun.getState().run.mode).toBeNull();
+
+    socket.message(refusal({ retryable: false }));
+
+    expect(useResearchRun.getState().run).toMatchObject({ sessionId: "a", mode: "deep" });
+  });
+
+  it("goes on with another window's run, which is what refused it", async () => {
+    const socket = await openTask("a", before);
+    await useSession.getState().sendPrompt("Third");
+    socket.message(envelope("prompt_started", { text: "From the other window" }, 1, "run-9"));
+
+    socket.message(refusal({ code: "session_busy", message: "Already working." }));
+
+    expect(shown()).toEqual([...everything, "user: From the other window", "error"]);
+    expect(useSession.getState().busy).toBe(true);
+    expect(useComposer.getState().draft).toBe("Third");
+  });
+
+  it("leaves a message alone once its run has started", async () => {
+    const socket = await openTask("a", before);
+    await useSession.getState().sendPrompt("Third");
+    socket.message(envelope("prompt_started", { text: "Third" }, 1, "run-9"));
+
+    socket.message(refusal({ code: "provider_error", message: "It failed." }));
+
+    expect(shown()).toEqual([...everything, "user: Third", "error"]);
+    expect(useComposer.getState().draft).toBe("");
+  });
+
+  describe("sent to research that is already writing", () => {
+    const late = (sequence: number) =>
+      envelope(
+        "error",
+        { code: "research_not_running", message: "Already writing.", fatal: false },
+        sequence,
+        "run-9",
+      );
+    const queued = () => (useFollowups.getState().queues.a ?? []).map((item) => item.text);
+
+    async function researching(): Promise<FakeWebSocket> {
+      api.session.mockImplementation(async (id: string) => row(id, { mode: "research" }));
+      const socket = await openTask("a");
+      for (const frame of runSoFar("a", "Why?")) socket.message(frame);
+      return socket;
+    }
+
+    it("runs next instead of being lost", async () => {
+      const socket = await researching();
+      useSession.getState().steerResearch("focus on ice");
+      socket.message(late(4));
+
+      expect(queued()).toEqual(["focus on ice"]);
+      expect(shownKinds()).not.toContain("error");
+    });
+
+    it("tells a refused direction from a refused Write now", async () => {
+      const socket = await researching();
+      useSession.getState().steerResearch("focus on  ice");
+      useSession.getState().writeNowResearch();
+      // Write now came too late; the direction before it was taken.
+      socket.message(late(4));
+      socket.message(
+        envelope("research_update", { kind: "steer", text: "focus on ice" }, 5, "run-9"),
+      );
+      expect(queued()).toEqual([]);
+      expect(shownKinds()).toContain("error");
+
+      useSession.getState().steerResearch("and on snow");
+      socket.message(late(6));
+      expect(queued()).toEqual(["and on snow"]);
+    });
+
+    it("goes back in the box when the queue is full", async () => {
+      const socket = await researching();
+      for (let index = 0; index < 10; index += 1) {
+        useFollowups.getState().enqueue("a", `next ${index}`);
+      }
+      useSession.getState().steerResearch("focus on ice");
+      socket.message(late(4));
+
+      expect(useComposer.getState().draft).toBe("focus on ice");
+      expect(shownKinds()).toContain("error");
     });
   });
 });

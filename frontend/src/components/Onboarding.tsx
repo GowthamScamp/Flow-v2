@@ -118,7 +118,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     setMessage("Testing connection…");
     try {
       const result = await backend.testProvider(id);
-      const hint = result.ok ? "" : providerHint(result.code);
+      const hint = result.ok ? "" : providerHint(result.code, "setup");
       setMessage(hint ? `${result.message} ${hint}` : result.message, !result.ok);
     } catch (error) {
       setMessage(errorText(error), true);

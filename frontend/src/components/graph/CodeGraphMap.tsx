@@ -27,7 +27,6 @@ import type {
   CodeGraphViewNode,
   GraphNodeRef,
 } from "../../api/types";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { TOUCH_HIGHLIGHT_MS, useCodeGraphLive } from "../../store/codeGraphLive";
 import {
   computeLayout,
@@ -60,6 +59,7 @@ import {
   type Point,
 } from "./graphStyle";
 import { NodeDetails, nodeName } from "./NodeDetails";
+import { useReducedMotion } from "./useReducedMotion";
 
 /**
  * The code map: the workspace graph drawn with WebGL (Sigma + graphology).
@@ -295,7 +295,7 @@ export function CodeGraphMap({
   /** Put a question about a node in the composer. */
   onAsk?: (text: string) => void;
 }) {
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const reducedMotion = useReducedMotion();
   // One millisecond, never zero: Sigma divides elapsed time by the duration
   // on the first frame, and 0 / 0 leaves the camera NaN.
   const duration = reducedMotion ? 1 : 350;
@@ -1717,6 +1717,7 @@ export function CodeGraphMap({
               target={selectedEdge.target}
               sourceLabel={labelOf(selectedEdge.source)}
               targetLabel={labelOf(selectedEdge.target)}
+              refreshKey={refreshKey}
               onClose={() => setSelectedEdge(null)}
               onOpen={onOpenFile}
               onJump={(item) => jumpTo(item)}
@@ -1726,6 +1727,7 @@ export function CodeGraphMap({
               workspaceId={workspaceId}
               node={selectedNode}
               details={details}
+              refreshKey={refreshKey}
               error={detailsError}
               onClose={() => select(null)}
               onBack={historyAt.at > 0 ? () => travel(-1) : undefined}

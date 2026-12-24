@@ -11,9 +11,24 @@ interface FlowDesktopBridge {
   openLogs: () => Promise<boolean>;
   /** Opens the license or the third-party notices in the system's text viewer. */
   openLegal?: (which: "license" | "notices") => Promise<boolean>;
+  /**
+   * Opens Flow's data folder, or its skills folder (made when missing), in the
+   * file manager. False when it could not be opened.
+   */
+  openFolder?: (which: "data" | "skills") => Promise<boolean>;
+  /**
+   * Called when a file has been saved to disk (an export, a download). The id
+   * is only good for `showDownload`; returns the way to stop.
+   */
+  onDownloadDone?: (callback: (done: FlowDesktopDownload) => void) => () => void;
+  /** Shows that file in its folder. False once it is moved, deleted or an hour old. */
+  showDownload?: (id: string) => Promise<boolean>;
   getDiagnostics: () => Promise<FlowDesktopDiagnostics>;
   exportDiagnostics: () => Promise<{ saved: boolean }>;
-  applyDesktopSettings: (value: FlowDesktopPreferences) => Promise<FlowDesktopPreferences>;
+  /** What the shell now uses; `stop_key_works` is false when another app holds the key. */
+  applyDesktopSettings: (
+    value: FlowDesktopPreferences,
+  ) => Promise<FlowDesktopPreferences & { stop_key_works?: boolean }>;
   /**
    * A system notification. Clicking it brings Flow forward and opens `route`,
    * a task's own route; `attention` also flashes the taskbar button.
@@ -33,10 +48,17 @@ interface FlowDesktopBridge {
   setTitleBarColors?: (color: string, symbolColor: string) => void;
 }
 
+interface FlowDesktopDownload {
+  id: string;
+  filename: string;
+}
+
 interface FlowDesktopPreferences {
   launch_on_startup: boolean;
   restore_window: boolean;
   open_logs_on_error: boolean;
+  /** The global stop key, as an Electron accelerator. */
+  stop_key: string;
 }
 
 interface FlowDesktopDiagnostics {

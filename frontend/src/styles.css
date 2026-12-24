@@ -222,3 +222,63 @@ button:not(:disabled) {
   scroll-behavior: auto !important;
   transition: none !important;
 }
+
+/* A Windows contrast theme paints every background and border in its own few
+   colours and drops shadows, which is all that marks the focus, the open page or
+   the chosen row elsewhere. An outline survives, so there it says both: the
+   chosen one in the theme's selection colour, the focus in its text colour, and
+   a double line where they meet. */
+@media (forced-colors: active) {
+  :where(
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    button[aria-current],
+    button.active,
+    .editor-tab.active,
+    .session-row.active,
+    .session-entry.selected,
+    .settings-card.selected,
+    .permission-card.selected
+  ) {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid CanvasText !important;
+    outline-offset: 0 !important;
+  }
+
+  :where(
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    button[aria-current],
+    button.active
+  ):focus-visible {
+    outline: 5px double CanvasText !important;
+    outline-offset: -2px !important;
+  }
+
+  /* A switch is two painted shapes, which would both go. */
+  .composer-menu-switch > button {
+    outline: 1px solid ButtonText;
+  }
+
+  .composer-menu-switch > button > i {
+    background: ButtonText !important;
+  }
+
+  .composer-menu-switch > button.on {
+    background: Highlight !important;
+  }
+
+  .composer-menu-switch > button.on > i {
+    background: HighlightText !important;
+  }
+
+  /* These show a colour to choose, so they keep it. */
+  .theme-family-swatches,
+  .accent-swatch {
+    forced-color-adjust: none;
+  }
+}

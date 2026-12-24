@@ -4,6 +4,7 @@ import {
   fireEvent,
   getConfig,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -21,7 +22,9 @@ import { useCodeGraphLive } from "../../store/codeGraphLive";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../../store/composer";
 import { useSession } from "../../store/session";
 import { GraphPanel } from "../GraphPanel";
+import { CallHierarchy } from "./CallHierarchy";
 import { askPrompt, focusRatio } from "./CodeGraphMap";
+import { useReducedMotion } from "./useReducedMotion";
 
 vi.mock("../../api/client", () => ({
   backend: {
@@ -315,6 +318,101 @@ describe("the code map", { timeout: 30_000 }, () => {
     expect(onOpenFile).toHaveBeenCalledWith("app/main.py", 7);
     // Opening the editor leaves the full window, where the editor is not.
     expect(useCodeGraphLive.getState().expanded).toBe(false);
+  });
+
+  // An open connection kept its old lines, so a click opened the wrong one.
+  it("reads an open connection again when the code changes, without blanking it", async () => {
+    render(<GraphPanel workspaceId="ws-1" />);
+    const details = await openFirstNode();
+    fireEvent.click(within(details).getByRole("button", { name: "How it connects to main.py" }));
+    const explained = await screen.findByRole("region", { name: /How main.py → core.py connect/ });
+    expect(await within(explained).findByText("app/main.py:7")).toBeInTheDocument();
+    let answer!: (found: CodeGraphEdgeDetails) => void;
+    vi.mocked(backend.codeGraphEdge).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    act(() => useCodeGraphLive.getState().updated(["app/main.py"], 2));
+    await waitFor(() => expect(backend.codeGraphEdge).toHaveBeenCalledTimes(2));
+    expect(within(explained).getByText("app/main.py:7")).toBeInTheDocument();
+
+    await act(async () =>
+      answer({
+        ...connection,
+        occurrences: [{ path: "app/main.py", line: 21, kind: "calls", text: "return helper()" }],
+      }),
+    );
+    expect(within(explained).getByText("app/main.py:21")).toBeInTheDocument();
+    expect(within(explained).queryByText("app/main.py:7")).not.toBeInTheDocument();
+  });
+
+  it("reads the call tree again when the code changes, keeping its branches open", async () => {
+    const onJump = vi.fn();
+    const tree = (refreshKey: number) => (
+      <CallHierarchy
+        workspaceId="ws-1"
+        root="sym:app/core.py#helper"
+        refreshKey={refreshKey}
+        onJump={onJump}
+      />
+    );
+    const { rerender } = render(tree(0));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand main" }));
+    expect(await screen.findByRole("button", { name: "run" })).toBeInTheDocument();
+    vi.mocked(backend.codeGraphNode).mockImplementation(async (_ws, id) =>
+      id === "sym:app/main.py#main"
+        ? { ...mainDetails, callers: [ref("sym:app/web.py#serve", { edge: "calls" })] }
+        : helperDetails,
+    );
+
+    rerender(tree(1));
+
+    expect(await screen.findByRole("button", { name: "serve" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "run" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Collapse main" })).toBeInTheDocument();
+  });
+
+  it("counts again, and reads the overview again, after an edit", async () => {
+    vi.mocked(backend.codeGraphOverview).mockResolvedValue({
+      languages: { python: 3 },
+      external_packages: ["requests"],
+      areas: [],
+      entry_points: [],
+      hubs: [],
+      cycles: 0,
+    });
+    vi.mocked(backend.codeGraphInsights).mockResolvedValue({
+      entry_points: [],
+      hubs: [],
+      cycles: [],
+      orphans: [],
+      communities: [],
+      hotspots: [],
+    });
+    render(<GraphPanel workspaceId="ws-1" />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Overview" }));
+    await screen.findByText("requests");
+    expect(screen.getByText("3 files · 5 symbols · 9 links")).toBeInTheDocument();
+    vi.mocked(backend.codeGraphStatus).mockResolvedValue({ ...ready, files: 4, version: 2 });
+
+    act(() => useCodeGraphLive.getState().updated(["app/new.py"], 2));
+
+    expect(await screen.findByText("4 files · 5 symbols · 9 links")).toBeInTheDocument();
+    await waitFor(() => expect(backend.codeGraphOverview).toHaveBeenCalledTimes(2));
+  });
+
+  it("holds still when Flow's own Reduce motion is on, not only the system's", async () => {
+    const { result } = renderHook(() => useReducedMotion());
+    expect(result.current).toBe(false);
+    document.documentElement.classList.add("reduced-motion");
+    try {
+      await waitFor(() => expect(result.current).toBe(true));
+    } finally {
+      document.documentElement.classList.remove("reduced-motion");
+    }
+    await waitFor(() => expect(result.current).toBe(false));
   });
 
   it("shows a file's outline and a symbol's code and call hierarchy", async () => {

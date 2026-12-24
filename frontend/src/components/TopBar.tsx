@@ -30,6 +30,8 @@ interface Props {
   branch: string | null;
   onSelectWorkspace: (id: string) => void;
   onManageWorkspaces: () => void;
+  /** Opens the setting for where commands run, which the reach badge names. */
+  onManageCommands?: () => void;
   mode: string;
   paletteShortcut: string;
   onOpenPalette: () => void;
@@ -119,7 +121,7 @@ function SandboxBadge({ onManage }: { onManage: () => void }) {
       <button
         type="button"
         className={`sandbox-badge sandbox-${tier.tone}`}
-        aria-label={`${tier.label}: ${tier.detail} Open workspace settings.`}
+        aria-label={`${tier.label}: ${tier.detail} Open permission settings.`}
         onClick={onManage}
       >
         {tier.label}
@@ -202,7 +204,12 @@ export function TopBar(props: Props) {
       {usesWorkspace && (
         <Popover.Root>
           <Popover.Trigger asChild>
-            <button className="topbar-workspace" aria-label="Switch workspace">
+            {/* The name says what the button shows, then what it does: a label
+                of its own would hide the folder from a screen reader. */}
+            <button
+              className="topbar-workspace"
+              aria-label={`${props.workspace?.name ?? "No workspace"}, ${props.branch ?? "no git"}. Switch workspace`}
+            >
               <strong>{props.workspace?.name ?? "No workspace"}</strong>
               <span>
                 <GitBranch aria-hidden size={11} />
@@ -265,13 +272,15 @@ export function TopBar(props: Props) {
         <button
           className="palette-hint"
           onClick={props.onOpenPalette}
-          aria-label="Open command palette"
+          aria-label="Search: open the command palette"
         >
           <Search aria-hidden size={13} />
           <span>Search</span>
           <kbd>{props.paletteShortcut}</kbd>
         </button>
-        {props.mode === "coding" && <SandboxBadge onManage={props.onManageWorkspaces} />}
+        {props.mode === "coding" && (
+          <SandboxBadge onManage={props.onManageCommands ?? props.onManageWorkspaces} />
+        )}
         <UsingAppChip />
         {props.taskCenter}
         {props.onOpenCodeMap && (

@@ -147,7 +147,7 @@ export function describeAuditEntry(item: AuditEntry): string {
     case "error":
       return `Error · ${String(item.message ?? "")}`.slice(0, 200);
     case "memory_degraded":
-      return `Semantic memory unavailable${item.phase ? ` (${String(item.phase)})` : ""}`;
+      return `Memory unavailable${item.phase ? ` (${String(item.phase)})` : ""}`;
     default:
       return event.replace(/_/g, " ");
   }

@@ -1,6 +1,9 @@
 import { useState } from "react";
 import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
+import { restoreUnsent, takeUnsent } from "../store/composer";
+import { useFollowups } from "../store/followups";
+import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { forgetTaskDrafts } from "../store/unsavedDrafts";
 import { useConfirm } from "./ConfirmDialog";
@@ -11,6 +14,25 @@ function itemsNoun(sessions: readonly SessionSummary[]): string {
   const modes = new Set(sessions.map((item) => appModeOf(item.mode)));
   if (modes.size !== 1) return "tasks and sessions";
   return ITEM_NOUN[modes.has("coding") ? "coding" : "work"].many;
+}
+
+/** How long the way back from a delete is offered; both texts say "a minute". */
+const UNDO_MS = 60_000;
+
+/**
+ * Take what was typed for a deleted task off this computer: its unsent message
+ * and its queue. Returns the way to put it back, held only by the Undo.
+ */
+function forgetTyped(id: string): () => void {
+  forgetTaskDrafts(id);
+  const unsent = takeUnsent(id);
+  const followups = useFollowups.getState();
+  const queue = followups.hydrate(id);
+  followups.clear(id);
+  return () => {
+    restoreUnsent(id, unsent);
+    for (const item of [...queue].reverse()) useFollowups.getState().putBack(id, item);
+  };
 }
 
 /**
@@ -34,15 +56,20 @@ export function useSessionActions(
   onDeleted?: (ids: string[]) => void,
 ) {
   const confirm = useConfirm();
+  const noteTitleOf = useSession((state) => state.noteTitleOf);
   const [error, setError] = useState("");
 
   async function rename(session: SessionSummary, title: string): Promise<boolean> {
     const next = title.trim();
     // An empty title is a cancelled edit, not a request to blank the name.
-    if (!next || next === session.title) return false;
+    if (!next) return false;
+    // Already its name: there is nothing to save, and the field may close.
+    if (next === session.title) return true;
     try {
       await backend.updateSession(session.id, { title: next });
       setError("");
+      // On screen now: the top bar and the window's title name it too.
+      noteTitleOf(session.id, next);
       await onChanged();
       return true;
     } catch (cause) {
@@ -52,20 +79,23 @@ export function useSessionActions(
   }
 
   /** Offer the way back for conversations deleted a moment ago. */
-  function offerUndo(sessions: SessionSummary[]) {
+  function offerUndo(sessions: SessionSummary[], typed: Map<string, () => void>) {
     toast({
       level: "info",
       title:
         sessions.length === 1
           ? `Deleted “${sessions[0].title}”`
           : `Deleted ${sessions.length} ${itemsNoun(sessions)}`,
-      message: "You can undo this for the next few minutes.",
-      timeoutMs: 10_000,
+      message: "You can undo this here for a minute.",
+      timeoutMs: UNDO_MS,
       action: {
         label: "Undo",
         run: () => {
           void Promise.allSettled(sessions.map((item) => backend.restoreSession(item.id))).then(
             async (results) => {
+              sessions.forEach((item, index) => {
+                if (results[index].status === "fulfilled") typed.get(item.id)?.();
+              });
               const failed = results.filter((result) => result.status === "rejected").length;
               setError(failed ? `${failed} of them could not be restored.` : "");
               await onChanged();
@@ -84,11 +114,11 @@ export function useSessionActions(
   async function remove(session: SessionSummary): Promise<boolean> {
     try {
       await backend.deleteSession(session.id, { undoable: true });
-      forgetTaskDrafts(session.id);
+      const typed = new Map([[session.id, forgetTyped(session.id)]]);
       setError("");
       onDeleted?.([session.id]);
       await onChanged();
-      offerUndo([session]);
+      offerUndo([session], typed);
       return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -124,9 +154,9 @@ export function useSessionActions(
         sessions.length === 1
           ? `Delete “${sessions[0].title}”?`
           : `Delete ${sessions.length} ${itemsNoun(sessions)}?`,
-      // Every delete here is undoable for a few minutes (`offerUndo` below), so
-      // the question must not say otherwise.
-      body: "Their messages, runs, outputs and memory go with them. You can undo this for the next few minutes.",
+      // Every delete here is undoable for a minute (`offerUndo` below), so the
+      // question must not say otherwise.
+      body: "Their messages, runs, outputs and memory go with them. You can undo this for a minute.",
       confirmLabel: sessions.length === 1 ? "Delete" : `Delete ${sessions.length}`,
       tone: "danger",
     });
@@ -140,10 +170,10 @@ export function useSessionActions(
       failed ? `${failed} of ${sessions.length} could not be deleted. The rest were removed.` : "",
     );
     const deleted = sessions.filter((_session, index) => results[index].status === "fulfilled");
-    for (const session of deleted) forgetTaskDrafts(session.id);
+    const typed = new Map(deleted.map((session) => [session.id, forgetTyped(session.id)]));
     if (deleted.length) onDeleted?.(deleted.map((item) => item.id));
     await onChanged();
-    if (deleted.length) offerUndo(deleted);
+    if (deleted.length) offerUndo(deleted, typed);
     return sessions.length - failed;
   }
 

@@ -404,6 +404,22 @@ describe("Onboarding for someone starting from nothing", () => {
     );
   });
 
+  it("names only what setup has when a model is missing", async () => {
+    // It said "use Pull in Edit": two buttons of a card in Settings.
+    vi.spyOn(backend, "testProvider").mockResolvedValue({
+      ...healthy,
+      ok: false,
+      message: "qwen3:8b is not installed.",
+      code: "model_missing",
+    });
+    render(<Onboarding bootstrap={empty} onComplete={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent("Discover models lists the ones that are");
+    expect(said).not.toHaveTextContent("Edit");
+  });
+
   it("fills in an installed model when none was chosen, and saves it on the way on", async () => {
     vi.spyOn(backend, "models").mockResolvedValue([{ id: "qwen3:8b" }] as never);
     render(<Onboarding bootstrap={empty} onComplete={vi.fn()} />);

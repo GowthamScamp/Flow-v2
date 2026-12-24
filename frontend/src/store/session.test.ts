@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { ProjectSummary } from "../api/types";
 import { useProjects } from "./projects";
-import { reduce, useSession } from "./session";
+import { isProblem, reduce, useSession } from "./session";
 
 vi.mock("../api/client", () => ({
   backend: {
@@ -208,6 +208,47 @@ describe("errors", () => {
 
     expect(state.busy).toBe(false);
     expect(state.timeline.map((item) => item.kind)).toEqual(["user", "error"]);
+  });
+});
+
+type Shown = ReturnType<typeof useSession.getState>;
+const then = (state: Shown, event: Parameters<typeof reduce>[1]): Shown => ({
+  ...state,
+  ...reduce(state, event),
+});
+
+describe("checks after an edit", () => {
+  const checks = (round: number, status: "running" | "passed" | "failed") =>
+    ({ type: "verification", round, status, checks: [] }) as never;
+
+  it("belong to their own turn, though its rounds start at 1 again", () => {
+    let state: Shown = { ...useSession.getState(), timeline: [], busy: true };
+    state = then(state, { type: "prompt_started", text: "Add a test" });
+    state = then(state, checks(1, "running"));
+    state = then(state, checks(1, "passed"));
+    state = then(state, { type: "prompt_started", text: "Now break it" });
+    state = then(state, checks(1, "running"));
+    // Said while the checks run: the same turn goes on, and so does its card.
+    state = then(state, { type: "steer_accepted", text: "quietly" });
+    state = then(state, checks(1, "failed"));
+
+    expect(
+      state.timeline.map((item) => (item.kind === "verification" ? item.status : item.kind)),
+    ).toEqual(["user", "passed", "user", "failed", "user"]);
+  });
+});
+
+describe("a question nobody answered in time", () => {
+  it("is something that happened, not a problem", () => {
+    const state: Shown = { ...useSession.getState(), timeline: [], busy: true };
+    const next = then(state, {
+      type: "approval_expired",
+      id: "ask-1",
+      message: "This request expired; the step was skipped.",
+    });
+
+    expect(next.timeline).toMatchObject([{ kind: "error", code: "approval_expired" }]);
+    expect(next.timeline.filter(isProblem)).toEqual([]);
   });
 });
 

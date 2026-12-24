@@ -5,7 +5,16 @@ import { rebase } from "../lib/mergeSettings";
 
 /** Surfaces that share the single artifact panel on the right of the workbench. */
 export type ArtifactTab =
-  "plan" | "files" | "changes" | "graph" | "library" | "sources" | "report" | "canvas" | "output";
+  | "plan"
+  | "files"
+  | "changes"
+  | "graph"
+  | "library"
+  | "sources"
+  | "report"
+  | "documents"
+  | "canvas"
+  | "output";
 
 export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "plan",
@@ -15,6 +24,7 @@ export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "library",
   "sources",
   "report",
+  "documents",
   "canvas",
   "output",
 ] as const;

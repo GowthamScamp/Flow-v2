@@ -13,4 +13,5 @@ graphology), with details for whatever is selected.
 | `CallHierarchy.tsx`                               | Callers or callees as a tree that opens a level at a time                       |
 | `CodePreview.tsx`                                 | The selected symbol's source, highlighted                                       |
 | `GraphInsights.tsx`                               | The repository at a glance: where to start, its areas, what it leans on, cycles |
+| `useReducedMotion.ts`                             | Whether the map should hold still: the system's setting, or Flow's own          |
 | `ImpactPanel.tsx`, `impact.ts`                    | What a change reaches: the tests to run and what depends on it                  |

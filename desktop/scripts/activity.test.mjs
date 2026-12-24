@@ -9,24 +9,28 @@ const {
   createEventParser,
   keyLabel,
   parseActivity,
+  stopKeyFrom,
   watchActivity,
 } = require("../electron/activity.cjs");
 
+/** What was asked of the shell; the default key goes unnamed. */
 function recorder() {
   const calls = [];
-  let accept = true;
+  const taken = new Set();
+  const named = (what, key) => (key === DEFAULT_STOP_KEY ? what : `${what} ${key}`);
   return {
     calls,
-    refuseKey() {
-      accept = false;
-    },
+    taken,
+    refuseKey: (key = DEFAULT_STOP_KEY) => taken.add(key),
     actions: {
-      registerStopKey: () => {
-        calls.push("register");
-        return accept;
+      registerStopKey: (key) => {
+        calls.push(named("register", key));
+        return !taken.has(key);
       },
-      unregisterStopKey: () => calls.push("unregister"),
-      showIndicator: (app) => calls.push(`show ${app}`),
+      unregisterStopKey: (key) => calls.push(named("unregister", key)),
+      stopKeyRefused: (key) => calls.push(named("refused", key)),
+      showIndicator: (app, key) =>
+        calls.push(key === "Ctrl+Alt+Shift+S" ? `show ${app}` : `show ${app} [${key}]`),
       hideIndicator: () => calls.push("hide"),
     },
   };
@@ -82,17 +86,71 @@ test("busy follows the stream, whether or not the stop key could be had", () => 
   assert.equal(activity.busy, false);
 });
 
-test("a key another app holds is tried again on the next run", () => {
-  const { calls, actions, refuseKey } = recorder();
+test("a key another app holds is said once, and tried again", () => {
+  const { calls, actions, refuseKey, taken } = recorder();
   const logged = [];
   refuseKey();
   const activity = createActivityController({ ...actions, log: (...parts) => logged.push(parts) });
 
-  activity.update({ busy: true, usingApp: null });
-  activity.update({ busy: true, usingApp: null });
+  // The bar never names a key that would not work.
+  activity.update({ busy: true, usingApp: "Notepad" });
+  activity.update({ busy: true, usingApp: "Notepad" });
+  assert.deepEqual(calls, ["register", "refused", "show Notepad []", "register"]);
+  assert.equal(logged.length, 1);
 
-  assert.deepEqual(calls, ["register", "register"]);
-  assert.equal(logged.length, 2);
+  // Free again: the bar says so too.
+  calls.length = 0;
+  taken.clear();
+  activity.update({ busy: true, usingApp: "Notepad" });
+  assert.deepEqual(calls, ["register", "show Notepad"]);
+});
+
+test("the stop key chosen in Settings is the one that works, also in a run under way", () => {
+  const { calls, actions } = recorder();
+  const activity = createActivityController(actions);
+  activity.update({ busy: true, usingApp: "Notepad" });
+  calls.length = 0;
+
+  assert.equal(activity.setStopKey("Control+Super+K"), true);
+  assert.deepEqual(calls, ["unregister", "register Control+Super+K", "show Notepad [Ctrl+Win+K]"]);
+
+  // Saving any other setting hands over the same key: nothing to do.
+  calls.length = 0;
+  assert.equal(activity.setStopKey("Control+Super+K"), true);
+  assert.deepEqual(calls, []);
+
+  activity.update({ busy: false, usingApp: null });
+  assert.deepEqual(calls, ["unregister Control+Super+K", "hide"]);
+});
+
+test("a key chosen while idle is tried at once and let go again", () => {
+  const { calls, actions, refuseKey } = recorder();
+  const activity = createActivityController(actions);
+
+  assert.equal(activity.setStopKey("Control+Alt+K"), true);
+  assert.deepEqual(calls, ["register Control+Alt+K", "unregister Control+Alt+K"]);
+  assert.equal(activity.armed, false);
+
+  calls.length = 0;
+  refuseKey("Control+Alt+J");
+  assert.equal(activity.setStopKey("Control+Alt+J"), false);
+  assert.deepEqual(calls, ["register Control+Alt+J", "refused Control+Alt+J"]);
+});
+
+test("the controller starts with the key it is given", () => {
+  const { calls, actions } = recorder();
+  const activity = createActivityController(actions, "Control+Alt+K");
+  activity.update({ busy: true, usingApp: null });
+  assert.deepEqual(calls, ["register Control+Alt+K"]);
+});
+
+test("only a key Settings would accept is used", () => {
+  for (const key of ["Control+Alt+K", "Ctrl+Shift+9", "Control+Alt+Super+S"]) {
+    assert.equal(stopKeyFrom(key), key);
+  }
+  for (const key of [undefined, null, 5, "", "K", "Control+K", "Control+Alt+F4", "Alt+Alt+k"]) {
+    assert.equal(stopKeyFrom(key), DEFAULT_STOP_KEY, String(key));
+  }
 });
 
 test("an event stream is split into its data, whatever the chunks", () => {
@@ -125,6 +183,7 @@ test("only a well-formed snapshot is used", () => {
 test("the stop key reads as people write it", () => {
   assert.equal(DEFAULT_STOP_KEY, "Control+Alt+Shift+S");
   assert.equal(keyLabel(DEFAULT_STOP_KEY), "Ctrl+Alt+Shift+S");
+  assert.equal(keyLabel("CommandOrControl+Super+K"), "Ctrl+Win+K");
 });
 
 function streamOf(...chunks) {

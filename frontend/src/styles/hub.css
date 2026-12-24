@@ -38,6 +38,23 @@
   letter-spacing: -0.01em;
 }
 
+/* How long unused tasks are kept, close under the heading it belongs to. */
+.task-list-kept {
+  margin-block: calc(-1 * var(--flow-space-2)) var(--flow-space-4);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.task-list-kept button {
+  margin-left: var(--flow-space-1);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .task-list-tools {
   display: flex;
   align-items: center;

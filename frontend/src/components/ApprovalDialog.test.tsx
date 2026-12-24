@@ -181,6 +181,37 @@ describe("ApprovalDialog: approving the rest of a turn", () => {
     });
   });
 
+  it("does not reject on the Enter that ends a composition", () => {
+    render(<ApprovalDialog />);
+    const note = screen.getByLabelText(/If you reject, tell the agent/);
+    fireEvent.change(note, { target: { value: "ヘルパーを" } });
+
+    fireEvent.keyDown(note, { key: "Enter", isComposing: true });
+    expect(answerApproval).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(note, { key: "Enter" });
+    expect(answerApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays, and says why, when approving the turn could not be sent", () => {
+    // The store leaves the request open when nothing went out.
+    render(<ApprovalDialog />);
+    fireEvent.click(screen.getByRole("button", { name: /Approve this turn/ }));
+
+    expect(approveRemainingWrites).toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("your answer was not sent");
+  });
+
+  it("answers a hidden request once connected again, if it could not be sent before", () => {
+    useSession.setState({ autoApproveWrites: true, connected: false });
+    render(<ApprovalDialog />);
+    expect(answerApproval).toHaveBeenCalledTimes(1);
+
+    act(() => useSession.setState({ connected: true }));
+    expect(answerApproval).toHaveBeenCalledTimes(2);
+  });
+
   it("offers Always allow only when the server names a prefix", () => {
     useSession.setState({ approval: commandRequest() });
     const { unmount } = render(<ApprovalDialog />);

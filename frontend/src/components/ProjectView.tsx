@@ -13,6 +13,7 @@ import type { AttachmentInfo } from "../ws/events";
 import { useConfirm } from "./ConfirmDialog";
 import { AttachmentChip } from "./MessageControls";
 import { modeBadgeClass, projectBadgeClass } from "./ProjectList";
+import { afterRowGoes, useFocusOnceDrawn } from "./rowFocus";
 import { Tip } from "./Tip";
 import { EmptyState, Skeleton } from "./ui/StateViews";
 
@@ -48,6 +49,11 @@ export function ProjectView({
   const [name, setName] = useState(project?.name ?? "");
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const filesRef = useRef<HTMLElement>(null);
+  const focusOnceDrawn = useFocusOnceDrawn();
+  /** The project whose tasks are listed: only another one's starts empty. */
+  const listed = useRef<string | null>(null);
 
   useEffect(() => {
     if (projects === null) void load();
@@ -83,7 +89,8 @@ export function ProjectView({
 
   useEffect(() => {
     let current = true;
-    setSessions(null);
+    if (listed.current !== projectId) setSessions(null);
+    listed.current = projectId;
     void Promise.all([backend.projectSessions(projectId), backend.projectAttachments(projectId)])
       .then(([rows, attachments]) => {
         if (!current) return;
@@ -121,9 +128,15 @@ export function ProjectView({
     );
   }
 
+  /** Close the field, and go back to the button that opened it. */
+  function endRename() {
+    setRenaming(false);
+    focusOnceDrawn(() => renameButton.current);
+  }
+
   async function rename() {
     const trimmed = name.trim();
-    setRenaming(false);
+    endRename();
     if (!project || !trimmed || trimmed === project.name) {
       setName(project?.name ?? "");
       return;
@@ -180,17 +193,25 @@ export function ProjectView({
   async function removeFile(file: AttachmentInfo) {
     try {
       await backend.deleteAttachment(file.id);
+      const at = files.findIndex((item) => item.id === file.id);
       setFiles((current) => current.filter((item) => item.id !== file.id));
+      // The next file's remove button, or "Add files" when none is left.
+      focusOnceDrawn(() => {
+        const buttons = [...(filesRef.current?.querySelectorAll("button") ?? [])];
+        return buttons[Math.min(at, buttons.length - 1)];
+      });
     } catch (cause) {
       toast({ level: "error", title: "Could not remove the file", message: errorText(cause) });
     }
   }
 
-  async function removeFromProject(session: SessionSummary) {
+  async function removeFromProject(session: SessionSummary, button: HTMLElement) {
+    const moveOn = afterRowGoes(button);
     try {
       await backend.updateSession(session.id, { project_id: null });
       useSession.getState().noteProjectOf(session.id, null);
       await changed();
+      moveOn();
       toast({ level: "info", title: `Moved “${session.title}” out of the project` });
     } catch (cause) {
       toast({
@@ -247,7 +268,7 @@ export function ProjectView({
                   if (event.key === "Escape") {
                     event.preventDefault();
                     setName(project.name);
-                    setRenaming(false);
+                    endRename();
                   }
                 }}
               />
@@ -271,6 +292,7 @@ export function ProjectView({
           {!renaming && (
             <Tip label="Rename the project">
               <button
+                ref={renameButton}
                 type="button"
                 className="icon-button"
                 aria-label="Rename the project"
@@ -307,7 +329,12 @@ export function ProjectView({
         {mode === "work" ? "New task in this project" : "New session in this project"}
       </button>
 
-      <section className="project-view-section" aria-labelledby="project-conversations">
+      <section
+        className="project-view-section"
+        aria-labelledby="project-conversations"
+        tabIndex={-1}
+        data-row-list
+      >
         <h2 id="project-conversations">Tasks and sessions</h2>
         {sessions === null && <Skeleton rows={3} label="Loading tasks and sessions" />}
         {sessions !== null && !sessions.length && (
@@ -319,7 +346,7 @@ export function ProjectView({
         {sessions !== null && sessions.length > 0 && (
           <ul className="project-view-sessions">
             {sessions.map((session) => (
-              <li key={session.id}>
+              <li key={session.id} data-row>
                 <button
                   type="button"
                   className="project-view-session"
@@ -336,7 +363,8 @@ export function ProjectView({
                     type="button"
                     className="icon-button"
                     aria-label={`Move ${session.title} out of this project`}
-                    onClick={() => void removeFromProject(session)}
+                    data-row-action="move-out"
+                    onClick={(event) => void removeFromProject(session, event.currentTarget)}
                   >
                     <FolderMinus aria-hidden size={14} />
                   </button>
@@ -363,7 +391,7 @@ export function ProjectView({
         />
       </section>
 
-      <section className="project-view-section" aria-labelledby="project-files">
+      <section ref={filesRef} className="project-view-section" aria-labelledby="project-files">
         <h2 id="project-files">Shared files</h2>
         <p className="project-view-hint">
           Text and PDFs are read by the model in every task and session.

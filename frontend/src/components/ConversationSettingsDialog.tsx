@@ -16,7 +16,17 @@ import { useReturnFocus } from "../lib/returnFocus";
 import { appModeOf, ITEM_NOUN } from "../lib/modeMemory";
 import { Skeleton } from "./ui/StateViews";
 
-function download(name: string, content: string, type: string) {
+const EXPORTS = [
+  ["md", "Markdown"],
+  ["docx", "Word"],
+  ["pdf", "PDF"],
+  ["html", "HTML"],
+  ["json", "JSON"],
+] as const;
+
+type ExportFormat = (typeof EXPORTS)[number][0];
+
+function download(name: string, content: BlobPart, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -79,6 +89,7 @@ export function ConversationSettingsDialog({
   const [projectId, setProjectId] = useState<string>("");
   const [newProject, setNewProject] = useState("");
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -146,7 +157,10 @@ export function ConversationSettingsDialog({
     }
   }
 
-  async function exportAs(format: "md" | "json") {
+  async function exportAs(format: ExportFormat) {
+    if (exporting) return;
+    setExporting(format);
+    setError("");
     try {
       const title = session?.title ?? noun.one;
       if (format === "md") {
@@ -155,6 +169,9 @@ export function ConversationSettingsDialog({
           await backend.exportSessionMarkdown(sessionId),
           "text/markdown",
         );
+      } else if (format !== "json") {
+        const file = await backend.exportSessionDocument(sessionId, format);
+        download(fileName(title, format), file, file.type);
       } else {
         download(
           fileName(title, "json"),
@@ -164,6 +181,8 @@ export function ConversationSettingsDialog({
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setExporting(null);
     }
   }
 
@@ -267,14 +286,16 @@ export function ConversationSettingsDialog({
                 </label>
               )}
               <div className="conversation-export">
-                <button className="secondary-action" onClick={() => void exportAs("md")}>
-                  <Download aria-hidden size={13} />
-                  Export Markdown
-                </button>
-                <button className="secondary-action" onClick={() => void exportAs("json")}>
-                  <Download aria-hidden size={13} />
-                  Export JSON
-                </button>
+                {EXPORTS.map(([format, name]) => (
+                  <button
+                    key={format}
+                    className="secondary-action"
+                    onClick={() => void exportAs(format)}
+                  >
+                    <Download aria-hidden size={13} />
+                    {exporting === format ? "Exporting…" : `Export ${name}`}
+                  </button>
+                ))}
               </div>
             </div>
           )}

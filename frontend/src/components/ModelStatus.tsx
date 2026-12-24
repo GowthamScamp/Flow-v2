@@ -132,7 +132,7 @@ export function ModelStatus({
     message =
       service === "Ollama"
         ? "Runs in Ollama's cloud: what you send to it leaves this computer."
-        : "Runs in the cloud on OpenRouter; nothing is kept on this computer.";
+        : "Runs in the cloud on OpenRouter: what you send to it leaves this computer.";
   } else if (busyTurn && turnModel && turnModel.state !== "ready") message = turnModel.message;
   else if (status && status.state !== "ready") message = status.message;
 

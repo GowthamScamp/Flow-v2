@@ -5,6 +5,25 @@ import { useTheme } from "../store/theme";
 import * as syntax from "../lib/syntaxHighlight";
 
 describe("MarkdownMessage", () => {
+  it("lets a list, a quote and a table run the way their words do, and code left to right", () => {
+    const { container } = render(
+      <MarkdownMessage
+        text={
+          "3. ثبّت `npm test` أولا\n4. ثم\n\n> اقتباس\n\n| أ | ب |\n| --- | --- |\n| 1 | 2 |\n\n```text\nnpm test\n```"
+        }
+      />,
+    );
+
+    for (const tag of ["ol", "blockquote", "table"]) {
+      expect(container.querySelector(tag)).toHaveAttribute("dir", "auto");
+    }
+    // Its own first number is kept.
+    expect(container.querySelector("ol")).toHaveAttribute("start", "3");
+    // With a direction of its own, code does not decide the text around it.
+    expect(container.querySelector("li code")).toHaveAttribute("dir", "ltr");
+    expect(container.querySelector(".code-block")).toHaveAttribute("dir", "ltr");
+  });
+
   it("keeps multi-paragraph lists, tables and fenced code intact while streaming", () => {
     const { container } = render(
       <MarkdownMessage

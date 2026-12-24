@@ -107,7 +107,7 @@ const MarkdownBody = memo(function MarkdownBody({
       // over-wide table would simply be clipped.
       table: ({ children }) => (
         <div className="markdown-table-scroll">
-          <table>{children}</table>
+          <table dir="auto">{children}</table>
         </div>
       ),
       // Never fetched: an address a model writes can carry what it has read to
@@ -123,8 +123,24 @@ const MarkdownBody = memo(function MarkdownBody({
           <span className="unsafe-markdown-link">{label}</span>
         );
       },
-      // Only inline code reaches here; blocks are taken whole by `pre`.
-      code: ({ children }) => <code>{children}</code>,
+      // Only inline code reaches here; blocks are taken whole by `pre`. Code is
+      // left to right in every language, and does not decide the way the text
+      // around it runs.
+      code: ({ children }) => <code dir="ltr">{children}</code>,
+      // An Arabic or Hebrew list has its bullets, a quote its bar and a table
+      // its first column on the right. Paragraphs and headings need no more
+      // than CSS (`unicode-bidi` in chat.css).
+      ul: ({ className, children }) => (
+        <ul dir="auto" className={className}>
+          {children}
+        </ul>
+      ),
+      ol: ({ className, start, children }) => (
+        <ol dir="auto" className={className} start={start}>
+          {children}
+        </ol>
+      ),
+      blockquote: ({ children }) => <blockquote dir="auto">{children}</blockquote>,
       a: ({ href, children }) => {
         const citation = /^#citation-(\d+)$/.exec(href ?? "");
         if (citation && onCitation) {
@@ -264,7 +280,7 @@ function CodeBlock({
   );
 
   return (
-    <div className={`code-block${wrap ? " code-block-wrap" : ""}`}>
+    <div className={`code-block${wrap ? " code-block-wrap" : ""}`} dir="ltr">
       <header>
         <span>{language || "text"}</span>
         {diagram && (

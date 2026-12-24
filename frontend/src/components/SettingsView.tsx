@@ -19,6 +19,7 @@ import { PrivacySection } from "./settings/PrivacySection";
 import { LocalModelSection } from "./settings/LocalModelSection";
 import { McpSection } from "./settings/McpSection";
 import { ResearchSection } from "./settings/ResearchSection";
+import { stopKeyLabel } from "./settings/StopKeyRow";
 import { UsageSection } from "./settings/UsageSection";
 import { WorkspaceSection } from "./settings/WorkspaceSection";
 import { SETTINGS_SECTIONS, type Section } from "./settingsSections";
@@ -43,8 +44,15 @@ async function persist(
   const saved = await backend.saveSettings(settings);
   if (!window.flowDesktop) return { saved, desktopWarning: "" };
   try {
-    await window.flowDesktop.applyDesktopSettings(saved.desktop);
-    return { saved, desktopWarning: "" };
+    const applied = await window.flowDesktop.applyDesktopSettings(saved.desktop);
+    return {
+      saved,
+      // Said here too, not only by Windows: this is where the key was chosen.
+      desktopWarning:
+        applied?.stop_key_works === false
+          ? `another app uses ${stopKeyLabel(saved.desktop.stop_key)}, so the stop key does not work. Choose another one in Keyboard shortcuts.`
+          : "",
+    };
   } catch (error) {
     return { saved, desktopWarning: error instanceof Error ? error.message : String(error) };
   }

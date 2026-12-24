@@ -5,6 +5,7 @@ import {
   CircleX,
   FileCode2,
   Files,
+  FileText,
   FlaskConical,
   FolderGit2,
   Layers,
@@ -26,6 +27,7 @@ import { requestFile } from "../store/workspaceFiles";
 import { CapabilityChips } from "./CapabilityChips";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
+import { DocumentsList, documentsOf } from "./DocumentsList";
 import { GraphPanel } from "./GraphPanel";
 import { useCodeGraphLive } from "../store/codeGraphLive";
 import { LibraryPanel } from "./LibraryPanel";
@@ -59,6 +61,7 @@ export const GROUP_OF: Record<ArtifactTab, RailGroup> = {
   plan: "steps",
   output: "steps",
   canvas: "outputs",
+  documents: "outputs",
   report: "outputs",
   sources: "outputs",
   library: "inuse",
@@ -77,9 +80,12 @@ const FIRST_VIEW: Record<RailGroup, ArtifactTab> = {
   graph: "graph",
 };
 
-const OUTPUT_META: Record<"canvas" | "report" | "sources", { label: string; icon: LucideIcon }> = {
+type OutputView = "canvas" | "report" | "sources" | "documents";
+
+const OUTPUT_META: Record<OutputView, { label: string; icon: LucideIcon }> = {
   report: { label: "Report", icon: Microscope },
   sources: { label: "Sources", icon: FlaskConical },
+  documents: { label: "Documents", icon: FileText },
   canvas: { label: "Canvas", icon: PenSquare },
 };
 
@@ -119,6 +125,7 @@ export function ArtifactPanel({
   const errors = useMemo(() => timeline.filter(isProblem), [timeline]);
   const checkpoints = artifacts.filter((item) => item.kind === "file_checkpoint");
   const hasCanvas = artifacts.some((item) => item.kind === "canvas");
+  const hasDocuments = useMemo(() => documentsOf(timeline).length > 0, [timeline]);
   const coding = mode === "coding";
   // A Work task (and a 2.x chat) reads the document library; Code reads its
   // repository instead.
@@ -126,11 +133,12 @@ export function ArtifactPanel({
 
   /** What this task has made, newest kind first. */
   const outputViews = useMemo(() => {
-    const list: ("canvas" | "report" | "sources")[] = [];
+    const list: OutputView[] = [];
     if (mode === "research" && sessionId) list.push("report", "sources");
+    if (hasDocuments) list.push("documents");
     if (hasCanvas) list.push("canvas");
     return list;
-  }, [hasCanvas, mode, sessionId]);
+  }, [hasCanvas, hasDocuments, mode, sessionId]);
 
   const groups = useMemo<RailGroup[]>(() => {
     const list: RailGroup[] = ["steps", "outputs", "inuse"];
@@ -252,7 +260,8 @@ export function ArtifactPanel({
             <div className="panel-empty">
               <strong>Nothing made yet</strong>
               <span>
-                Reports, drafts opened in the canvas and other things this task makes appear here.
+                Reports, documents, drafts opened in the canvas and other things this task makes
+                appear here.
               </span>
             </div>
           )}
@@ -267,6 +276,7 @@ export function ArtifactPanel({
               }}
             />
           )}
+          {outputView === "documents" && <DocumentsList />}
           {outputView === "canvas" && (
             <Suspense fallback={<p role="status">Opening canvas…</p>}>
               <CanvasPanel />
@@ -404,7 +414,7 @@ function PlanTab() {
 
   return (
     <>
-      <PlanChecklist steps={plan} />
+      <PlanChecklist steps={plan} running={busy} />
 
       <div className="run-status">
         <div>
@@ -519,7 +529,8 @@ function ToolRun({ tool }: { tool: ToolCard }) {
         <ToolState status={tool.status} />
       </button>
       {open && (
-        <pre aria-live={tool.status === "running" ? "polite" : "off"}>
+        // Not a live region: one growing text was read out again at every line.
+        <pre>
           {tool.result ??
             tool.liveOutput ??
             (tool.status === "running" ? "Waiting for output…" : "No output was recorded.")}

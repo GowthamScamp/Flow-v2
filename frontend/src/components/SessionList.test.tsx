@@ -22,20 +22,21 @@ const resumeSession = vi.fn();
 let busy = false;
 let openSessionId: string | null = "s1";
 
-vi.mock("../store/session", () => ({
-  useSession: (
-    selector: (state: {
-      sessionId: string | null;
-      busy: boolean;
-      resumeSession: (id: string | null) => void;
-    }) => unknown,
-  ) =>
-    selector({
-      sessionId: openSessionId,
-      busy,
-      resumeSession: (id: string | null) => resumeSession(id),
-    }),
-}));
+vi.mock("../store/session", () => {
+  const state = () => ({
+    sessionId: openSessionId,
+    busy,
+    resumeSession: (id: string | null) => resumeSession(id),
+    noteTitleOf: () => undefined,
+    noteProjectOf: () => undefined,
+  });
+  return {
+    useSession: Object.assign(
+      (selector: (value: ReturnType<typeof state>) => unknown) => selector(state()),
+      { getState: state },
+    ),
+  };
+});
 
 const rows = [
   {
@@ -155,6 +156,82 @@ describe("SessionList", () => {
     expect(undo?.action?.label).toBe("Undo");
     undo?.action?.run();
     await waitFor(() => expect(backend.restoreSession).toHaveBeenCalledWith("s1"));
+  });
+
+  describe("keeps the keyboard's place", () => {
+    afterEach(() => {
+      vi.mocked(backend.sessions).mockImplementation(async () => rows as never);
+    });
+
+    it("on the next row's Delete, then on the list when no row is left", async () => {
+      renderList();
+      const first = await screen.findByRole("button", { name: "Delete Open conversation" });
+      vi.mocked(backend.sessions).mockImplementation(async () => [rows[1]] as never);
+      first.focus();
+      fireEvent.click(first);
+
+      await waitFor(() => expect(first).not.toBeInTheDocument());
+      const last = screen.getByRole("button", { name: "Delete Some other conversation" });
+      await waitFor(() => expect(last).toHaveFocus());
+
+      vi.mocked(backend.sessions).mockImplementation(async () => [] as never);
+      fireEvent.click(last);
+      await waitFor(() => expect(last).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("group", { name: "sessions" })).toHaveFocus());
+    });
+
+    it("on the row's Rename when the field closes, by Escape, Cancel or Save", async () => {
+      renderList();
+      await screen.findByText("Open conversation");
+      const rename = () => screen.getByRole("button", { name: "Rename Open conversation" });
+
+      fireEvent.click(rename());
+      fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Escape" });
+      await waitFor(() => expect(rename()).toHaveFocus());
+
+      fireEvent.click(rename());
+      const cancel = screen.getByRole("button", { name: "Cancel rename" });
+      cancel.focus();
+      fireEvent.click(cancel);
+      await waitFor(() => expect(rename()).toHaveFocus());
+
+      fireEvent.click(rename());
+      fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Renamed" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+      await waitFor(() => expect(rename()).toHaveFocus());
+    });
+
+    it("on the same row when pinning moves it to another group", async () => {
+      renderList();
+      const pin = await screen.findByRole("button", { name: "Pin Some other conversation" });
+      vi.mocked(backend.sessions).mockImplementation(
+        async () => [rows[0], { ...rows[1], pinned: true }] as never,
+      );
+      pin.focus();
+      fireEvent.click(pin);
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Unpin Some other conversation" })).toHaveFocus(),
+      );
+    });
+
+    it("nowhere else, when it was moved while the delete was under way", async () => {
+      let finish: () => void = () => undefined;
+      vi.mocked(backend.deleteSession).mockImplementationOnce(
+        () => new Promise((resolve) => (finish = () => resolve({} as never))),
+      );
+      renderList();
+      const button = await screen.findByRole("button", { name: "Delete Open conversation" });
+      button.focus();
+      fireEvent.click(button);
+      const search = screen.getByLabelText("Search sessions");
+      search.focus();
+      onSessionDeleted.mockClear();
+      finish();
+
+      await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s1"));
+      expect(search).toHaveFocus();
+    });
   });
 
   it("reports the deleted conversation so the caller can leave a dead route", async () => {

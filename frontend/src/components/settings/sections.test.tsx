@@ -338,7 +338,7 @@ describe("settings rows", () => {
 });
 
 /**
- * Semantic memory got an embedded backend that needs no Qdrant server, and the
+ * Memory got an embedded backend that needs no Qdrant server, and the
  * settings screen kept asking for a server URL and an API key regardless --
  * fields that are inert for the default store, presented as though the feature
  * depended on filling them in.
@@ -368,14 +368,18 @@ describe("PrivacySection", () => {
   it("offers a choice between the embedded store and a server", () => {
     render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
 
-    expect((screen.getByLabelText("Vector storage") as HTMLSelectElement).value).toBe("local");
+    expect((screen.getByLabelText("Where memory is kept") as HTMLSelectElement).value).toBe(
+      "local",
+    );
   });
 
   it("records the chosen backend in the draft", () => {
     const setDraft = vi.fn();
     render(<PrivacySection draft={withMemory("local")} setDraft={setDraft} />);
 
-    fireEvent.change(screen.getByLabelText("Vector storage"), { target: { value: "server" } });
+    fireEvent.change(screen.getByLabelText("Where memory is kept"), {
+      target: { value: "server" },
+    });
 
     expect(setDraft).toHaveBeenCalledWith(
       expect.objectContaining({ memory: expect.objectContaining({ backend: "server" }) }),
@@ -406,8 +410,8 @@ describe("PrivacySection", () => {
     expect(screen.getByLabelText("Collection prefix")).toBeInTheDocument();
   });
 
-  it("opens Vector memory on the memory switch, not on retention rows", () => {
-    // "Privacy & retention" and "Vector memory" rendered the same page, so the
+  it("opens Memory on the memory switch, not on retention rows", () => {
+    // "Privacy & retention" and "Memory" rendered the same page, so the
     // memory entry -- where the library's "turn it on" link lands -- opened on
     // four unrelated retention rows.
     const { unmount } = render(
@@ -419,7 +423,7 @@ describe("PrivacySection", () => {
 
     render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="privacy" />);
     expect(screen.getByLabelText("Keep task and session history")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Vector storage")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Where memory is kept")).not.toBeInTheDocument();
   });
 
   it("asks before a shorter limit deletes history, and waits for the whole number", async () => {
@@ -466,6 +470,27 @@ describe("PrivacySection", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("has one name for memory, and folds the technical fields under Advanced", () => {
+    const { container } = render(
+      <PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="memory" />,
+    );
+    const advanced = screen.getByText("Advanced").closest("details") as HTMLDetailsElement;
+
+    expect(advanced.open).toBe(false);
+    for (const field of ["Where memory is kept", "Collection prefix", "FastEmbed model"]) {
+      expect(advanced).toContainElement(screen.getByLabelText(field));
+    }
+    expect(advanced).not.toContainElement(screen.getByLabelText("Enabled"));
+    expect(container).not.toHaveTextContent(/semantic|vector/i);
+    expect(SETTINGS_SECTIONS.find((item) => item.id === "memory")?.label).toBe("Memory");
+  });
+
+  it("shows a server's address without looking for it", () => {
+    render(<PrivacySection draft={withMemory("server")} setDraft={vi.fn()} view="memory" />);
+
+    expect(screen.getByText("Advanced").closest("details")).toHaveAttribute("open");
+  });
+
   it("still offers to test the embedded store", () => {
     // Local does not mean nothing can go wrong: the first test downloads the
     // embedding model, which is the slowest and most failure-prone step there
@@ -473,6 +498,35 @@ describe("PrivacySection", () => {
     render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
 
     expect(screen.getByRole("button", { name: /Test/ })).toBeEnabled();
+  });
+});
+
+describe("AppearanceSection text size", () => {
+  const sized = (font_scale: number) =>
+    settings({
+      appearance: { theme: "system", font_scale, reduced_motion: false },
+    } as unknown as Partial<AppSettings>);
+
+  it("is chosen in percent, and kept as the factor the setting holds", () => {
+    const setDraft = vi.fn();
+    render(<AppearanceSection draft={sized(1)} setDraft={setDraft} view="appearance" />);
+    const field = screen.getByLabelText<HTMLSelectElement>("Text size");
+
+    expect(field.selectedOptions[0]).toHaveTextContent("100%");
+    const sizes = [...field.options].map((option) => option.textContent);
+    expect([sizes[0], sizes.at(-1)]).toEqual(["80%", "200%"]);
+    fireEvent.change(field, { target: { value: "125" } });
+
+    expect(setDraft).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ appearance: expect.objectContaining({ font_scale: 1.25 }) }),
+    );
+  });
+
+  it("still shows a size that was typed before there was a list", () => {
+    render(<AppearanceSection draft={sized(1.35)} setDraft={vi.fn()} view="appearance" />);
+    const field = screen.getByLabelText<HTMLSelectElement>("Text size");
+
+    expect(field.selectedOptions[0]).toHaveTextContent("135%");
   });
 });
 

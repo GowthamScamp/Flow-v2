@@ -536,6 +536,7 @@
 .project-view-title h1 {
   margin: 0;
   font-size: var(--text-xl);
+  font-weight: 650;
   line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
@@ -584,6 +585,7 @@
 .project-view-section h2 {
   margin: 0;
   font-size: var(--text-md);
+  font-weight: 650;
 }
 
 .project-view-section textarea {
@@ -1788,7 +1790,8 @@ button.topbar-crumb-project:hover {
 }
 
 .rail-inuse h3,
-.rail-section-title {
+.rail-section-title,
+.documents-list h3 {
   margin: 0;
   color: var(--text-faint);
   font-size: var(--text-xs);
@@ -2405,6 +2408,11 @@ button.topbar-crumb-project:hover {
   padding-top: var(--flow-space-3);
 }
 
+/* On the same edge as the headings under it. */
+.empty-sidebar:has(+ .run-status) {
+  margin-inline: 0;
+}
+
 .run-status h3 {
   margin: 0 0 var(--flow-space-2);
   color: var(--text-faint);
@@ -2452,6 +2460,8 @@ button.topbar-crumb-project:hover {
 }
 
 .run-dot {
+  /* A span outside a flex row has no width: the run's own dot never showed. */
+  display: inline-block;
   width: 7px;
   height: 7px;
   flex: 0 0 auto;
@@ -3153,6 +3163,7 @@ button.topbar-crumb-project:hover {
 .shortcut-help h2 {
   margin: 0;
   font-size: var(--text-xl);
+  font-weight: 650;
 }
 
 .shortcut-help table {
@@ -3454,6 +3465,7 @@ button.topbar-crumb-project:hover {
 .conversation-settings h2 {
   margin: 0;
   font-size: var(--text-xl);
+  font-weight: 650;
 }
 
 .conversation-settings > footer {
@@ -3595,6 +3607,10 @@ button.topbar-crumb-project:hover {
 /* Hunk-by-hunk review in the approval dialog. */
 /* @codemirror/merge paints its own Accept/Reject in fixed greens and reds,
    white on #22aa22 being ~3:1. Use the status tokens, which meet 4.5:1. */
+.diff-review .cm-chunkButtons button {
+  padding: 0 var(--flow-space-2);
+}
+
 .diff-review .cm-chunkButtons button[name="accept"] {
   background: var(--success);
   color: var(--surface-raised);

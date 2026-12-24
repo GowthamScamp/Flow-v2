@@ -82,6 +82,40 @@ function persistDraft(context: string, draft: string): void {
   }
 }
 
+/** What was typed and attached in a task's box and never sent. */
+export interface UnsentDraft {
+  text: string;
+  files: readonly AttachmentInfo[];
+}
+
+/**
+ * Take a deleted task's unsent text and files away, off this computer too, and
+ * hand them over for an Undo to put back.
+ */
+export function takeUnsent(sessionId: string): UnsentDraft {
+  const context = `session:${sessionId}`;
+  const { setAside, files, clearDraft, setFiles } = useComposer.getState();
+  // An edit of an earlier message was in the box, over what was typed before.
+  const aside = setAside?.context === context ? setAside : null;
+  const unsent = {
+    text: aside?.text ?? readDraft(context),
+    files: aside?.files ?? files[context] ?? NO_FILES,
+  };
+  if (aside) useComposer.setState({ setAside: null });
+  clearDraft(context);
+  setFiles(context, []);
+  return unsent;
+}
+
+/** An Undo brought the task back: its box is as it was. */
+export function restoreUnsent(sessionId: string, unsent: UnsentDraft): void {
+  const context = `session:${sessionId}`;
+  if (unsent.text) addToDraft(context, unsent.text);
+  if (unsent.files.length) {
+    useComposer.getState().setFiles(context, (files) => [...unsent.files, ...files]);
+  }
+}
+
 /** The box as it was before an edit of an earlier message took it over. */
 export interface SetAside {
   /** The task, and the message being edited in it. */

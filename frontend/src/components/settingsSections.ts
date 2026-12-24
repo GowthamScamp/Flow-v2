@@ -46,7 +46,7 @@ export const SETTINGS_SECTIONS: readonly {
   {
     id: "connectors",
     label: "Apps & connectors",
-    description: "Extensions · MCP servers and their tools",
+    description: "Extensions · MCP servers, connectors and skills",
   },
   {
     id: "research",
@@ -58,7 +58,7 @@ export const SETTINGS_SECTIONS: readonly {
     label: "Code graph",
     description: "Indexing, live updates and the repository map",
   },
-  { id: "memory", label: "Vector memory", description: "Recall and the document library" },
+  { id: "memory", label: "Memory", description: "Recall and the document library" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
   {
     id: "chat",
@@ -70,7 +70,7 @@ export const SETTINGS_SECTIONS: readonly {
     label: "Usage",
     description: "Work, research and Code, local and API",
   },
-  { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
+  { id: "appearance", label: "Appearance", description: "Theme, text size, and reduced motion" },
   { id: "shortcuts", label: "Keyboard shortcuts", description: "Workbench and navigation keys" },
   { id: "privacy", label: "Privacy & retention", description: "History and audit retention" },
   { id: "desktop", label: "Desktop", description: "Startup, window and notifications" },

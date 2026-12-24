@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../../api/client";
-import type { Connector } from "../../api/types";
+import type { Connector, ConnectorSignIn } from "../../api/types";
 import { ConfirmProvider } from "../ConfirmDialog";
 import { ConnectorsList } from "./ConnectorsList";
 
@@ -87,6 +87,34 @@ describe("Settings → Apps & connectors → Connectors", () => {
     expect(await screen.findByText("Signed in to Outlook.")).toBeInTheDocument();
     expect(backend.signInConnector).toHaveBeenCalledWith("outlook");
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  it("starts a sign-in again when its page was closed, and hears only the new one", async () => {
+    vi.mocked(backend.connectors).mockResolvedValue([connector()]);
+    const answers: ((result: ConnectorSignIn) => void)[] = [];
+    vi.mocked(backend.signInConnector).mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    show();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start again" }));
+    expect(backend.signInConnector).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      answers[0]({ ok: false, message: "This sign-in was ended.", connector: connector() }),
+    );
+    expect(screen.queryByText("This sign-in was ended.")).toBeNull();
+    expect(screen.getByText(/Finish signing in in your browser/)).toBeInTheDocument();
+
+    await act(async () =>
+      answers[1]({
+        ok: true,
+        message: "Signed in to Outlook.",
+        connector: connector({ state: "signed_in" }),
+      }),
+    );
+    expect(screen.getByText("Signed in to Outlook.")).toBeInTheDocument();
+    expect(screen.queryByText(/Finish signing in in your browser/)).toBeNull();
   });
 
   it("says why signing in did not finish", async () => {

@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { useSession } from "../store/session";
 import { PermissionPicker, TopBar } from "./TopBar";
 
 /** The props every top bar needs; each test adds what it is about. */
@@ -118,5 +119,44 @@ describe("PermissionPicker", () => {
     expect(picker).toBeDisabled();
     expect(picker).toHaveValue("supervised");
     expect(picker).toHaveAttribute("title", expect.stringContaining("when this run ends"));
+  });
+});
+
+describe("TopBar: what a button shows is in its name", () => {
+  const workspace = { id: "w1", name: "demo", path: "C:\\demo" } as never;
+
+  it("reads the folder and its branch out, and what the button does", () => {
+    const { unmount } = render(bar({ mode: "coding", workspace, branch: null }));
+    expect(
+      screen.getByRole("button", { name: "demo, no git. Switch workspace" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    render(bar({ mode: "coding", workspace, branch: "main" }));
+    expect(
+      screen.getByRole("button", { name: "demo, main. Switch workspace" }),
+    ).toBeInTheDocument();
+  });
+
+  it("can be asked for by the word on it", () => {
+    const onOpenPalette = vi.fn();
+    render(bar({ onOpenPalette }));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Search/ }));
+
+    expect(onOpenPalette).toHaveBeenCalled();
+  });
+
+  it("opens the setting for where commands run from the reach badge", () => {
+    useSession.setState({ adapters: { sandbox: "no-exec" } as never });
+    const onManageCommands = vi.fn();
+    const onManageWorkspaces = vi.fn();
+    render(bar({ mode: "coding", onManageCommands, onManageWorkspaces }));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Commands off: / }));
+
+    expect(onManageCommands).toHaveBeenCalled();
+    expect(onManageWorkspaces).not.toHaveBeenCalled();
+    act(() => useSession.setState({ adapters: null }));
   });
 });

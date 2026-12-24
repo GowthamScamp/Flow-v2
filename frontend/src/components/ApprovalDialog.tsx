@@ -87,12 +87,14 @@ export function ApprovalDialog() {
   /** The request an answer could not be sent for: the connection was down. */
   const [unsent, setUnsent] = useState<string | null>(null);
   const settled = useSettledAnswer(approval?.id);
-  const answer: typeof answerApproval = (...reply) => {
+  const connected = useSession((s) => s.connected);
+  const send = (reply: () => void) => {
     const id = approval?.id;
-    answerApproval(...reply);
+    reply();
     // Still there: nothing was sent. Without a word, the button looked dead.
     setUnsent(id && useSession.getState().approval?.id === id ? id : null);
   };
+  const answer: typeof answerApproval = (...reply) => send(() => answerApproval(...reply));
   const returnFocus = useReturnFocus();
   const autoApproveWrites = useSession((s) => s.autoApproveWrites);
   const approveRemaining = useSession((s) => s.approveRemainingWrites);
@@ -131,12 +133,13 @@ export function ApprovalDialog() {
   // Once the turn's remaining writes are approved, later write requests are
   // answered without ever being shown. A command still opens the dialog: it
   // arrives with no proposed content, so `isWrite` is false and this skips it.
-  // Web access works the same way, and only for web requests.
+  // Web access works the same way, and only for web requests. One that could
+  // not be sent goes once connected: nobody sees a request to answer again.
   useEffect(() => {
     if (approval && (autoWrite || (isWeb && autoApproveWeb))) {
       answerApproval(true);
     }
-  }, [approval, autoWrite, isWeb, autoApproveWeb, answerApproval]);
+  }, [approval, autoWrite, connected, isWeb, autoApproveWeb, answerApproval]);
 
   if (!approval) return null;
   if (autoWrite) return null;
@@ -303,6 +306,8 @@ export function ApprovalDialog() {
               placeholder="For example: use the existing helper in utils"
               onChange={(event) => setNote(event.target.value)}
               onKeyDown={(event) => {
+                // The Enter that ends a composition finishes a word, no more.
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Enter" && note.trim()) {
                   event.preventDefault();
                   reject();
@@ -335,7 +340,7 @@ export function ApprovalDialog() {
             {isWrite && approval.kind !== "protected_write" && !editing && (
               <button
                 className="approval-secondary"
-                onClick={approveRemaining}
+                onClick={() => send(approveRemaining)}
                 title="Apply this edit and the rest of this turn's edits without asking again"
               >
                 <FastForward aria-hidden size={13} />
@@ -345,7 +350,7 @@ export function ApprovalDialog() {
             {isWeb && (
               <button
                 className="approval-secondary"
-                onClick={approveRemainingWeb}
+                onClick={() => send(approveRemainingWeb)}
                 title="Allow this and the rest of this turn's web searches and page reads"
               >
                 <FastForward aria-hidden size={13} />

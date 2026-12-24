@@ -1,8 +1,12 @@
 /** What the shell does when something goes wrong, on its real functions. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+
+const require = createRequire(import.meta.url);
+const { stopKeyFrom, keyLabel } = require("../electron/activity.cjs");
 
 const source = readFileSync(new URL("../electron/main.cjs", import.meta.url), "utf8");
 
@@ -254,13 +258,20 @@ test("the remembered port is dropped for this launch when the backend cannot hav
   assert.deepEqual(asked, [21_005], "a setting that is wrong is not tried twice");
 });
 
-test("without a saved size the window fits the screen it opens on", () => {
-  const { normalizedWindowState } = shell(["normalizedWindowState"], {
-    screen: {
-      getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1366, height: 728 } }),
-      getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1366, height: 728 } }],
-    },
+/** The window's size and place with these monitors, the first one the main one. */
+function windowOn(...workAreas) {
+  const displays = workAreas.map((workArea) => ({ workArea }));
+  const { normalizedWindowState } = shell(["normalizedWindowState", "monitorOf"], {
+    MIN_WINDOW: { width: 900, height: 600 },
+    TITLE_BAR_HEIGHT: 36,
+    screen: { getPrimaryDisplay: () => displays[0], getAllDisplays: () => displays },
   });
+  // Through JSON: objects made inside the VM have another realm's prototype.
+  return (saved) => JSON.parse(JSON.stringify(normalizedWindowState(saved)));
+}
+
+test("without a saved size the window fits the screen it opens on", () => {
+  const normalizedWindowState = windowOn({ x: 0, y: 0, width: 1366, height: 728 });
   const fresh = normalizedWindowState({});
   assert.equal(fresh.width, 1366);
   assert.equal(fresh.height, 728);
@@ -270,19 +281,129 @@ test("without a saved size the window fits the screen it opens on", () => {
   assert.equal(away.x, undefined);
 });
 
-test("launch at startup is registered only by the installed app", () => {
-  const registered = [];
-  const run = (isPackaged, env) => {
-    const { applyDesktopPreferences } = shell(["applyDesktopPreferences"], {
+test("a window on a larger second monitor comes back at its own size", () => {
+  const main = { x: 0, y: 0, width: 1536, height: 816 };
+  const second = { x: 1536, y: 0, width: 2560, height: 1392 };
+  const saved = { x: 1700, y: 40, width: 2200, height: 1300 };
+  const { minWidth, minHeight, maximized, ...back } = windowOn(main, second)(saved);
+  assert.deepEqual(back, saved);
+  assert.deepEqual([minWidth, minHeight, maximized], [900, 600, false]);
+  // Unplugged since: the main screen, as large as that one allows.
+  const moved = windowOn(main)(saved);
+  assert.deepEqual([moved.width, moved.height, moved.x], [1536, 816, undefined]);
+});
+
+test("a window whose title bar no screen shows any more is not put back there", () => {
+  const main = { x: 0, y: 0, width: 1920, height: 1040 };
+  // It was on a monitor above: its lower edge alone would still reach the main one.
+  assert.equal(windowOn(main)({ x: 200, y: -800, width: 1200, height: 900 }).y, undefined);
+  // Hanging off an edge is the user's own choice, as long as it can be moved back.
+  assert.equal(windowOn(main)({ x: -300, y: 900, width: 1200, height: 900 }).y, 900);
+  assert.equal(windowOn(main)({ x: 1900, y: 100, width: 1200, height: 900 }).x, undefined);
+});
+
+test("with high scaling the window is no taller than the screen, at its smallest too", () => {
+  // 1920x1080 at 175 %.
+  const small = windowOn({ x: 0, y: 0, width: 1097, height: 577 })({});
+  assert.deepEqual(
+    [small.width, small.height, small.minWidth, small.minHeight],
+    [1097, 577, 900, 577],
+  );
+});
+
+/** applyDesktopPreferences with a Windows that remembers its login entries. */
+function loginItems({ isPackaged = true, env = {}, execPath = "C:/Flow/Flow.exe" } = {}) {
+  const calls = [];
+  let items = [];
+  const keys = [];
+  const { applyDesktopPreferences } = shell(
+    ["applyDesktopPreferences", "desktopPreferencesFrom", "startsAtLogin"],
+    {
       desktopPreferences: {},
       desktopPreferencesFile: "unused",
       fs: { writeFileSync: () => undefined, renameSync: () => undefined },
       isPackaged,
       LOGIN_ITEM_NAME: "electron.app.Flow",
-      process: { platform: "win32", env, execPath: "C:/Flow/Flow.exe" },
-      app: { setLoginItemSettings: (value) => registered.push({ ...value }) },
-    });
+      stopKeyFrom,
+      activity: { setStopKey: (key) => keys.push(key) > 0 },
+      process: { platform: "win32", env, execPath },
+      app: {
+        setLoginItemSettings: (value) => {
+          calls.push({ ...value });
+          items = value.openAtLogin ? [{ name: value.name, line: value.path }] : [];
+        },
+        // As Electron does it: an unquoted line is cut at its spaces, and found
+        // only when it is asked for unquoted too.
+        getLoginItemSettings: ({ path: asked }) => {
+          const cut = (line) => (line.startsWith('"') ? [line.slice(1, -1)] : line.split(" "));
+          return {
+            launchItems: items
+              .map(({ name, line }) => ({ name, path: cut(line)[0], args: cut(line).slice(1) }))
+              .filter((item) => item.path === cut(asked)[0]),
+          };
+        },
+      },
+    },
+  );
+  return { applyDesktopPreferences, calls, keys, forget: () => (items = []) };
+}
+
+test("what the user disabled in Task Manager stays disabled", () => {
+  for (const execPath of ["C:/Flow/Flow.exe", "C:/Users/A B/Programs/Flow/Flow.exe"]) {
+    const { applyDesktopPreferences, calls, forget } = loginItems({ execPath });
     applyDesktopPreferences({ launch_on_startup: true });
+    applyDesktopPreferences({ launch_on_startup: true });
+    // Setting it again would switch the entry back on (Electron's `enabled`).
+    assert.equal(calls.length, 1, execPath);
+    // Gone altogether is another matter: the setting still says to start.
+    forget();
+    applyDesktopPreferences({ launch_on_startup: true });
+    assert.equal(calls.length, 2);
+    // Turned off and on again in Flow: the user means it.
+    applyDesktopPreferences({ launch_on_startup: false });
+    applyDesktopPreferences({ launch_on_startup: true });
+    assert.deepEqual(
+      calls.map((call) => call.openAtLogin),
+      [true, true, false, true],
+    );
+  }
+});
+
+test("the stop key from Settings reaches the shell, and only a valid one", () => {
+  const { applyDesktopPreferences, keys } = loginItems();
+  const applied = applyDesktopPreferences({ stop_key: "Control+Alt+K" });
+  assert.equal(applied.stop_key, "Control+Alt+K");
+  assert.equal(applied.stop_key_works, true);
+  assert.equal(applyDesktopPreferences({ stop_key: "F1" }).stop_key, "Control+Alt+Shift+S");
+  assert.deepEqual(keys, ["Control+Alt+K", "Control+Alt+Shift+S"]);
+  // The one that registers is the controller's, not a fixed one.
+  assert.match(source, /globalShortcut\.register\(key, /);
+  assert.match(source, /desktopPreferences\.stop_key,\n\);/);
+});
+
+test("the user is told of a stop key that does not work, whatever Windows allows", () => {
+  const shown = [];
+  const context = shell(["tellStopKeyRefused"], {
+    keyLabel,
+    notify: (value) => shown.push(value) > 0,
+    dialog: { showMessageBox: async (...args) => shown.push(args.at(-1)) },
+    win: null,
+  });
+  context.tellStopKeyRefused("Control+Super+K");
+  assert.match(shown[0].body, /Ctrl\+Win\+K[\s\S]*Settings → Keyboard shortcuts/);
+  // No notifications on this computer: a message instead of nothing.
+  context.notify = () => false;
+  context.tellStopKeyRefused("Control+Super+K");
+  assert.equal(shown.length, 2);
+  assert.match(shown[1].message, /stop key does not work/);
+});
+
+test("launch at startup is registered only by the installed app", () => {
+  const registered = [];
+  const run = (isPackaged, env) => {
+    const { applyDesktopPreferences, calls } = loginItems({ isPackaged, env });
+    applyDesktopPreferences({ launch_on_startup: true });
+    registered.push(...calls);
   };
   run(false, {});
   run(true, { FLOW_SMOKE_USER_DATA: "temp" });

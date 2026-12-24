@@ -21,6 +21,16 @@ contextBridge.exposeInMainWorld("flowDesktop", {
   openLogs: () => ipcRenderer.invoke("flow:open-logs"),
   /** Open the license ("license") or third-party notices ("notices") file. */
   openLegal: (which) => ipcRenderer.invoke("flow:open-legal", which),
+  /** Open Flow's data folder ("data") or its skills folder ("skills"). */
+  openFolder: (which) => ipcRenderer.invoke("flow:open-folder", which),
+  /** Called with `{ id, filename }` when a file has been saved; returns the way to stop. */
+  onDownloadDone: (callback) => {
+    const listener = (_event, done) => callback(done);
+    ipcRenderer.on("flow:download-done", listener);
+    return () => ipcRenderer.removeListener("flow:download-done", listener);
+  },
+  /** Show a saved file in its folder, by the id it was announced with. */
+  showDownload: (id) => ipcRenderer.invoke("flow:show-download", id),
   getDiagnostics: () => ipcRenderer.invoke("flow:diagnostics"),
   exportDiagnostics: () => ipcRenderer.invoke("flow:export-diagnostics"),
   applyDesktopSettings: (value) => ipcRenderer.invoke("flow:apply-desktop-settings", value),

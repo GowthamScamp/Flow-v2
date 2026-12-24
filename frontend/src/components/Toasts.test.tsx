@@ -25,10 +25,16 @@ describe("Toasts", () => {
     act(() => useSession.setState({ notifications: [] }));
   });
 
-  it("renders nothing when the feed is empty", () => {
-    const { container } = render(<Toasts />);
+  it("has its live region before there is a toast, so the first one is announced", () => {
+    render(<Toasts />);
+    const region = screen.getByRole("region", { name: "Notifications" });
 
-    expect(container.firstChild).toBeNull();
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(region).toBeEmptyDOMElement();
+
+    pushNotification("info", "First notice");
+    expect(screen.getByRole("region", { name: "Notifications" })).toBe(region);
+    expect(region).toHaveTextContent("First notice");
   });
 
   it("renders the notification feed that previously had no surface", () => {

@@ -36,6 +36,7 @@ import { ModelSetupCard } from "./ModelSetupCard";
 import { ModelStatus } from "./ModelStatus";
 import { ProjectView } from "./ProjectView";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
+import { documentsOf } from "./DocumentsList";
 import { RuntimePanel } from "./RuntimePanel";
 import { RuntimeRow } from "./RuntimeRow";
 import { SessionSidebar } from "./SessionSidebar";
@@ -54,11 +55,17 @@ import { useProjects } from "../store/projects";
  * There is no activity rail, no surface-tab strip, and no bottom panel — those
  * three showed overlapping views of the same run state.
  */
-/** Resolves true once the socket is ready, or false if it does not come back. */
-function untilConnected(timeoutMs = 15_000): Promise<boolean> {
+/**
+ * Resolves true once this session's socket is ready, or false if it does not
+ * come back or another one was opened meanwhile.
+ */
+function untilConnected(sessionId: string, timeoutMs = 15_000): Promise<boolean> {
   return new Promise((resolve) => {
-    if (useSession.getState().connected) {
-      resolve(true);
+    const settled = (state: { connected: boolean; sessionId: string | null }): boolean | null =>
+      state.sessionId !== sessionId ? false : state.connected ? true : null;
+    const now = settled(useSession.getState());
+    if (now !== null) {
+      resolve(now);
       return;
     }
     const timer = setTimeout(() => {
@@ -66,11 +73,11 @@ function untilConnected(timeoutMs = 15_000): Promise<boolean> {
       resolve(false);
     }, timeoutMs);
     const unsubscribe = useSession.subscribe((state) => {
-      if (state.connected) {
-        clearTimeout(timer);
-        unsubscribe();
-        resolve(true);
-      }
+      const result = settled(state);
+      if (result === null) return;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(result);
     });
   });
 }
@@ -220,6 +227,10 @@ export function Workbench({
     provider.model.trim() &&
     (provider.kind !== "openrouter" || provider.api_key_configured),
   );
+  // Only when the provider says so; null means that nobody has asked it yet.
+  // Research searches by itself, whatever its model can do.
+  const withoutTools =
+    providerReady && mode !== "research" && provider?.capabilities?.tool_calling === false;
   const updateConversationModel = useConversationModel((state) => state.update);
   const pendingPermission = useConversationModel((state) => state.pendingPermission);
   const bindingSettings = hasLoadedBinding ? (binding?.settings ?? null) : undefined;
@@ -341,26 +352,36 @@ export function Workbench({
   // What the side panel can show here, for the palette's commands: a command
   // for a view this task does not have opened the panel on something else.
   const hasCanvas = useSession((state) => state.artifacts.some((item) => item.kind === "canvas"));
+  const hasDocuments = useSession((state) => documentsOf(state.timeline).length > 0);
   const hasChanges = useSession((state) =>
     state.artifacts.some((item) => item.kind === "file_checkpoint"),
   );
   const panels = useMemo<ArtifactTab[]>(() => {
     const list: ArtifactTab[] = ["plan", "output", "library"];
     if (mode === "research" && sessionId) list.push("report", "sources");
+    if (hasDocuments) list.push("documents");
     if (hasCanvas) list.push("canvas");
     if (mode === "coding" && hasChanges) list.push("changes");
     if (mode === "coding" && workspace) list.push("files", "graph");
     return list;
-  }, [hasCanvas, hasChanges, mode, sessionId, workspace]);
+  }, [hasCanvas, hasChanges, hasDocuments, mode, sessionId, workspace]);
   const autoOpened = useRef(new Set<string>());
   useEffect(() => {
     if (compact || !busy || !sessionId || autoOpened.current.has(sessionId)) return;
-    if (!planCount && !outputKind) return;
+    if (!planCount && !outputKind && !hasDocuments) return;
     autoOpened.current.add(sessionId);
     const app = useApp.getState();
     if (app.artifactOpen) return;
-    app.setArtifactTab(planCount ? "plan" : outputKind === "canvas" ? "canvas" : "report");
-  }, [busy, compact, outputKind, planCount, sessionId]);
+    app.setArtifactTab(
+      planCount
+        ? "plan"
+        : outputKind === "canvas"
+          ? "canvas"
+          : outputKind === "report"
+            ? "report"
+            : "documents",
+    );
+  }, [busy, compact, hasDocuments, outputKind, planCount, sessionId]);
 
   // Below the compact width the artifact panel covers the conversation. It must
   // never be what a newly opened conversation shows, so close it whenever the
@@ -397,12 +418,13 @@ export function Workbench({
 
   useEffect(() => {
     // Work has no runtime panel; opening it there would only leave it open,
-    // unasked for, in the next coding conversation.
-    if (requestedMode !== "work" && runtimeSignal > previousRuntimeSignal.current) {
+    // unasked for, in the next coding conversation. And only for what a run
+    // does now: the commands of a saved session opened it to be read.
+    if (requestedMode !== "work" && busy && runtimeSignal > previousRuntimeSignal.current) {
       setRuntimeOpen(true);
     }
     previousRuntimeSignal.current = runtimeSignal;
-  }, [requestedMode, runtimeSignal, setRuntimeOpen]);
+  }, [busy, requestedMode, runtimeSignal, setRuntimeOpen]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -605,6 +627,8 @@ export function Workbench({
     }
     try {
       const updated = await backend.updateSession(sessionId, { permission_mode });
+      // Another one was opened while it was saved: that one stays on screen.
+      if (useSession.getState().sessionId !== sessionId) return true;
       setBinding(updated);
       // The mode is fixed when the conversation connects.
       connect(requestedMode, sessionId);
@@ -621,16 +645,22 @@ export function Workbench({
 
   /** Switch to what was chosen, then tell the agent to go ahead. */
   async function approvePlan(permission_mode: PermissionMode): Promise<void> {
+    // The plan of this session: the go-ahead must not reach another one.
+    if (!sessionId) return;
     setApprovingPlan(true);
     try {
       if (!(await changePermission(permission_mode))) return;
       const sent =
-        (await untilConnected()) && (await useSession.getState().sendPrompt(PLAN_APPROVED_PROMPT));
+        (await untilConnected(sessionId)) &&
+        (await useSession.getState().sendPrompt(PLAN_APPROVED_PROMPT));
       if (!sent) {
+        const left = useSession.getState().sessionId !== sessionId;
         toast({
           level: "error",
           title: "The plan was not started",
-          message: `The mode has changed. Send “go ahead” when the ${noun.one} has connected again.`,
+          message: left
+            ? `The mode has changed. Open that ${noun.one} again and send “go ahead”.`
+            : `The mode has changed. Send “go ahead” when the ${noun.one} has connected again.`,
         });
       }
     } finally {
@@ -780,6 +810,7 @@ export function Workbench({
       mode={requestedMode}
       onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
       onNewConversation={() => newConversation()}
+      onOpenSettings={onOpenSettings}
       onClose={() => navigate(location.pathname)}
       onDeleted={(ids) => {
         for (const id of ids) forgetSession(id);
@@ -821,12 +852,22 @@ export function Workbench({
         ) : undefined
       }
       aboveComposer={
-        planWaiting ? (
-          <PlanApprovalCard
-            onApprove={(next) => void approvePlan(next)}
-            disabled={approvingPlan || !connected}
-          />
-        ) : undefined
+        <>
+          {planWaiting && (
+            <PlanApprovalCard
+              onApprove={(next) => void approvePlan(next)}
+              disabled={approvingPlan || !connected}
+            />
+          )}
+          {withoutTools && (
+            <p className="composer-note" role="note">
+              <span>{provider?.model} can't use tools, so it can't read files or search.</span>{" "}
+              <button type="button" onClick={() => onOpenSettings("providers")}>
+                Choose another model
+              </button>
+            </p>
+          )}
+        </>
       }
     />
   );
@@ -915,6 +956,7 @@ export function Workbench({
         branch={branch}
         onSelectWorkspace={(id) => void selectWorkspace(id)}
         onManageWorkspaces={() => onOpenSettings("workspaces")}
+        onManageCommands={() => onOpenSettings("permissions")}
         mode={mode}
         project={contextProject ? { id: contextProject.id, name: contextProject.name } : undefined}
         conversationTitle={sessionId ? (conversationTitle ?? "") : null}

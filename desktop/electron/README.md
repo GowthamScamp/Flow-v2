@@ -12,6 +12,7 @@ packaged into `app.asar`.
 | `context-menu.cjs`  | The right-click menu: cut, copy, paste, spelling                                                                                            |
 | `activity.cjs`      | Follows what the backend is doing: holds the stop key and shows the indicator only while something runs                                     |
 | `overlay.*`         | The "Flow is using <app>" indicator window and its preload                                                                                  |
+| `downloads.cjs`     | "Show in folder" for a saved file: keeps the path here and gives the page an id                                                             |
 | `diagnostics.cjs`   | Downloads the diagnostics bundle from a fixed endpoint; the renderer supplies no URL or path                                                |
 | `log-security.cjs`  | Redacts secrets from native logs, across stderr chunk boundaries                                                                            |
 | `updates.cjs`       | Optional update checks                                                                                                                      |

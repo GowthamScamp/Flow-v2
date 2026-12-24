@@ -50,7 +50,8 @@ export function Toasts() {
     };
   }, []);
 
-  if (notifications.length === 0 && toasts.length === 0) return null;
+  // Drawn also when empty: a screen reader announces what is added to a live
+  // region it already knows, and often misses one that arrives with its text.
   return (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
       {notifications.map((item, index) => (

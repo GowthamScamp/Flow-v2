@@ -71,8 +71,11 @@ npm --prefix "${PROJECT_DIR}/desktop" run verify:artifacts:linux
 
 DEB_VERSION="$(dpkg-deb --field "${DEB}" Version)"
 DEB_ARCHITECTURE="$(dpkg-deb --field "${DEB}" Architecture)"
-if [[ "${DEB_VERSION}" != "${VERSION}" ]]; then
-  echo "[ubuntu-build] Debian version ${DEB_VERSION} does not match ${VERSION}" >&2
+# Debian sorts "3.0.0~beta.1" before 3.0.0, which "-" would not; the packager
+# writes it that way.
+EXPECTED_DEB_VERSION="$(tr - '~' <<<"${VERSION}")"
+if [[ "${DEB_VERSION}" != "${EXPECTED_DEB_VERSION}" ]]; then
+  echo "[ubuntu-build] Debian version ${DEB_VERSION} does not match ${EXPECTED_DEB_VERSION}" >&2
   exit 1
 fi
 if [[ "${DEB_ARCHITECTURE}" != "amd64" ]]; then

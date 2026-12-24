@@ -100,3 +100,39 @@ test("says what it notifies about, and turns it off in the draft", () => {
   fireEvent.click(screen.getByLabelText("Notify me when Flow needs me, or a long run ends"));
   expect(setDraft).toHaveBeenCalledWith({ desktop: { ...desktop, notify_when_done: false } });
 });
+
+const PREFERENCES = {
+  desktop: {
+    launch_on_startup: false,
+    restore_window: true,
+    open_logs_on_error: true,
+    notify_when_done: true,
+  },
+} as unknown as AppSettings;
+const SECURITY = {
+  security: { credential_store: "test", credential_store_durable: true },
+} as unknown as Bootstrap;
+
+test("opens Flow's data folder, and says so when it could not", async () => {
+  const openFolder = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  window.flowDesktop = { platform: "win32", openFolder } as unknown as FlowDesktopBridge;
+  render(
+    <DesktopSection bootstrap={SECURITY} draft={PREFERENCES} setDraft={vi.fn()} view="desktop" />,
+  );
+  const button = screen.getByRole("button", { name: "Open Flow's data folder" });
+
+  fireEvent.click(button);
+  await waitFor(() => expect(openFolder).toHaveBeenCalledWith("data"));
+  expect(screen.queryByText("The folder could not be opened.")).not.toBeInTheDocument();
+
+  fireEvent.click(button);
+  expect(await screen.findByText("The folder could not be opened.")).toBeInTheDocument();
+});
+
+test("offers no folder in a browser, which cannot open one", () => {
+  render(
+    <DesktopSection bootstrap={SECURITY} draft={PREFERENCES} setDraft={vi.fn()} view="desktop" />,
+  );
+
+  expect(screen.queryByRole("button", { name: /data folder/ })).not.toBeInTheDocument();
+});

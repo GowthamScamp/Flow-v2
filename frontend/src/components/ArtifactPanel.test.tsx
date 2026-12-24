@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { ConfirmProvider } from "./ConfirmDialog";
@@ -99,6 +99,49 @@ describe("ArtifactPanel", () => {
     useApp.setState({ artifactTab: "canvas" });
     render(<ArtifactPanel workspace={undefined} mode="work" />);
     expect(screen.getByText("Nothing made yet")).toBeVisible();
+  });
+
+  it("lists the documents a Work task made under Outputs", () => {
+    useApp.setState({ artifactTab: "canvas" });
+    const wrote = {
+      kind: "tool",
+      id: "t1",
+      toolCallId: "tc1",
+      name: "office_write",
+      args: { path: "plan.docx" },
+      status: "ok",
+      result: "Made C:\\Docs\\plan.docx (Word document, 9 bytes).",
+    };
+    useSession.setState({ timeline: [wrote] as never });
+    render(<ArtifactPanel workspace={undefined} mode="work" />);
+
+    const outputs = screen.getByRole("tabpanel", { name: /Outputs/ });
+    expect(within(outputs).getByRole("heading", { name: "Documents" })).toBeVisible();
+    expect(within(outputs).getByText("plan.docx")).toBeVisible();
+    expect(screen.queryByText("Nothing made yet")).toBeNull();
+  });
+
+  it("does not read running output out over and over", () => {
+    useSession.setState({
+      busy: true,
+      timeline: [ran({ status: "running", result: undefined, liveOutput: "line 1" })] as never,
+    });
+    render(<ArtifactPanel workspace={undefined} mode="coding" />);
+    expect(screen.getByText("line 1").closest("[aria-live]")).toBeNull();
+    act(() => useSession.setState({ busy: false }));
+  });
+
+  it("stops marking a step as in progress when the run has ended", () => {
+    useSession.setState({
+      busy: true,
+      plan: [{ text: "Write it", status: "active" }] as never,
+    });
+    render(<ArtifactPanel workspace={undefined} mode="work" />);
+    expect(screen.getByRole("img", { name: "In progress:" })).toHaveClass("active");
+
+    act(() => useSession.setState({ busy: false }));
+    expect(screen.queryByRole("img", { name: "In progress:" })).toBeNull();
+    expect(screen.getByRole("img", { name: "Not finished:" })).not.toHaveClass("active");
   });
 
   const ran = (tool: Record<string, unknown>) => ({

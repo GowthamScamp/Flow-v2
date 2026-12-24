@@ -259,6 +259,7 @@ kbd {
 .setup-status.error,
 .inline-status.error {
   border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
   color: var(--danger);
 }
 

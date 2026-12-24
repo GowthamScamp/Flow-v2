@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { FileDiff, Undo2 } from "lucide-react";
+import { FileDiff, Redo2, Undo2 } from "lucide-react";
 import { backend } from "../api/client";
-import { rollbackSummary } from "../lib/rollback";
+import {
+  nothingToDo,
+  rollbackOutcome,
+  rollbackSummary,
+  withoutRollback,
+  withRollback,
+  type RollbackOutcome,
+} from "../lib/rollback";
 import { useSession, type TurnReportItem } from "../store/session";
 import { useConfirm } from "./ConfirmDialog";
 
@@ -23,54 +30,58 @@ export function TurnReportCard({ item }: { item: TurnReportItem }) {
   const [working, setWorking] = useState(false);
   const [status, setStatus] = useState("");
   const [undone, setUndone] = useState(false);
+  // The Changes tab rolls the same turn back, and undoes it, so its record comes
+  // first. A turn that has just ended is not in the list yet.
+  const record = useSession((state) =>
+    state.artifacts.find((artifact) => artifact.id === `turn-${item.runId}`),
+  );
+  const rolledBack = record ? Boolean(record.metadata.rolled_back_at) : undone;
 
   async function undo() {
     if (!sessionId || working) return;
     setWorking(true);
     setStatus("Checking what would change…");
     try {
-      const preview = await backend.previewRollback(sessionId, item.runId);
+      const preview = rolledBack
+        ? await backend.previewUndoRollback(sessionId, item.runId)
+        : await backend.previewRollback(sessionId, item.runId);
       setStatus("");
-      if (preview.restore.length === 0 && preview.remove.length === 0) {
-        setStatus("Nothing to undo: the workspace already matches how it was before this turn.");
+      if (!rolledBack && preview.restore.length === 0 && preview.remove.length === 0) {
+        setStatus(
+          nothingToDo(
+            "Nothing to undo: the workspace already matches how it was before this turn.",
+            preview,
+          ),
+        );
         return;
       }
       if (
         !(await confirm({
-          title: "Undo this turn's changes?",
-          body: rollbackSummary(preview),
-          confirmLabel: "Undo changes",
+          title: rolledBack ? "Undo the roll back?" : "Undo this turn's changes?",
+          body: rollbackSummary(preview, rolledBack),
+          confirmLabel: rolledBack ? "Undo roll back" : "Undo changes",
           tone: "danger",
         }))
       ) {
         return;
       }
-      const result = await backend.rollbackTurn(sessionId, item.runId);
+      let result: RollbackOutcome;
       // The Changes tab lists the same turn; it reads these.
-      useSession.setState((state) => ({
-        artifacts: state.artifacts.map((artifact) =>
-          artifact.run_id === item.runId && artifact.kind === "file_checkpoint"
-            ? { ...artifact, metadata: { ...artifact.metadata, reverted: true } }
-            : artifact.id === `turn-${item.runId}`
-              ? {
-                  ...artifact,
-                  metadata: { ...artifact.metadata, rolled_back_at: Date.now() / 1000 },
-                }
-              : artifact,
-        ),
-      }));
+      if (rolledBack) {
+        result = await backend.undoRollback(sessionId, item.runId);
+        useSession.setState((state) => ({
+          artifacts: withoutRollback(state.artifacts, item.runId),
+        }));
+      } else {
+        const done = await backend.rollbackTurn(sessionId, item.runId);
+        useSession.setState((state) => ({
+          artifacts: withRollback(state.artifacts, item.runId, done.undo_commit),
+        }));
+        result = done;
+      }
       window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
-      setUndone(true);
-      const skipped = result.skipped?.length ?? 0;
-      setStatus(
-        `Undone: ${result.restored} file${result.restored === 1 ? "" : "s"} restored` +
-          (result.removed.length ? `, ${result.removed.length} removed` : "") +
-          // Said here as the Changes tab says it: "Undone" alone would claim
-          // files it could not put back.
-          (skipped
-            ? `, ${skipped} left unchanged (behind a link, or open in another program).`
-            : "."),
-      );
+      setUndone(!rolledBack);
+      setStatus(rollbackOutcome(rolledBack ? "Roll back undone" : "Undone", result));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -94,11 +105,11 @@ export function TurnReportCard({ item }: { item: TurnReportItem }) {
         <button
           type="button"
           className="quiet-action"
-          disabled={busy || working || undone}
+          disabled={busy || working}
           onClick={() => void undo()}
         >
-          <Undo2 aria-hidden size={13} />
-          Undo
+          {rolledBack ? <Redo2 aria-hidden size={13} /> : <Undo2 aria-hidden size={13} />}
+          {rolledBack ? "Undo roll back" : "Undo"}
         </button>
       </header>
       <details>

@@ -16,4 +16,6 @@ tests here keep every stylesheet to them.
 | `onboarding.css` | First run and the status screens before the workbench               |
 
 The tests check that every class a component uses has a rule, that tokens exist, that media
-queries come last, that motion is reduced when the user asks, and the type scale.
+queries come last, that motion is reduced when the user asks, that focus and selection stay visible
+in a Windows contrast theme, that message text takes its direction from its words, and the type
+scale.

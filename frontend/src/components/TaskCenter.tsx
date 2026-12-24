@@ -100,7 +100,7 @@ export function TaskCenter({ sessions }: { sessions: SessionSummary[] }) {
       <Popover.Trigger asChild>
         <button
           className="icon-button task-center-toolbar"
-          aria-label="Open Task Center"
+          aria-label={activeCount ? `Open Task Center, ${activeCount} active` : "Open Task Center"}
           title="Task Center"
         >
           <ListTodo aria-hidden size={16} />

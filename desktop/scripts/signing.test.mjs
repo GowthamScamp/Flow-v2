@@ -1,6 +1,6 @@
 /** Signed Windows builds from a certificate on a token or cloud HSM. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -32,8 +32,9 @@ test("never builds unsigned by mistake", () => {
   );
 });
 
-test("the installer, the portable build and the app itself are checked", () => {
+test("the installer, the portable build and the app itself are checked", (t) => {
   const release = mkdtempSync(path.join(tmpdir(), "flow-release-"));
+  t.after(() => rmSync(release, { recursive: true, force: true }));
   writeFileSync(path.join(release, "Flow Setup 2.1.3.exe"), "");
   writeFileSync(path.join(release, "Flow-2.1.3-portable.exe"), "");
   writeFileSync(path.join(release, "latest.yml"), "");

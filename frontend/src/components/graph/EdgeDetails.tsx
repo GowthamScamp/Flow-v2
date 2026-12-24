@@ -27,6 +27,7 @@ export function EdgeDetails({
   target,
   sourceLabel,
   targetLabel,
+  refreshKey = 0,
   onClose,
   onOpen,
   onJump,
@@ -37,6 +38,8 @@ export function EdgeDetails({
   /** What the map calls each end, until the details arrive. */
   sourceLabel: string;
   targetLabel: string;
+  /** Changes when the code did: the lines may have moved. */
+  refreshKey?: number;
   onClose: () => void;
   onOpen?: (path: string, line: number | null) => void;
   onJump: (node: GraphNodeRef) => void;
@@ -51,9 +54,11 @@ export function EdgeDetails({
     regionRef.current?.focus();
   }, [source, target]);
 
+  // Another connection starts empty; the same one again is read in place.
+  useEffect(() => setDetails(null), [workspaceId, source, target]);
+
   useEffect(() => {
     let cancelled = false;
-    setDetails(null);
     setError(null);
     backend
       .codeGraphEdge(workspaceId, source, target)
@@ -61,12 +66,15 @@ export function EdgeDetails({
         if (!cancelled) setDetails(found);
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+        if (cancelled) return;
+        // Not what it was: one end may be gone from the code.
+        setDetails(null);
+        setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, source, target]);
+  }, [workspaceId, source, target, refreshKey]);
 
   const title = details
     ? `${nameOf(details.source)} → ${nameOf(details.target)}`

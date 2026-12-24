@@ -56,16 +56,23 @@ function updateFeed({
 /**
  * Start background update checks when a feed is configured.
  *
- * @param {{ isPackaged: boolean, log: (...parts: string[]) => void, feedOf?: typeof updateFeed, load?: () => import("electron-updater").AppUpdater }} options
+ * @param {{ isPackaged: boolean, log: (...parts: string[]) => void, env?: NodeJS.ProcessEnv, feedOf?: typeof updateFeed, load?: () => import("electron-updater").AppUpdater }} options
  * @returns {boolean} whether checks were started
  */
 function startUpdateChecks({
   isPackaged,
   log,
+  env = process.env,
   feedOf = updateFeed,
   load = () => require("electron-updater").autoUpdater,
 }) {
   if (!isPackaged) return false;
+  if (env.PORTABLE_EXECUTABLE_FILE) {
+    // An update runs Setup: the portable file would stay as it is, and Flow
+    // would be installed on a computer where it was only meant to be run.
+    log("updates: the portable version does not update itself");
+    return false;
+  }
   let feed;
   try {
     feed = feedOf();

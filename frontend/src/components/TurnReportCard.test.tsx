@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { useSession, type TurnReportItem } from "../store/session";
@@ -87,7 +87,42 @@ describe("TurnReportCard", () => {
     expect(mine.metadata.reverted).toBe(true);
     expect(turn.metadata.rolled_back_at).toEqual(expect.any(Number));
     expect(other.metadata).toEqual({});
-    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("can undo the roll back, and then offers it again", async () => {
+    const plan = { restore: ["src/a.py"], remove: [], changed_since: [], left_out: [] };
+    const done = { run_id: "run-1", restored: 1, removed: [], skipped: [], left_out: [] };
+    vi.spyOn(backend, "previewRollback").mockResolvedValue(plan);
+    vi.spyOn(backend, "rollbackTurn").mockResolvedValue({
+      ...done,
+      status: "rolled_back",
+      undo_commit: "abc1234",
+    });
+    vi.spyOn(backend, "previewUndoRollback").mockResolvedValue({
+      ...plan,
+      changed_since: ["mine.py"],
+    });
+    const undo = vi
+      .spyOn(backend, "undoRollback")
+      .mockResolvedValue({ ...done, status: "rollback_undone" });
+    // The turn's record reaches the window only when the session is opened again.
+    useSession.setState({ artifacts: [] });
+    show();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo roll back" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Changed since the roll back, and lost if you undo it: mine.py.",
+    );
+    expect(undo).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Undo roll back" }));
+
+    expect(await screen.findByText("Roll back undone: 1 file restored.")).toBeInTheDocument();
+    expect(undo).toHaveBeenCalledWith("s1", "run-1");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
   });
 
   it("says when a file could not be put back", async () => {

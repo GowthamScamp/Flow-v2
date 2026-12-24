@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe, LogIn, Plug, RefreshCw, TerminalSquare } from "lucide-react";
 import { backend } from "../../api/client";
 import type { McpDiscovery, McpPermission, McpServer } from "../../api/types";
@@ -8,6 +8,7 @@ import { ConnectorsList } from "./ConnectorsList";
 import { McpAddServer } from "./McpAddServer";
 import { McpReview } from "./McpReview";
 import { ToggleRow, type DraftProps } from "./rows";
+import { SkillsList } from "./SkillsList";
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -15,8 +16,8 @@ function errorText(cause: unknown): string {
 
 /**
  * Settings → Extensions → Apps & connectors (MCP): the master switch, each
- * server the user added with its tools, adding one, and the connectors built
- * into Flow (Outlook, Teams), which are listed on their own.
+ * server the user added with its tools, adding one, the connectors built into
+ * Flow (Outlook, Teams), which are listed on their own, and the skills.
  */
 export function McpSection({ draft, setDraft }: DraftProps) {
   const [servers, setServers] = useState<McpServer[] | null>(null);
@@ -92,6 +93,7 @@ export function McpSection({ draft, setDraft }: DraftProps) {
       )}
 
       <ConnectorsList />
+      <SkillsList />
     </div>
   );
 }
@@ -109,6 +111,19 @@ const TRANSPORT_LABEL: Record<McpServer["transport"], string> = {
   http: "Remote",
   builtin: "Built in",
 };
+
+/** Why a check failed; the lines after the first are the program's own. */
+function Reason({ message }: { message: string }) {
+  const [reason, ...said] = message.split("\n");
+  return (
+    <>
+      {reason}
+      {said.map((line, index) => (
+        <code key={index}>{line}</code>
+      ))}
+    </>
+  );
+}
 
 /** One server: its switches, its tools, and checking them again. */
 export function McpServerCard({
@@ -130,6 +145,7 @@ export function McpServerCard({
   );
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
+  const attempt = useRef(0);
 
   async function check() {
     setStatus("");
@@ -144,9 +160,13 @@ export function McpServerCard({
   }
 
   async function signIn() {
+    // Started again, only the newest sign-in's answer counts: Flow ended the
+    // one before it.
+    const mine = ++attempt.current;
     setPhase({ kind: "signing-in" });
     try {
       const result = await backend.signInMcpServer(server.id);
+      if (mine !== attempt.current) return;
       if (!result.ok) {
         setPhase({ kind: "failed", message: result.message || "Signing in did not finish." });
         return;
@@ -154,6 +174,7 @@ export function McpServerCard({
       // Signed in: look again, now that the server will answer.
       await check();
     } catch (cause) {
+      if (mine !== attempt.current) return;
       setPhase({ kind: "failed", message: errorText(cause) });
     }
   }
@@ -275,18 +296,30 @@ export function McpServerCard({
 
       {phase.kind === "checking" && (
         <p className="inline-status" role="status">
-          Checking its tools…
+          Checking its tools…{stdio && " A first start can take more than a minute."}
         </p>
       )}
 
       {phase.kind === "signing-in" && (
-        <p className="inline-status" role="status">
-          Finish signing in in your browser… Flow waits up to five minutes.
-        </p>
+        <>
+          <p className="inline-status" role="status">
+            Finish signing in in your browser… Flow waits up to five minutes.
+          </p>
+          <div className="card-actions">
+            <button type="button" onClick={() => void signIn()}>
+              <LogIn aria-hidden size={13} />
+              Start again
+            </button>
+          </div>
+        </>
       )}
 
       {phase.kind === "failed" && (
-        <ErrorState title="The check did not finish" detail={phase.message} onRetry={startCheck} />
+        <ErrorState
+          title="The check did not finish"
+          detail={<Reason message={phase.message} />}
+          onRetry={startCheck}
+        />
       )}
 
       {phase.kind === "result" && phase.discovery.sign_in_required && (

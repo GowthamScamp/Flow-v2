@@ -37,15 +37,16 @@ const { redactText, createRedactedLineWriter } = require("./log-security.cjs");
 const { saveDiagnostics } = require("./diagnostics.cjs");
 const { startUpdateChecks } = require("./updates.cjs");
 const {
-  DEFAULT_STOP_KEY,
   createActivityController,
   keyLabel,
+  stopKeyFrom,
   watchActivity,
 } = require("./activity.cjs");
 const { createIndicator } = require("./overlay.cjs");
 const { bringForward, createNotifier } = require("./notifications.cjs");
 const { contextMenuTemplate } = require("./context-menu.cjs");
 const { choosePort } = require("./port.cjs");
+const { createDownloads } = require("./downloads.cjs");
 
 // STORAGE ANCHOR — do not rename to match the product.
 //
@@ -120,28 +121,45 @@ const logFile = path.join(app.getPath("userData"), "desktop.log");
 const windowStateFile = path.join(app.getPath("userData"), "window-state.json");
 const desktopPreferencesFile = path.join(app.getPath("userData"), "desktop-preferences.json");
 
+/** The settings the shell acts on itself; anything unusable becomes its default. */
+function desktopPreferencesFrom(value) {
+  return {
+    launch_on_startup: value.launch_on_startup === true,
+    restore_window: value.restore_window !== false,
+    open_logs_on_error: value.open_logs_on_error === true,
+    stop_key: stopKeyFrom(value.stop_key),
+  };
+}
+
 function readDesktopPreferences() {
   try {
-    const value = JSON.parse(fs.readFileSync(desktopPreferencesFile, "utf8"));
-    return {
-      launch_on_startup: value.launch_on_startup === true,
-      restore_window: value.restore_window !== false,
-      open_logs_on_error: value.open_logs_on_error === true,
-    };
+    return desktopPreferencesFrom(JSON.parse(fs.readFileSync(desktopPreferencesFile, "utf8")));
   } catch {
-    return { launch_on_startup: false, restore_window: true, open_logs_on_error: false };
+    return desktopPreferencesFrom({});
   }
 }
 
 let desktopPreferences = readDesktopPreferences();
 
+/** Whether the system already starts this copy of Flow with the computer. */
+function startsAtLogin(executable) {
+  if (process.platform !== "win32") return app.getLoginItemSettings().openAtLogin;
+  // Electron cuts an entry written without quotes at its spaces, and finds it
+  // only when asked the same way: so ask both ways, and join what it cut.
+  return [executable, `"${executable}"`].some((asked) =>
+    app
+      .getLoginItemSettings({ path: asked })
+      .launchItems.some(
+        (item) =>
+          item.name === LOGIN_ITEM_NAME && [item.path, ...item.args].join(" ") === executable,
+      ),
+  );
+}
+
 function applyDesktopPreferences(value) {
   if (!value || typeof value !== "object") throw new Error("invalid desktop settings");
-  desktopPreferences = {
-    launch_on_startup: value.launch_on_startup === true,
-    restore_window: value.restore_window !== false,
-    open_logs_on_error: value.open_logs_on_error === true,
-  };
+  const launchedBefore = desktopPreferences.launch_on_startup;
+  desktopPreferences = desktopPreferencesFrom(value);
   try {
     const temp = `${desktopPreferencesFile}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(desktopPreferences), { encoding: "utf8", mode: 0o600 });
@@ -158,21 +176,23 @@ function applyDesktopPreferences(value) {
       !process.env.FLOW_SMOKE_USER_DATA &&
       (process.platform === "win32" || process.platform === "darwin")
     ) {
-      app.setLoginItemSettings({
-        openAtLogin: desktopPreferences.launch_on_startup,
-        ...(process.platform === "win32"
-          ? {
-              name: LOGIN_ITEM_NAME,
-              // The portable build runs from a folder that is removed on exit.
-              path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
-            }
-          : {}),
-      });
+      // The portable build runs from a folder that is removed on exit.
+      const executable = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      const wanted = desktopPreferences.launch_on_startup;
+      // Registering again would switch on what the user has since disabled in
+      // Task Manager, so an entry that is there is left as it is.
+      if (!wanted || !launchedBefore || !startsAtLogin(executable)) {
+        app.setLoginItemSettings({
+          openAtLogin: wanted,
+          ...(process.platform === "win32" ? { name: LOGIN_ITEM_NAME, path: executable } : {}),
+        });
+      }
     }
   } catch (err) {
     log("could not update launch-at-login:", err.message);
   }
-  return { ...desktopPreferences };
+  const stop_key_works = activity.setStopKey(desktopPreferences.stop_key);
+  return { ...desktopPreferences, stop_key_works };
 }
 
 function log(...parts) {
@@ -226,6 +246,8 @@ const DEFAULT_GROUND = "#1a1a19";
  */
 const CUSTOM_TITLE_BAR = process.platform === "win32" || process.platform === "linux";
 const TITLE_BAR_HEIGHT = 36;
+/** The smallest window the layout is made for. */
+const MIN_WINDOW = { width: 900, height: 600 };
 /** The default dark theme's --surface and --text-soft, until the renderer reports. */
 const DEFAULT_TITLE_BAR = { color: "#17181b", symbolColor: "#b0b2b8" };
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
@@ -281,28 +303,44 @@ function patchWindowState(patch, what) {
   }
 }
 
-/** Size and place for the window; without saved ones, a size this screen fits. */
+/**
+ * The monitor the saved window's title strip is on, as far as it can still be
+ * taken hold of there; null when it is off every screen.
+ */
+function monitorOf(saved) {
+  if (!Number.isFinite(saved.x) || !Number.isFinite(saved.y)) return null;
+  const right = saved.x + (Number(saved.width) || MIN_WINDOW.width);
+  let best = null;
+  let most = 0;
+  for (const { workArea } of screen.getAllDisplays()) {
+    const across = Math.min(right, workArea.x + workArea.width) - Math.max(saved.x, workArea.x);
+    const down =
+      Math.min(saved.y + TITLE_BAR_HEIGHT, workArea.y + workArea.height) -
+      Math.max(saved.y, workArea.y);
+    if (across < 64 || down < TITLE_BAR_HEIGHT / 2 || across <= most) continue;
+    most = across;
+    best = workArea;
+  }
+  return best;
+}
+
+/**
+ * Size and place for the window: as saved, but no larger than the monitor it
+ * was on. Without a place on a screen that is there, a size the main one fits.
+ * With high scaling a screen can be smaller than the smallest window; then the
+ * screen is the limit, or its lower end could never be reached.
+ */
 function normalizedWindowState(saved) {
-  const primary = screen.getPrimaryDisplay().workArea;
-  const width = Math.min(Math.max(Number(saved.width) || 1440, 900), Math.max(primary.width, 900));
-  const height = Math.min(
-    Math.max(Number(saved.height) || 900, 600),
-    Math.max(primary.height, 600),
-  );
-  const hasVisibleArea =
-    Number.isFinite(saved.x) &&
-    Number.isFinite(saved.y) &&
-    screen.getAllDisplays().some(({ workArea }) => {
-      const overlapWidth =
-        Math.min(saved.x + width, workArea.x + workArea.width) - Math.max(saved.x, workArea.x);
-      const overlapHeight =
-        Math.min(saved.y + height, workArea.y + workArea.height) - Math.max(saved.y, workArea.y);
-      return overlapWidth >= 64 && overlapHeight >= 64;
-    });
+  const monitor = monitorOf(saved);
+  const area = monitor || screen.getPrimaryDisplay().workArea;
+  const minWidth = Math.min(MIN_WINDOW.width, area.width);
+  const minHeight = Math.min(MIN_WINDOW.height, area.height);
   return {
-    width,
-    height,
-    ...(hasVisibleArea ? { x: saved.x, y: saved.y } : {}),
+    width: Math.min(Math.max(Number(saved.width) || 1440, minWidth), area.width),
+    height: Math.min(Math.max(Number(saved.height) || 900, minHeight), area.height),
+    minWidth,
+    minHeight,
+    ...(monitor ? { x: saved.x, y: saved.y } : {}),
     maximized: saved.maximized === true,
   };
 }
@@ -406,6 +444,11 @@ function resolveBackend() {
   return { command: python, args: ["-m", "app.server"], cwd: backendDir };
 }
 
+/** Where Flow keeps what is the user's: tasks, settings, skills, previous versions. */
+function dataFolder() {
+  return path.join(app.getPath("userData"), "data");
+}
+
 /** Where the packaged app finds the built React files. */
 function frontendDir() {
   return isPackaged
@@ -505,7 +548,11 @@ function startBackend(port = 0) {
   };
   // Persist user data (sessions DB, audit log) beside the app's other state
   // rather than next to the binary, which may sit in Program Files.
-  env.DATA_DIR = path.join(app.getPath("userData"), "data");
+  env.DATA_DIR = dataFolder();
+  // Installed, the backend reads only what is meant for it: a LOG_LEVEL set for
+  // some other program must not keep Flow from starting (config.py).
+  if (isPackaged) env.FLOW_INSTALLED = "1";
+  else delete env.FLOW_INSTALLED;
   // CRITICAL: this is set in some shells, and it makes a spawned Electron run as
   // plain Node. Harmless for Python, but the child inherits our env and must not
   // pass it on to anything Electron-shaped.
@@ -755,7 +802,6 @@ function forceTerminateBackendTree(child) {
 // something runs, and the indicator is shown while computer use drives an app.
 // Both reach the same endpoint, which stops every run at once.
 
-const STOP_KEY = DEFAULT_STOP_KEY;
 /** @type {AbortController | null} */
 let activityWatch = null;
 /** @type {ReturnType<typeof createIndicator> | null} */
@@ -803,28 +849,43 @@ function desktopIndicator() {
   return indicator;
 }
 
-const activity = createActivityController({
-  registerStopKey: () => {
-    try {
-      return globalShortcut.register(STOP_KEY, () => void requestStopAll("stop key"));
-    } catch (err) {
-      log("stop key registration failed:", err.message);
-      return false;
-    }
+/** The key is a way out, so one that does not work is said, not only logged. */
+function tellStopKeyRefused(key) {
+  const title = "Flow's stop key does not work";
+  const body = `Flow could not get ${keyLabel(key)}; another app may be using it. Choose a different one in Settings → Keyboard shortcuts. Until then, use Stop in Flow.`;
+  if (notify({ title, body })) return;
+  const options = { type: "warning", title: "Flow", message: title, detail: body, noLink: true };
+  void (win && !win.isDestroyed()
+    ? dialog.showMessageBox(win, options)
+    : dialog.showMessageBox(options));
+}
+
+const activity = createActivityController(
+  {
+    registerStopKey: (key) => {
+      try {
+        return globalShortcut.register(key, () => void requestStopAll("stop key"));
+      } catch (err) {
+        log("stop key registration failed:", err.message);
+        return false;
+      }
+    },
+    unregisterStopKey: (key) => {
+      try {
+        globalShortcut.unregister(key);
+      } catch {
+        // Already gone with the app.
+      }
+    },
+    stopKeyRefused: tellStopKeyRefused,
+    showIndicator: (appName, key) => desktopIndicator().show(appName, key),
+    hideIndicator: () => {
+      if (indicator) indicator.hide();
+    },
+    log,
   },
-  unregisterStopKey: () => {
-    try {
-      globalShortcut.unregister(STOP_KEY);
-    } catch {
-      // Already gone with the app.
-    }
-  },
-  showIndicator: (appName) => desktopIndicator().show(appName, keyLabel(STOP_KEY)),
-  hideIndicator: () => {
-    if (indicator) indicator.hide();
-  },
-  log,
-});
+  desktopPreferences.stop_key,
+);
 
 function startActivityWatch() {
   stopActivityWatch();
@@ -911,8 +972,8 @@ function createWindow(origin = "") {
     width: saved.width,
     height: saved.height,
     ...(Number.isFinite(saved.x) && Number.isFinite(saved.y) ? { x: saved.x, y: saved.y } : {}),
-    minWidth: 900,
-    minHeight: 600,
+    minWidth: saved.minWidth,
+    minHeight: saved.minHeight,
     // The ground the renderer will paint, so there is no flash before first
     // paint. This used to be a fixed "#0b1020" -- a navy that appears in no
     // theme the app ships, and dark even for someone using a light theme, who
@@ -998,6 +1059,11 @@ function createWindow(origin = "") {
   win.webContents.session.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     permissionAllowed(permission, requestingOrigin),
   );
+
+  // The system asks where to save; from there on the page only learns that it
+  // is done, and may ask for the file to be shown (downloads.cjs).
+  win.webContents.session.off("will-download", followDownload);
+  win.webContents.session.on("will-download", followDownload);
 
   win.webContents.on("context-menu", (_event, params) => {
     const template = contextMenuTemplate(params, {
@@ -1266,6 +1332,46 @@ ipcMain.handle("flow:open-logs", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   await shell.showItemInFolder(logFile);
   return true;
+});
+
+/** The folders Settings can open, by name; the page sends no path. */
+const FLOW_FOLDERS = {
+  data: dataFolder,
+  skills: () => path.join(dataFolder(), "skills"),
+};
+
+ipcMain.handle("flow:open-folder", async (event, which) => {
+  if (!trustedRenderer(event)) throw new Error("untrusted renderer");
+  if (!Object.prototype.hasOwnProperty.call(FLOW_FOLDERS, which)) return false;
+  const folder = FLOW_FOLDERS[which]();
+  try {
+    // Nobody has made the skills folder until the first skill is added.
+    fs.mkdirSync(folder, { recursive: true });
+    if (!fs.statSync(folder).isDirectory()) return false;
+  } catch (err) {
+    log(`could not open the ${which} folder:`, err.message);
+    return false;
+  }
+  return (await shell.openPath(folder)) === "";
+});
+
+const downloads = createDownloads({
+  showInFolder: (file) => shell.showItemInFolder(file),
+  announce: (done) => {
+    if (win && !win.isDestroyed() && isBackendUrl(win.webContents.getURL())) {
+      win.webContents.send("flow:download-done", done);
+    }
+  },
+  log,
+});
+
+function followDownload(_event, item, contents) {
+  if (win && !win.isDestroyed() && contents === win.webContents) downloads.follow(item);
+}
+
+ipcMain.handle("flow:show-download", (event, id) => {
+  if (!trustedRenderer(event)) throw new Error("untrusted renderer");
+  return downloads.show(id);
 });
 
 /** The legal texts the About page can open, by name; nothing else is reachable. */

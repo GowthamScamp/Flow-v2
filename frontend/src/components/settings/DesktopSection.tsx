@@ -22,6 +22,8 @@ export function DesktopSection({
   const launchAtStartupSupported = bridge?.platform === "win32" || bridge?.platform === "darwin";
   const [diagnostics, setDiagnostics] = useState<FlowDesktopDiagnostics | null>(null);
   const [status, setStatus] = useState("");
+  /** Why the data folder did not open; on the other half of this page. */
+  const [folderStatus, setFolderStatus] = useState("");
   const [busy, setBusy] = useState(false);
   /** Bumped by a restart, so the health line is read again. */
   const [restarts, setRestarts] = useState(0);
@@ -51,6 +53,17 @@ export function DesktopSection({
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openDataFolder() {
+    if (!bridge?.openFolder) return;
+    setFolderStatus("");
+    try {
+      if (await bridge.openFolder("data")) return;
+      setFolderStatus("The folder could not be opened.");
+    } catch (error) {
+      setFolderStatus(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -148,6 +161,31 @@ export function DesktopSection({
             While Flow is in the background: when a task is waiting for your answer, and when a run
             of a minute or more finishes or fails. Click one to open its task.
           </p>
+          {bridge?.openFolder && (
+            <div className="settings-subsection">
+              <div className="settings-subsection-heading">
+                <div>
+                  <strong>Flow&apos;s data folder</strong>
+                  <p>
+                    Your tasks and settings are kept there. Close Flow before you copy the folder or
+                    change anything in it.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={() => void openDataFolder()}
+                >
+                  Open Flow&apos;s data folder
+                </button>
+              </div>
+              {folderStatus && (
+                <p className="inline-status error" role="status">
+                  {folderStatus}
+                </p>
+              )}
+            </div>
+          )}
         </>
       )}
 

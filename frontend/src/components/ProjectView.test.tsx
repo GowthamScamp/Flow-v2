@@ -20,6 +20,7 @@ vi.mock("../api/client", () => ({
     updateProject: vi.fn(),
     deleteProject: vi.fn(),
     uploadAttachment: vi.fn(),
+    deleteAttachment: vi.fn(),
   },
 }));
 
@@ -99,6 +100,63 @@ describe("ProjectView", () => {
     await waitFor(() =>
       expect(backend.updateSession).toHaveBeenCalledWith("s1", { project_id: null }),
     );
+  });
+
+  it("keeps the keyboard's place when a row leaves the list", async () => {
+    vi.mocked(backend.updateSession).mockResolvedValue(session("s1", "chat", "Event horizons"));
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+    const first = await screen.findByRole("button", {
+      name: "Move Event horizons out of this project",
+    });
+    vi.mocked(backend.projectSessions).mockResolvedValue([
+      session("s2", "research", "Kerr metric review"),
+    ]);
+    first.focus();
+    fireEvent.click(first);
+
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    const next = screen.getByRole("button", {
+      name: "Move Kerr metric review out of this project",
+    });
+    await waitFor(() => expect(next).toHaveFocus());
+
+    // The last one leaves no row to go to: the list itself takes the focus.
+    vi.mocked(backend.projectSessions).mockResolvedValue([]);
+    fireEvent.click(next);
+    await waitFor(() => expect(next).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Tasks and sessions" })).toHaveFocus(),
+    );
+  });
+
+  it("goes back to the Rename button when the name field closes", async () => {
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Rename the project" }));
+    const field = screen.getByRole("textbox", { name: "Project name" });
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Rename the project" })).toHaveFocus(),
+    );
+  });
+
+  it("goes from a removed file to the next one, then to Add files", async () => {
+    const file = (id: string, filename: string) =>
+      ({ id, filename, media_type: "text/plain", kind: "text", byte_size: 4 }) as const;
+    vi.mocked(backend.projectAttachments).mockResolvedValue([
+      file("f1", "notes.txt"),
+      file("f2", "plan.txt"),
+    ]);
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+    const first = await screen.findByRole("button", { name: "Remove notes.txt" });
+    first.focus();
+    fireEvent.click(first);
+    const second = screen.getByRole("button", { name: "Remove plan.txt" });
+    await waitFor(() => expect(second).toHaveFocus());
+
+    fireEvent.click(second);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add files" })).toHaveFocus());
   });
 
   it("deletes the project after asking, keeping its conversations", async () => {

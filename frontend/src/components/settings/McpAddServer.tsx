@@ -25,15 +25,22 @@ export function parseArgs(text: string): string[] {
     .filter(Boolean);
 }
 
+/** https, or an address on this computer, as the backend has it. */
+export function isServerAddress(url: URL): boolean {
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
+
 interface SecretRow {
   name: string;
   value: string;
 }
 
 /**
- * Add an MCP server: a program on this computer (stdio) or a remote one
- * (https). Nothing runs yet; a stdio server's exact command line is shown
- * for you to read before its tools are checked.
+ * Add an MCP server: a program Flow starts (stdio) or one at an address
+ * (https, or http on this computer: some apps run a server of their own).
+ * Nothing runs yet; a stdio server's exact command line is shown for you to
+ * read before its tools are checked.
  */
 export function McpAddServer({
   onAdded,
@@ -85,8 +92,10 @@ export function McpAddServer({
       } catch {
         parsed = null;
       }
-      if (!parsed || parsed.protocol !== "https:") {
-        return setError("A remote server's address starts with https://.");
+      if (!parsed || !isServerAddress(parsed)) {
+        return setError(
+          "The address starts with https://. A server on this computer may use http://localhost or http://127.0.0.1.",
+        );
       }
       value = {
         name: name.trim(),
@@ -125,7 +134,7 @@ export function McpAddServer({
             checked={transport === "http"}
             onChange={() => setTransport("http")}
           />
-          Remote (an https address)
+          At an address (https, or http on this computer)
         </label>
       </fieldset>
       <label className="setting-row">

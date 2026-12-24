@@ -1949,17 +1949,16 @@
   white-space: nowrap;
 }
 
-.cg-map-narrow .cg-toolbar {
-  flex-wrap: nowrap;
-}
-
 .cg-map-narrow .cg-actions {
   flex: none;
   flex-wrap: nowrap;
 }
 
+/* Down to this the search gives way; under it the buttons take a second row,
+   which beats one of them leaving the panel. */
 .cg-map-narrow .cg-search {
   flex: 1 1 6rem;
+  min-width: 6rem;
 }
 
 .cg-icon-tool {
@@ -3484,6 +3483,79 @@
 
 .library-list li > button:disabled {
   opacity: 0.6;
+}
+
+/* The documents Work made (Outputs): a row each, like the library's. */
+.documents-list h3 {
+  margin-bottom: var(--flow-space-2);
+}
+
+.documents-list ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--flow-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.documents-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-2) var(--flow-space-3);
+  background: var(--surface-raised);
+}
+
+.documents-list li > svg {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.documents-list li > span {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+
+.documents-list strong,
+.documents-list small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.documents-list strong {
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.documents-list small {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.documents-list li > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--flow-space-1);
+  min-height: var(--row-2xs);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-xs);
+  padding: 2px var(--flow-space-2);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.documents-list li > button:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 /* The pending reindex target. A file dialog can be dismissed with no event, so

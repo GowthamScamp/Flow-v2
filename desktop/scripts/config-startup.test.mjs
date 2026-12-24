@@ -80,13 +80,15 @@ test("an unauthorized upgrade fails without leaving anything behind", async () =
   assert.ok(calls.every((call) => !call.route.startsWith("/api/v1/sessions")));
 });
 
-test("startup configuration errors survive split stderr chunks", async () => {
+/** startBackend with the given globals; `answer` plays the process it spawns. */
+function backendStart(answer, globals = {}) {
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
-  const start = shellFunction("startBackend", "\nfunction waitForChildExit", {
+  return shellFunction("startBackend", "\nfunction waitForChildExit", {
     resolveBackend: () => ({ command: "python", args: [], cwd: "." }),
-    app: { getPath: () => "." },
+    dataFolder: () => "data",
+    isPackaged: false,
     frontendDir: () => ".",
     process: { env: {}, platform: "win32" },
     crypto,
@@ -102,14 +104,42 @@ test("startup configuration errors survive split stderr chunks", async () => {
     stopBackend: async () => {},
     STARTUP_TIMEOUT_MS: 30_000,
     READY_PREFIX: "FLOW_READY",
-    spawn: () => {
-      queueMicrotask(() => {
-        child.stderr.emit("data", Buffer.from("Invalid config"));
-        child.stderr.emit("data", Buffer.from("uration: LLM_TEMPERATURE: use a finite value\n"));
-        child.emit("exit", 2);
-      });
+    spawn: (_command, _args, options) => {
+      queueMicrotask(() => answer(child, options));
       return child;
     },
+    ...globals,
+  });
+}
+
+test("startup configuration errors survive split stderr chunks", async () => {
+  const start = backendStart((child) => {
+    child.stderr.emit("data", Buffer.from("Invalid config"));
+    child.stderr.emit("data", Buffer.from("uration: LLM_TEMPERATURE: use a finite value\n"));
+    child.emit("exit", 2);
   });
   await assert.rejects(start(), /LLM_TEMPERATURE: use a finite value/);
+});
+
+test("only the installed app tells the backend to leave other programs' variables alone", async () => {
+  const environmentOf = async (isPackaged) => {
+    let env;
+    const start = backendStart(
+      (child, options) => {
+        env = options.env;
+        child.stdout.emit("data", Buffer.from('FLOW_READY {"port":21000,"host":"127.0.0.1"}\n'));
+      },
+      {
+        isPackaged,
+        process: { env: { LOG_LEVEL: "warn", FLOW_INSTALLED: "1" }, platform: "win32" },
+      },
+    );
+    assert.equal(await start(), "http://127.0.0.1:21000");
+    return env;
+  };
+  // The user's own commands still need LOG_LEVEL, so it is passed on either way.
+  const installed = await environmentOf(true);
+  assert.equal(installed.FLOW_INSTALLED, "1");
+  assert.equal(installed.LOG_LEVEL, "warn");
+  assert.equal((await environmentOf(false)).FLOW_INSTALLED, undefined);
 });

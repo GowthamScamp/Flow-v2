@@ -216,7 +216,7 @@ describe("SettingsView saving", () => {
   it("says so when the save on closing fails, and shows the saved look again", async () => {
     vi.mocked(backend.saveSettings).mockRejectedValue(new Error("The disk is full."));
     const { unmount } = render(view(base, "appearance"));
-    fireEvent.change(screen.getByLabelText(/Interface scale/), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText("Text size"), { target: { value: "150" } });
     expect(document.documentElement.style.fontSize).toBe("150%");
     unmount();
     await pass(0);
@@ -225,6 +225,26 @@ describe("SettingsView saving", () => {
     expect(useToasts.getState().toasts).toEqual([
       expect.objectContaining({ level: "error", message: "The disk is full." }),
     ]);
+  });
+
+  it("says when another app holds the stop key that was just chosen", async () => {
+    window.flowDesktop = {
+      platform: "win32",
+      applyDesktopSettings: vi.fn(async () => ({ stop_key_works: false })),
+    } as unknown as FlowDesktopBridge;
+    try {
+      const chosen = {
+        ...base,
+        desktop: { ...base.desktop, stop_key: "Control+Alt+K" },
+      } as AppSettings;
+      render(view(chosen, "appearance"));
+      fireEvent.click(screen.getByLabelText("Reduce motion"));
+      await pass(700);
+
+      expect(screen.getByText(/another app uses Ctrl\+Alt\+K/)).toBeInTheDocument();
+    } finally {
+      delete window.flowDesktop;
+    }
   });
 
   it("says a failed save in a section that has no save line of its own", async () => {

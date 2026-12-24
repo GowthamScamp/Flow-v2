@@ -1,8 +1,16 @@
 import { useMemo, useState } from "react";
-import { Undo2 } from "lucide-react";
+import { Redo2, Undo2 } from "lucide-react";
 import { backend } from "../api/client";
 import type { ArtifactRecord } from "../api/types";
-import { rollbackSummary } from "../lib/rollback";
+import {
+  nothingToDo,
+  rollbackOutcome,
+  rollbackSummary,
+  withoutRollback,
+  withRollback,
+  type RollbackOutcome,
+  type RollbackPlan,
+} from "../lib/rollback";
 import { formatAbsolute, formatRelative } from "../lib/time";
 import { useSession } from "../store/session";
 import { useConfirm } from "./ConfirmDialog";
@@ -50,13 +58,20 @@ function changeLabel(item: ArtifactRecord): string {
 
 export function CheckpointWorkspace({ sessionId }: { sessionId: string | null }) {
   const artifacts = useSession((state) => state.artifacts);
-  const checkpoints = artifacts.filter((item) => item.kind === "file_checkpoint");
-  // Runs with a whole-workspace snapshot that has not been rolled back yet.
-  const snapshotRuns = new Set(
-    artifacts
-      .filter((item) => item.kind === "turn_checkpoint" && !item.metadata.rolled_back_at)
-      .map((item) => item.run_id ?? ""),
-  );
+  const snapshots = artifacts.filter((item) => item.kind === "turn_checkpoint");
+  const runsOf = (items: ArtifactRecord[]) => new Set(items.map((item) => item.run_id ?? ""));
+  // Runs with a whole-workspace snapshot that has not been rolled back yet, and
+  // those that were rolled back.
+  const snapshotRuns = runsOf(snapshots.filter((item) => !item.metadata.rolled_back_at));
+  const rolledBackRuns = runsOf(snapshots.filter((item) => item.metadata.rolled_back_at));
+  const checkpoints = artifacts
+    .filter((item) => item.kind === "file_checkpoint")
+    // The server records a rollback on the turn, not on each of its files.
+    .map((item) =>
+      item.run_id && rolledBackRuns.has(item.run_id)
+        ? { ...item, metadata: { ...item.metadata, reverted: true } }
+        : item,
+    );
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [reverting, setReverting] = useState(false);
@@ -109,16 +124,20 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
 
   /**
    * Roll the whole turn back on the server from its snapshot: edits, files it
-   * created or deleted, and what its commands changed, in one step (5.8).
+   * created or deleted, and what its commands changed, in one step (5.8). With
+   * ``undo``, put back what rolling it back replaced.
    */
-  async function rollbackTurn(turn: Turn) {
+  async function rollbackTurn(turn: Turn, undo = false) {
     if (!sessionId || !turn.runId || reverting) return;
-    let preview: Awaited<ReturnType<typeof backend.previewRollback>>;
+    const runId = turn.runId;
+    let preview: RollbackPlan;
     // Held while it loads: a second click would otherwise open a second dialog.
     setReverting(true);
-    setStatus("Checking what a rollback would change…");
+    setStatus(undo ? "Checking what this would change…" : "Checking what a rollback would change…");
     try {
-      preview = await backend.previewRollback(sessionId, turn.runId);
+      preview = undo
+        ? await backend.previewUndoRollback(sessionId, runId)
+        : await backend.previewRollback(sessionId, runId);
       setStatus("");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -126,45 +145,42 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     } finally {
       setReverting(false);
     }
-    if (preview.restore.length === 0 && preview.remove.length === 0) {
-      setStatus("Nothing to roll back: the workspace already matches how it was before this turn.");
+    // Undoing goes ahead even so: it is what lets the turn be rolled back again.
+    if (!undo && preview.restore.length === 0 && preview.remove.length === 0) {
+      setStatus(
+        nothingToDo(
+          "Nothing to roll back: the workspace already matches how it was before this turn.",
+          preview,
+        ),
+      );
       return;
     }
     if (
       !(await confirm({
-        title: "Roll this turn back?",
-        body: rollbackSummary(preview),
-        confirmLabel: "Roll back turn",
+        title: undo ? "Undo the roll back?" : "Roll this turn back?",
+        body: rollbackSummary(preview, undo),
+        confirmLabel: undo ? "Undo roll back" : "Roll back turn",
         tone: "danger",
       }))
     ) {
       return;
     }
-    setStatus("Rolling the turn back…");
+    setStatus(undo ? "Undoing the roll back…" : "Rolling the turn back…");
     setReverting(true);
     try {
-      const result = await backend.rollbackTurn(sessionId, turn.runId);
-      useSession.setState((state) => ({
-        artifacts: state.artifacts.map((item) =>
-          item.run_id === turn.runId && item.kind === "file_checkpoint"
-            ? { ...item, metadata: { ...item.metadata, reverted: true } }
-            : item.id === `turn-${turn.runId}`
-              ? { ...item, metadata: { ...item.metadata, rolled_back_at: Date.now() / 1000 } }
-              : item,
-        ),
-      }));
+      let result: RollbackOutcome;
+      if (undo) {
+        result = await backend.undoRollback(sessionId, runId);
+        useSession.setState((state) => ({ artifacts: withoutRollback(state.artifacts, runId) }));
+      } else {
+        const done = await backend.rollbackTurn(sessionId, runId);
+        useSession.setState((state) => ({
+          artifacts: withRollback(state.artifacts, runId, done.undo_commit),
+        }));
+        result = done;
+      }
       window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
-      const skipped = result.skipped?.length ?? 0;
-      setStatus(
-        `Rolled back: ${result.restored} file${result.restored === 1 ? "" : "s"} restored` +
-          (result.removed.length ? `, ${result.removed.length} removed` : "") +
-          // B-066: a path behind a link, or a file another program holds open,
-          // is left as it is rather than acted on through the link.
-          (skipped
-            ? `, ${skipped} left unchanged (behind a link, or open in another program)`
-            : "") +
-          ".",
-      );
+      setStatus(rollbackOutcome(undo ? "Roll back undone" : "Rolled back", result));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -263,6 +279,18 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
                   >
                     <Undo2 aria-hidden size={12} />
                     {turn.runId && snapshotRuns.has(turn.runId) ? "Roll back turn" : "Revert turn"}
+                  </button>
+                )}
+                {turn.runId && rolledBackRuns.has(turn.runId) && (
+                  <button
+                    type="button"
+                    className="checkpoint-turn-revert"
+                    disabled={!sessionId || reverting}
+                    onClick={() => void rollbackTurn(turn, true)}
+                    title="Put back what rolling this turn back replaced"
+                  >
+                    <Redo2 aria-hidden size={12} />
+                    Undo roll back
                   </button>
                 )}
               </div>

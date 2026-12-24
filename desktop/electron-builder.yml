@@ -74,7 +74,9 @@ linux:
       arch: [x64]
   category: Development
   executableName: flow
-  artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
+  # "x64" as it is: ${arch} would give each package its own word for it (amd64,
+  # x86_64), and the checks, the checksums and UBUNTU.md name these files.
+  artifactName: ${productName}-${version}-ubuntu-x64.${ext}
   synopsis: Local-first coding and research agent
   description: Local-first coding, research, and general AI workspace, with Ollama or OpenRouter.
 
@@ -94,7 +96,7 @@ deb:
     - gnome-keyring
 
 appImage:
-  artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
+  artifactName: ${productName}-${version}-ubuntu-x64.${ext}
 
 # The frozen backend is already compressed; asar packs only the small JS shell.
 asar: true

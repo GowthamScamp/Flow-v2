@@ -16,6 +16,10 @@ describe("sandboxTier", () => {
 
   it("says when commands are off", () => {
     expect(sandboxTier("no-exec")?.label).toBe("Commands off");
+    // Where the switch is, by the name it has there.
+    expect(sandboxTier("no-exec")?.detail).toContain(
+      "Settings → Permissions & sandbox → “Where commands run”.",
+    );
   });
 
   it("shows nothing it does not know", () => {

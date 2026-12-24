@@ -14,10 +14,18 @@ import { TaskListPage } from "./TaskListPage";
 
 // `vi.hoisted` so the mock factory, which is lifted above every import, can still
 // close over the same spy the assertions read.
-const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(async () => undefined) }));
+const { refresh, kept } = vi.hoisted(() => ({
+  refresh: vi.fn(async () => undefined),
+  kept: { bootstrap: null as unknown },
+}));
 
 vi.mock("../store/app", () => {
-  const state = { refresh, bootstrap: null };
+  const state = {
+    refresh,
+    get bootstrap() {
+      return kept.bootstrap;
+    },
+  };
   return {
     useApp: Object.assign((selector: (value: typeof state) => unknown) => selector(state), {
       getState: () => state,
@@ -68,6 +76,8 @@ const rows = [
 const onOpenSession = vi.fn();
 const onDeleted = vi.fn();
 
+const onOpenSettings = vi.fn();
+
 async function renderPage(mode: "work" | "coding" = "coding") {
   const view = render(
     <ConfirmProvider>
@@ -77,6 +87,7 @@ async function renderPage(mode: "work" | "coding" = "coding") {
         onNewConversation={vi.fn()}
         onClose={vi.fn()}
         onDeleted={onDeleted}
+        onOpenSettings={onOpenSettings}
       />
     </ConfirmProvider>,
   );
@@ -91,6 +102,7 @@ function reloadsSinceMount(before: number): number {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  kept.bootstrap = null;
   vi.mocked(backend.allSessions).mockResolvedValue(rows);
 });
 
@@ -334,6 +346,64 @@ describe("TaskListPage", () => {
       expect(screen.getByText("Session number 229")).toBeInTheDocument();
       expect(container.querySelectorAll(".session-entry")).toHaveLength(1);
     }, 15_000);
+  });
+
+  it("says how long unused tasks are kept, from the setting, with the way to it", async () => {
+    kept.bootstrap = { settings: { privacy: { history_retention_days: 45 } } };
+    await renderPage("work");
+
+    expect(
+      screen.getByText(/Tasks not used for 45 days are deleted, unless you pin them\./),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change this" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("privacy");
+  });
+
+  it("promises nothing while the setting is not known", async () => {
+    await renderPage("work");
+
+    expect(screen.queryByText(/not used for/)).not.toBeInTheDocument();
+  });
+
+  describe("keeps the keyboard's place", () => {
+    it("on the next row's Delete when a row goes", async () => {
+      await renderPage();
+      const first = screen.getByRole("button", { name: "Delete Refactor the parser" });
+      vi.mocked(backend.allSessions).mockResolvedValue(rows.slice(1));
+      first.focus();
+      fireEvent.click(first);
+
+      await waitFor(() => expect(first).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Delete Older conversation 0" })).toHaveFocus(),
+      );
+    });
+
+    it("on the row's Rename when the field closes", async () => {
+      await renderPage();
+      fireEvent.click(screen.getByRole("button", { name: "Rename Refactor the parser" }));
+      fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Escape" });
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Rename Refactor the parser" })).toHaveFocus(),
+      );
+    });
+
+    it("on the search when the selection bar goes, and on the bar when the answer is no", async () => {
+      await renderPage();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
+      const remove = screen.getByRole("button", { name: "Delete selected" });
+      remove.focus();
+      fireEvent.click(remove);
+      fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(remove).toHaveFocus());
+
+      vi.mocked(backend.allSessions).mockResolvedValue(rows.slice(1));
+      fireEvent.click(remove);
+      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(remove).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByLabelText("Search sessions")).toHaveFocus());
+    });
   });
 
   it("offers a retry when the history could not be read", async () => {

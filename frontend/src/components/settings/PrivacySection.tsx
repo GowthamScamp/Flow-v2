@@ -27,9 +27,9 @@ function modelProblem(value: string): string | null {
 }
 
 /**
- * History and audit retention, plus the semantic-memory store.
+ * History and audit retention, plus Memory.
  *
- * "Privacy & retention" and "Vector memory" both rendered all of this, so the
+ * "Privacy & retention" and "Memory" both rendered all of this, so the
  * memory page opened on four retention rows and the switch it was named for
  * sat below them. `view` picks the part each entry is about; omitted, both.
  */
@@ -48,6 +48,9 @@ export function PrivacySection({
   // optional there — they are never read, and asking for them implies the
   // feature is waiting on them.
   const local = draft.memory.backend === "local";
+  // Decided once: a server's address is why someone comes back here, and the
+  // group must not close under the hand that switches it back to this computer.
+  const [advancedOpen] = useState(!local);
 
   const patchPrivacy = (next: Partial<typeof draft.privacy>) =>
     setDraft({ ...draft, privacy: { ...draft.privacy, ...next } });
@@ -97,15 +100,15 @@ export function PrivacySection({
   }
 
   async function testConnection() {
-    setMemoryStatus(
-      local ? "Opening the embedded store and loading FastEmbed…" : "Testing Qdrant and FastEmbed…",
-    );
+    setMemoryStatus("Testing… The first time, this also downloads the search model.");
     try {
       const result = await backend.testMemory();
       setMemoryStatus(
         result.healthy
-          ? `Ready at ${result.url ?? (local ? "the embedded store" : "Qdrant")}.`
-          : (result.error ?? "Semantic memory is unavailable."),
+          ? local
+            ? "Memory works."
+            : `Memory works, on ${result.url ?? "the Qdrant server"}.`
+          : (result.error ?? "Memory is unavailable."),
       );
     } catch (error) {
       setMemoryStatus(error instanceof Error ? error.message : String(error));
@@ -162,10 +165,10 @@ export function PrivacySection({
         <div className="settings-subsection">
           <div className="settings-subsection-heading">
             <div>
-              <strong>Semantic memory</strong>
+              <strong>Memory</strong>
               <p>
-                Qdrant is the only vector database, and it powers both recall and Work's document
-                library. Tasks and sessions are stored in SQLite.
+                Lets Flow look up what was said in earlier tasks, and search the documents in your
+                library. What it finds goes to the model that task uses.
               </p>
             </div>
             <ToggleRow
@@ -174,74 +177,14 @@ export function PrivacySection({
               onChange={(enabled) => patchMemory({ enabled })}
             />
           </div>
-          <SelectRow
-            label="Vector storage"
-            value={draft.memory.backend}
-            options={["local", "server"]}
-            labels={{ local: "On this computer", server: "On a Qdrant server" }}
-            onChange={(backend) => patchMemory({ backend: backend as "local" | "server" })}
-          />
           <p className="settings-hint">
             {local
-              ? "Embedded: vectors live under the app's data directory and no server runs. Indexing the first document downloads the FastEmbed model (~130 MB)."
-              : "Server: vectors live in the Qdrant instance below. Embedding still runs locally through FastEmbed."}
+              ? "Kept on this computer. The first use downloads a small search model (about 130 MB)."
+              : "Kept on the Qdrant server set under Advanced."}
           </p>
-          {!local && (
-            <TextRow
-              label="Qdrant URL"
-              value={draft.memory.url}
-              onChange={(url) => patchMemory({ url })}
-              check={urlProblem}
-              mono
-            />
-          )}
-          <TextRow
-            label="Collection prefix"
-            value={draft.memory.collection_prefix}
-            onChange={(collection_prefix) => patchMemory({ collection_prefix })}
-            check={prefixProblem}
-            mono
-          />
-          <TextRow
-            label="FastEmbed model"
-            value={draft.memory.embedding_model}
-            onChange={(embedding_model) => patchMemory({ embedding_model })}
-            check={modelProblem}
-            mono
-          />
-          <NumberRow
-            label="Request timeout (seconds)"
-            value={draft.memory.timeout_seconds}
-            min={1}
-            max={120}
-            onChange={(timeout_seconds) => patchMemory({ timeout_seconds })}
-          />
-          {!local && (
-            <label className="setting-row">
-              <span>
-                Qdrant API key {draft.memory.api_key_configured ? "· stored" : "· optional"}
-              </span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-              />
-            </label>
-          )}
           <div className="card-actions">
-            {!local && (
-              <>
-                <button disabled={!apiKey.trim()} onClick={() => void saveKey(false)}>
-                  Store key
-                </button>
-                {draft.memory.api_key_configured && (
-                  <button onClick={() => void saveKey(true)}>Remove key</button>
-                )}
-              </>
-            )}
             <button disabled={!draft.memory.enabled} onClick={() => void testConnection()}>
-              {local ? "Test embedded store" : "Test Qdrant"}
+              Test memory
             </button>
           </div>
           {memoryStatus && (
@@ -249,6 +192,69 @@ export function PrivacySection({
               {memoryStatus}
             </p>
           )}
+          <details className="permission-overrides" open={advancedOpen}>
+            <summary>Advanced</summary>
+            <SelectRow
+              label="Where memory is kept"
+              value={draft.memory.backend}
+              options={["local", "server"]}
+              labels={{ local: "On this computer", server: "On a Qdrant server" }}
+              onChange={(backend) => patchMemory({ backend: backend as "local" | "server" })}
+            />
+            {!local && (
+              <TextRow
+                label="Qdrant URL"
+                value={draft.memory.url}
+                onChange={(url) => patchMemory({ url })}
+                check={urlProblem}
+                mono
+              />
+            )}
+            <TextRow
+              label="Collection prefix"
+              value={draft.memory.collection_prefix}
+              onChange={(collection_prefix) => patchMemory({ collection_prefix })}
+              check={prefixProblem}
+              mono
+            />
+            <TextRow
+              label="FastEmbed model"
+              value={draft.memory.embedding_model}
+              onChange={(embedding_model) => patchMemory({ embedding_model })}
+              check={modelProblem}
+              mono
+            />
+            <NumberRow
+              label="Request timeout (seconds)"
+              value={draft.memory.timeout_seconds}
+              min={1}
+              max={120}
+              onChange={(timeout_seconds) => patchMemory({ timeout_seconds })}
+            />
+            {!local && (
+              <>
+                <label className="setting-row">
+                  <span>
+                    Qdrant API key {draft.memory.api_key_configured ? "· stored" : "· optional"}
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={apiKey}
+                    onChange={(event) => setApiKey(event.target.value)}
+                  />
+                </label>
+                <div className="card-actions">
+                  <button disabled={!apiKey.trim()} onClick={() => void saveKey(false)}>
+                    Store key
+                  </button>
+                  {draft.memory.api_key_configured && (
+                    <button onClick={() => void saveKey(true)}>Remove key</button>
+                  )}
+                </div>
+              </>
+            )}
+          </details>
         </div>
       )}
     </div>

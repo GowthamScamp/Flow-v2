@@ -7,8 +7,11 @@ import {
 } from "../../lib/shortcuts";
 import { THEME_ACCENTS, THEME_FAMILIES, useTheme } from "../../store/theme";
 import type { AppSettings } from "../../api/types";
-import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
+import { SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 import { StopKeyRow } from "./StopKeyRow";
+
+/** The text sizes offered, in percent of the normal one. */
+const TEXT_SIZES = [80, 90, 100, 110, 125, 150, 175, 200];
 
 export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
   const setFamily = useTheme((state) => state.setFamily);
@@ -86,7 +89,26 @@ export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
 }
 
 /**
- * Theme and scale, plus keyboard shortcuts. "Keyboard shortcuts" opened the
+ * The text size in percent. The setting holds a factor, from 0.75 to 2, and one
+ * typed before this was a list may fall between the steps: it stays, and is
+ * offered with them.
+ */
+function TextSizeRow({ scale, onChange }: { scale: number; onChange: (scale: number) => void }) {
+  const current = Math.round(scale * 100);
+  const sizes = [...new Set([...TEXT_SIZES, current])].sort((a, b) => a - b);
+  return (
+    <SelectRow
+      label="Text size"
+      value={String(current)}
+      options={sizes.map(String)}
+      labels={Object.fromEntries(sizes.map((size) => [size, `${size}%`]))}
+      onChange={(size) => onChange(Number(size) / 100)}
+    />
+  );
+}
+
+/**
+ * Theme and text size, plus keyboard shortcuts. "Keyboard shortcuts" opened the
  * whole appearance page with the shortcuts at the bottom; `view` picks the part
  * each nav entry is about, and omitted renders both.
  */
@@ -122,12 +144,8 @@ export function AppearanceSection({
             onChange={(theme) => patch({ theme: theme as AppSettings["appearance"]["theme"] })}
           />
           <ThemePalettePicker draft={draft} setDraft={setDraft} />
-          <NumberRow
-            label="Interface scale (1 is normal)"
-            value={draft.appearance.font_scale}
-            min={0.75}
-            max={2}
-            step={0.05}
+          <TextSizeRow
+            scale={draft.appearance.font_scale}
             onChange={(font_scale) => patch({ font_scale })}
           />
           <ToggleRow

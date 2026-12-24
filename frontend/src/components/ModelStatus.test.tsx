@@ -149,7 +149,12 @@ describe("ModelStatus", () => {
     show({ ...LOCAL, id: "cloud", kind: "openrouter", model: "openrouter/free" });
     fireEvent.click(screen.getByRole("button", { name: "Model: Ollama · qwen3.5:2b" }));
 
-    expect(await screen.findByText(/Runs in the cloud on OpenRouter/)).toBeInTheDocument();
+    // Not "nothing is kept on this computer": the task and its files are.
+    expect(
+      await screen.findByText(
+        "Runs in the cloud on OpenRouter: what you send to it leaves this computer.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unload from memory" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Load now" })).toBeNull();
   });

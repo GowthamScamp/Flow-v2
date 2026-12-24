@@ -7,6 +7,7 @@ import { useRuns } from "../store/runs";
 import { appModeOf, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { SessionEntry } from "./SessionEntry";
+import { useFocusOnceDrawn } from "./rowFocus";
 import { useSessionActions } from "./useSessionActions";
 import { Tip } from "./Tip";
 import { ErrorState, Skeleton } from "./ui/StateViews";
@@ -32,6 +33,7 @@ export function TaskListPage({
   onNewConversation,
   onClose,
   onDeleted,
+  onOpenSettings,
 }: {
   mode: AppMode;
   onOpenSession: (id: string) => void;
@@ -39,8 +41,11 @@ export function TaskListPage({
   onClose: () => void;
   /** These went: the task under this page may be one of them. */
   onDeleted?: (ids: string[]) => void;
+  /** Opens one section of Settings, for the line about how long tasks are kept. */
+  onOpenSettings?: (section: string) => void;
 }) {
   const refreshApp = useApp((state) => state.refresh);
+  const keptDays = useApp((state) => state.bootstrap?.settings.privacy.history_retention_days);
   const runRevision = useRuns((state) => state.revision);
   const [rows, setRows] = useState<SessionSummary[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -49,6 +54,9 @@ export function TaskListPage({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const noun = ITEM_NOUN[mode];
+  const searchField = useRef<HTMLInputElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const focusOnceDrawn = useFocusOnceDrawn();
   const latestLoad = useRef(0);
   const load = useCallback(async () => {
     const request = ++latestLoad.current;
@@ -141,11 +149,19 @@ export function TaskListPage({
       });
     } finally {
       setDeleting(false);
+      // The bar is gone when all of them went, and still there to try again
+      // when the question was answered with no or some could not be deleted.
+      focusOnceDrawn(() => deleteButton.current ?? searchField.current);
     }
   }
 
   return (
-    <section className="task-list-page" aria-labelledby="task-list-title">
+    <section
+      className="task-list-page"
+      aria-labelledby="task-list-title"
+      tabIndex={-1}
+      data-row-list
+    >
       <header className="task-list-head">
         <h1 id="task-list-title">{mode === "coding" ? "All sessions" : "All tasks"}</h1>
         <button className="secondary-action" onClick={onNewConversation}>
@@ -157,11 +173,25 @@ export function TaskListPage({
           </button>
         </Tip>
       </header>
+      {/* Said where the tasks are: they go by themselves, and nothing else on
+          this page tells. */}
+      {keptDays ? (
+        <p className="task-list-kept">
+          {mode === "coding" ? "Sessions" : "Tasks"} not used for {plural(keptDays, "day")} are
+          deleted, unless you pin them.
+          {onOpenSettings && (
+            <button type="button" onClick={() => onOpenSettings("privacy")}>
+              Change this
+            </button>
+          )}
+        </p>
+      ) : null}
 
       <div className="task-list-tools">
         <label className="task-list-search">
           <Search aria-hidden size={14} />
           <input
+            ref={searchField}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -194,10 +224,17 @@ export function TaskListPage({
       {visibleSelected.length > 0 && (
         <div className="bulk-bar" role="status">
           <strong>{visibleSelected.length} selected</strong>
-          <button className="quiet-action" onClick={clearVisible}>
+          <button
+            className="quiet-action"
+            onClick={() => {
+              clearVisible();
+              focusOnceDrawn(() => searchField.current);
+            }}
+          >
             Clear
           </button>
           <button
+            ref={deleteButton}
             className="confirm-danger"
             disabled={deleting}
             onClick={() => void deleteSelected()}

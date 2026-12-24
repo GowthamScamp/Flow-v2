@@ -16,6 +16,7 @@ import {
   type AppMode,
 } from "./lib/modeMemory";
 import { modalIsOpen } from "./lib/shortcuts";
+import { useSavedFiles } from "./hooks/useSavedFiles";
 import { useApp } from "./store/app";
 import { useTheme } from "./store/theme";
 
@@ -87,6 +88,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate, setShortcutsOpen]);
 
+  useSavedFiles();
   useEffect(() => initTheme(), [initTheme]);
   useEffect(() => {
     void initialize();

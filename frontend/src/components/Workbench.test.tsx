@@ -35,7 +35,18 @@ import { Workbench } from "./Workbench";
 
 vi.mock("./ArtifactPanel", () => ({ ArtifactPanel: () => <div /> }));
 vi.mock("./Conversation", () => ({
-  Conversation: ({ approval }: { approval?: ReactNode }) => <div>{approval}</div>,
+  Conversation: ({
+    approval,
+    aboveComposer,
+  }: {
+    approval?: ReactNode;
+    aboveComposer?: ReactNode;
+  }) => (
+    <div>
+      {aboveComposer}
+      {approval}
+    </div>
+  ),
 }));
 vi.mock("./RuntimePanel", () => ({ RuntimePanel: () => <div /> }));
 // Not a display stub: the sidebar is where the workbench's own wiring is
@@ -71,7 +82,9 @@ vi.mock("./SessionSidebar", () => ({
   ),
 }));
 vi.mock("./TopBar", () => ({
-  TopBar: () => <div />,
+  TopBar: ({ onManageCommands }: { onManageCommands?: () => void }) => (
+    <button onClick={onManageCommands}>stub commands off</button>
+  ),
   PermissionPicker: ({
     permission,
     onChange,
@@ -532,6 +545,23 @@ describe("Workbench side panel", () => {
     expect(useApp.getState().artifactTab).toBe("canvas");
   });
 
+  it("opens on Outputs when a running task writes a document", () => {
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    const write = {
+      kind: "tool",
+      id: "t1",
+      toolCallId: "c1",
+      name: "office_write",
+      args: { path: "plan.docx" },
+    };
+    act(() => useSession.setState({ timeline: [{ ...write, status: "running" } as never] }));
+    expect(useApp.getState().artifactOpen).toBe(false);
+
+    act(() => useSession.setState({ timeline: [{ ...write, status: "ok" } as never] }));
+    expect(useApp.getState().artifactOpen).toBe(true);
+    expect(useApp.getState().artifactTab).toBe("documents");
+  });
+
   it("does not count Code's rollback points as something the task made", () => {
     // A reopened Code task's history holds the turn and file checkpoints of
     // its earlier runs. Counting them opened the panel on an empty Outputs
@@ -548,6 +578,176 @@ describe("Workbench side panel", () => {
     );
 
     expect(useApp.getState().artifactOpen).toBe(false);
+  });
+});
+
+/** Code's terminal panel opens for what a run does, not for what it once did. */
+describe("Workbench terminal panel", () => {
+  const command = (id: string) =>
+    ({ kind: "tool", id, toolCallId: id, name: "run_command", args: {}, status: "ok" }) as never;
+
+  beforeEach(() => {
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect: vi.fn(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      mode: "coding",
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      sessionId: "s1",
+      connected: true,
+      busy: false,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    vi.spyOn(backend, "session").mockResolvedValue({ id: "s1", mode: "coding" } as never);
+  });
+
+  it("stays closed when a saved session brings its commands back", () => {
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    act(() => useSession.setState({ timeline: [command("t1"), command("t2")] }));
+    expect(useApp.getState().runtimeOpen).toBe(false);
+
+    // Nor when the next run starts: those commands are still the old ones.
+    act(() => useSession.setState({ busy: true }));
+    expect(useApp.getState().runtimeOpen).toBe(false);
+
+    act(() => useSession.setState({ timeline: [command("t1"), command("t2"), command("t3")] }));
+    expect(useApp.getState().runtimeOpen).toBe(true);
+    act(() => useSession.setState({ busy: false }));
+  });
+
+  it("opens the setting for commands from the badge that says they are off", () => {
+    onOpenSettings.mockReset();
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    fireEvent.click(screen.getByText("stub commands off"));
+    expect(onOpenSettings).toHaveBeenCalledWith("permissions");
+  });
+});
+
+describe("Workbench: carrying out an approved plan", () => {
+  const sendPrompt = vi.fn(async () => true);
+  // As the store does it: the new mode needs a new connection.
+  const connect = vi.fn((_mode?: unknown, id?: string | null) =>
+    useSession.setState({ connected: false, sessionId: id ?? null }),
+  );
+
+  beforeEach(() => {
+    sendPrompt.mockClear();
+    connect.mockClear();
+    useToasts.setState({ toasts: [] });
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect,
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      sendPrompt,
+      mode: "coding",
+      timeline: [{ kind: "assistant", id: "a1", text: "The plan", streaming: false }],
+      artifacts: [],
+      plan: [],
+      sessionId: "s1",
+      connected: true,
+      busy: false,
+    });
+    const planning = { id: "s1", mode: "coding", permission: { mode: "strict" } } as never;
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    vi.spyOn(backend, "session").mockResolvedValue(planning);
+    vi.spyOn(backend, "updateSession").mockResolvedValue(planning);
+  });
+
+  async function approve() {
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    act(() => useSession.setState({ sessionId: "s1", connected: true }));
+    connect.mockClear();
+    const button = await screen.findByRole("button", { name: "Continue as Edit" });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+  }
+
+  it("tells the session to go ahead once it has connected again", async () => {
+    await approve();
+    expect(connect).toHaveBeenCalledWith("coding", "s1");
+    expect(sendPrompt).not.toHaveBeenCalled();
+
+    await act(async () => useSession.setState({ connected: true }));
+    expect(sendPrompt).toHaveBeenCalledWith(expect.stringContaining("The plan is approved"));
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("never tells another session that was opened meanwhile", async () => {
+    await approve();
+    await act(async () => useSession.setState({ sessionId: "s2", connected: false }));
+    await act(async () => useSession.setState({ connected: true }));
+
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(useToasts.getState().toasts).toMatchObject([
+      { title: "The plan was not started", message: expect.stringContaining("Open that session") },
+    ]);
+  });
+
+  it("leaves another session on screen when it was opened while the mode was saved", async () => {
+    let saved: (value: never) => void = () => undefined;
+    vi.spyOn(backend, "updateSession").mockReturnValue(
+      new Promise<never>((resolve) => (saved = resolve)),
+    );
+    await approve();
+    act(() => useSession.setState({ sessionId: "s2", connected: true }));
+    await act(async () => saved({ id: "s1" } as never));
+
+    expect(connect).not.toHaveBeenCalled();
+    expect(sendPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("Workbench: a model without tools", () => {
+  function withModel(tool_calling: boolean | null, mode: "work" | "research" = "work") {
+    onOpenSettings.mockReset();
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    useSession.setState({
+      connect: vi.fn(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      mode,
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      sessionId: null,
+      connected: false,
+      busy: false,
+    });
+    const provider = {
+      id: "p1",
+      name: "Ollama",
+      kind: "ollama",
+      enabled: true,
+      last_health: "healthy",
+      model: "tiny:1b",
+      capabilities: { tool_calling },
+    };
+    renderRouted("/work/new", {
+      ...bootstrap,
+      providers: [provider],
+      settings: { ...settings, selected_provider_id: "p1" },
+    } as unknown as Bootstrap);
+  }
+  const line = () =>
+    screen.queryByText("tiny:1b can't use tools, so it can't read files or search.");
+
+  it("says what it cannot do, and offers another", () => {
+    withModel(false);
+    expect(line()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Choose another model" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("providers");
+  });
+
+  it("says nothing while nobody knows, or where research does the searching", () => {
+    withModel(null);
+    expect(line()).toBeNull();
+    withModel(false, "research");
+    expect(line()).toBeNull();
   });
 });
 

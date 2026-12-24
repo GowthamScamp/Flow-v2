@@ -204,6 +204,7 @@ export function NodeDetails({
   workspaceId,
   node,
   details,
+  refreshKey,
   error,
   onClose,
   onBack,
@@ -219,6 +220,8 @@ export function NodeDetails({
   workspaceId: string;
   node: CodeGraphViewNode | undefined;
   details: CodeGraphDetails | null;
+  /** Changes when the code did. */
+  refreshKey?: number;
   error: string | null;
   onClose: () => void;
   onBack?: () => void;
@@ -390,7 +393,12 @@ export function NodeDetails({
       )}
       {details && kind && CALLABLE.has(kind) && (
         <Section key={`calls:${id}`} title="Call hierarchy" defaultOpen={false}>
-          <CallHierarchy workspaceId={workspaceId} root={details.id} onJump={onJump} />
+          <CallHierarchy
+            workspaceId={workspaceId}
+            root={details.id}
+            refreshKey={refreshKey}
+            onJump={onJump}
+          />
         </Section>
       )}
       {details && kind && HAS_OUTLINE.has(kind) && details.outline.length > 0 && (

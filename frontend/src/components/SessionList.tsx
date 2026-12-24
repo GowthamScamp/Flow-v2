@@ -22,6 +22,7 @@ import { useRunPolling, useRuns } from "../store/runs";
 import { TASK_STATE_LABEL, taskStates, type TaskState } from "../lib/runStatus";
 import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
+import { afterRowGoes, useFocusOnceDrawn } from "./rowFocus";
 import { useSessionActions } from "./useSessionActions";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { EmptyState, ErrorState, Skeleton } from "./ui/StateViews";
@@ -71,6 +72,8 @@ export function SessionList({
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const focusRename = useFocusOnMount<HTMLInputElement>();
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusOnceDrawn = useFocusOnceDrawn();
   const [status, setStatus] = useState("");
   const [loaded, setLoaded] = useState(false);
   const sessionId = useSession((state) => state.sessionId);
@@ -218,20 +221,48 @@ export function SessionList({
     setTitle(isPlaceholderTitle(row.title) ? "" : row.title);
   }
 
-  async function saveRename(row: SessionSummary) {
-    if (await rename(row, title)) setEditing(null);
+  /** A row's own button, where the row is now: pinning moves it to another group. */
+  function focusRowButton(row: SessionSummary, action: "rename" | "pin") {
+    focusOnceDrawn(() =>
+      [...(listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])]
+        .find((item) => item.dataset.row === row.id)
+        ?.querySelector<HTMLElement>(`[data-row-action="${action}"]`),
+    );
   }
 
-  async function remove(row: SessionSummary) {
+  /** Close the field, and go back to the button that opened it. */
+  function endRename(row: SessionSummary) {
+    setEditing(null);
+    focusRowButton(row, "rename");
+  }
+
+  async function saveRename(row: SessionSummary) {
+    if (await rename(row, title)) endRename(row);
+  }
+
+  async function pin(row: SessionSummary) {
+    if (await togglePin(row)) focusRowButton(row, "pin");
+  }
+
+  async function remove(row: SessionSummary, button: HTMLElement) {
+    const moveOn = afterRowGoes(button);
     if (!(await removeSession(row))) return;
     if (row.id === sessionId) resume(null);
     onSessionDeleted?.(row.id);
+    moveOn();
   }
 
   if (!expanded) return null;
 
   return (
-    <div className="session-list">
+    <div
+      ref={listRef}
+      className="session-list"
+      role="group"
+      aria-label={heading ?? noun.many}
+      tabIndex={-1}
+      data-row-list
+    >
       {controlledQuery === undefined && (
         <div className="session-search-dock">
           <label className="session-search">
@@ -303,6 +334,7 @@ export function SessionList({
               {sessions.map((row) => (
                 <div
                   key={row.id}
+                  data-row={row.id}
                   className={`session-row ${row.id === sessionId ? "active" : ""} ${states.get(row.id) === "working" || states.get(row.id) === "needs-you" ? "running" : ""}`}
                 >
                   {editing === row.id ? (
@@ -322,7 +354,7 @@ export function SessionList({
                           // Left alone, Escape would stop the run on screen.
                           if (event.key !== "Escape") return;
                           event.preventDefault();
-                          setEditing(null);
+                          endRename(row);
                         }}
                         aria-label="Title"
                       />
@@ -331,7 +363,7 @@ export function SessionList({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditing(null)}
+                        onClick={() => endRename(row)}
                         aria-label="Cancel rename"
                       >
                         <X aria-hidden size={12} />
@@ -366,7 +398,8 @@ export function SessionList({
                       </button>
                       <div className="session-actions">
                         <button
-                          onClick={() => void togglePin(row)}
+                          data-row-action="pin"
+                          onClick={() => void pin(row)}
                           aria-label={row.pinned ? `Unpin ${row.title}` : `Pin ${row.title}`}
                           aria-pressed={Boolean(row.pinned)}
                         >
@@ -376,12 +409,17 @@ export function SessionList({
                             <Pin aria-hidden size={11} />
                           )}
                         </button>
-                        <MoveToProject row={row} />
-                        <button onClick={() => beginRename(row)} aria-label={`Rename ${row.title}`}>
+                        <MoveToProject row={row} leavesList={excludeProjects} />
+                        <button
+                          data-row-action="rename"
+                          onClick={() => beginRename(row)}
+                          aria-label={`Rename ${row.title}`}
+                        >
                           <Pencil aria-hidden size={11} />
                         </button>
                         <button
-                          onClick={() => void remove(row)}
+                          data-row-action="delete"
+                          onClick={(event) => void remove(row, event.currentTarget)}
                           disabled={busy && row.id === sessionId}
                           aria-label={`Delete ${row.title}`}
                         >
@@ -463,17 +501,27 @@ function sessionBucket(timestampSeconds: number): string {
 }
 
 /** "Move to project": the projects to put a conversation in, from its row. */
-function MoveToProject({ row }: { row: SessionSummary }) {
+function MoveToProject({
+  row,
+  leavesList,
+}: {
+  row: SessionSummary;
+  /** The list leaves out what is in a project, so the row goes when it moves. */
+  leavesList: boolean;
+}) {
   const projects = useProjects((state) => state.projects);
   const changed = useProjects((state) => state.changed);
   const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
 
   async function move(projectId: string, name: string) {
+    const moveOn = leavesList && button.current ? afterRowGoes(button.current) : undefined;
     setOpen(false);
     try {
       await backend.updateSession(row.id, { project_id: projectId });
       useSession.getState().noteProjectOf(row.id, projectId);
       await changed();
+      moveOn?.();
       toast({ level: "info", title: `Moved “${row.title}” to ${name}` });
     } catch (cause) {
       toast({
@@ -487,7 +535,7 @@ function MoveToProject({ row }: { row: SessionSummary }) {
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button aria-label={`Move ${row.title} to a project`}>
+        <button ref={button} data-row-action="move" aria-label={`Move ${row.title} to a project`}>
           <FolderInput aria-hidden size={11} />
         </button>
       </Popover.Trigger>

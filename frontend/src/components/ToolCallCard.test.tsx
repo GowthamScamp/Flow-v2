@@ -20,6 +20,9 @@ describe("ToolCallCard", () => {
     );
 
     expect(await screen.findByText("live output")).toBeInTheDocument();
+    // One growing text: as a live region it was read again from the top at
+    // every line.
+    expect(screen.getByText(/PASS src/).closest("[aria-live]")).toBeNull();
     expect(screen.getByText(/PASS src\/example\.test\.ts/)).toBeInTheDocument();
     expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "true");
   });
