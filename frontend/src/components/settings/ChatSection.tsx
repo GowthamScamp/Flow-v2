@@ -2,8 +2,10 @@ import { useRef, useState } from "react";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { backend } from "../../api/client";
 import type { ConversationEffort, ConversationPreset } from "../../api/types";
+import { useProjects } from "../../store/projects";
 import { toast } from "../../store/toasts";
-import { ToggleRow, type DraftProps } from "./rows";
+import { useConfirm } from "../ConfirmDialog";
+import { TextRow, ToggleRow, type DraftProps } from "./rows";
 
 export const EFFORT_OPTIONS: { value: ConversationEffort | ""; label: string }[] = [
   { value: "", label: "Model default" },
@@ -27,16 +29,38 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
     patch({
       presets: chat.presets.map((preset) => (preset.id === id ? { ...preset, ...next } : preset)),
     });
+  const confirm = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+
+  async function removePreset(preset: ConversationPreset) {
+    // An untouched one has nothing to lose.
+    if (
+      (preset.system_prompt?.trim() || preset.model || preset.effort) &&
+      !(await confirm({
+        title: `Remove the preset “${preset.name}”?`,
+        body: "Its instructions are deleted. Tasks and sessions that already use it keep what it set.",
+        confirmLabel: "Remove",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    patch({ presets: chat.presets.filter((item) => item.id !== preset.id) });
+  }
 
   async function importConversation(file: File | undefined) {
     if (!file) return;
     setImporting(true);
     try {
-      const parsed: unknown = JSON.parse(await file.text());
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(await file.text());
+      } catch {
+        // Not JSON at all: the same answer as JSON that is something else.
+      }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("This file is not a Flow export.");
+        throw new Error("This file is not a Flow export. Choose a JSON file Flow exported.");
       }
       const result = await backend.importSession(parsed as Record<string, unknown>);
       toast({
@@ -44,6 +68,8 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
         title: result.mode === "coding" ? "Session imported" : "Task imported",
         message: `“${result.title}” is now in your ${result.mode === "coding" ? "Code" : "Work"} history.`,
       });
+      // The sidebar's list reads it from now on, not from the next run.
+      await useProjects.getState().changed();
     } catch (cause) {
       toast({
         level: "error",
@@ -101,14 +127,13 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
         {!chat.presets.length && <p className="settings-empty">No presets yet.</p>}
         {chat.presets.map((preset) => (
           <article className="settings-card preset-card" key={preset.id}>
-            <label className="setting-row">
-              <span>Name</span>
-              <input
-                value={preset.name}
-                maxLength={80}
-                onChange={(event) => patchPreset(preset.id, { name: event.target.value })}
-              />
-            </label>
+            <TextRow
+              label="Name"
+              value={preset.name}
+              maxLength={80}
+              onChange={(name) => patchPreset(preset.id, { name })}
+              check={(name) => (name.trim() ? null : "A preset needs a name.")}
+            />
             <label className="setting-row">
               <span>Model</span>
               <input
@@ -145,12 +170,7 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
                 onChange={(event) => patchPreset(preset.id, { system_prompt: event.target.value })}
               />
             </label>
-            <button
-              className="quiet-action"
-              onClick={() =>
-                patch({ presets: chat.presets.filter((item) => item.id !== preset.id) })
-              }
-            >
+            <button className="quiet-action" onClick={() => void removePreset(preset)}>
               <Trash2 aria-hidden size={13} />
               Remove preset
             </button>

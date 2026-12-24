@@ -63,6 +63,13 @@ describe("TurnReportCard", () => {
       removed: [],
       skipped: [],
     });
+    useSession.setState({
+      artifacts: [
+        { id: "c1", run_id: "run-1", kind: "file_checkpoint", metadata: {} },
+        { id: "turn-run-1", run_id: "run-1", kind: "turn_checkpoint", metadata: {} },
+        { id: "c2", run_id: "run-2", kind: "file_checkpoint", metadata: {} },
+      ] as never,
+    });
     show();
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -75,7 +82,35 @@ describe("TurnReportCard", () => {
 
     expect(await screen.findByText("Undone: 1 file restored.")).toBeInTheDocument();
     expect(rollback).toHaveBeenCalledWith("s1", "run-1");
+    // The Changes tab reads the same turn from the store.
+    const [mine, turn, other] = useSession.getState().artifacts;
+    expect(mine.metadata.reverted).toBe(true);
+    expect(turn.metadata.rolled_back_at).toEqual(expect.any(Number));
+    expect(other.metadata).toEqual({});
     expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+  });
+
+  it("says when a file could not be put back", async () => {
+    vi.spyOn(backend, "previewRollback").mockResolvedValue({
+      restore: ["a.py", "open.xlsx"],
+      remove: [],
+      changed_since: [],
+    });
+    vi.spyOn(backend, "rollbackTurn").mockResolvedValue({
+      status: "rolled_back",
+      run_id: "run-1",
+      restored: 1,
+      removed: [],
+      skipped: ["open.xlsx"],
+    });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo changes" }));
+    expect(
+      await screen.findByText(
+        "Undone: 1 file restored, 1 left unchanged (behind a link, or open in another program).",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("cannot undo while a run is working", () => {

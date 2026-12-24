@@ -84,7 +84,9 @@ describe("Settings → Usage", () => {
     const row = within(card).getAllByRole("row")[1];
     expect(row).toHaveTextContent("Deep");
     expect(row).toHaveTextContent("181 s of 180 s");
-    expect(row).toHaveTextContent("wave2");
+    // The stage in words; its name in the code means nothing to a reader.
+    expect(row).toHaveTextContent("Searching again");
+    expect(row).not.toHaveTextContent("wave2");
   });
 
   it("shows local and API usage apart, each split by mode", async () => {

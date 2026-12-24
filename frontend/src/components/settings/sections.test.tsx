@@ -1,12 +1,20 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen, waitFor, within } from "@testing-library/react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConfirmProvider } from "../ConfirmDialog";
 import type { AppSettings, Bootstrap } from "../../api/types";
 import { SETTINGS_SECTIONS } from "../settingsSections";
 import { CodeGraphSection } from "./CodeGraphSection";
 import { DesktopSection } from "./DesktopSection";
 import { LimitSection } from "./LimitSection";
 import { PrivacySection } from "./PrivacySection";
-import { NumberRow, SelectRow, ToggleRow } from "./rows";
+import { AppearanceSection } from "./AppearanceSection";
+import { ChatSection } from "./ChatSection";
+import { LinesRow, NumberRow, SelectRow, TextRow, ToggleRow } from "./rows";
+
+/** Some sections ask before they delete, so all get the question's host. */
+const render = (ui: ReactElement) =>
+  renderBare(ui, { wrapper: ({ children }) => <ConfirmProvider>{children}</ConfirmProvider> });
 
 /**
  * The settings surface was one 874-line file with no test at all, which is how
@@ -154,7 +162,9 @@ describe("DesktopSection", () => {
 
     expect(await screen.findByText("Running · version 9.9.9")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open logs" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Restore window and panels")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Reopen the window at its last size and place"),
+    ).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
@@ -168,7 +178,9 @@ describe("DesktopSection", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Restore window and panels")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Reopen the window at its last size and place"),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open logs" })).not.toBeInTheDocument();
   });
 
@@ -191,6 +203,110 @@ describe("settings rows", () => {
     fireEvent.change(screen.getByLabelText("Turns"), { target: { value: "abc" } });
 
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("never passes on a number the setting cannot hold, and says which it can", () => {
+    // Typing 0.9 starts with 0: passed on, it scaled the whole interface to
+    // nothing and saved it that way.
+    const onChange = vi.fn();
+    render(
+      <NumberRow label="Scale" value={1} min={0.75} max={2} step={0.05} onChange={onChange} />,
+    );
+    const field = screen.getByLabelText("Scale");
+
+    fireEvent.change(field, { target: { value: "0" } });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription("Enter a number from 0.75 to 2.");
+
+    fireEvent.change(field, { target: { value: "0.9" } });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(0.9);
+    expect(field).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("takes whole numbers only where the setting is one", () => {
+    const onChange = vi.fn();
+    render(<NumberRow label="Turns" value={20} min={1} max={200} onChange={onChange} />);
+
+    fireEvent.change(screen.getByLabelText("Turns"), { target: { value: "2.5" } });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText("Enter a whole number from 1 to 200.")).toBeInTheDocument();
+  });
+
+  it("goes back to the saved number when a wrong one is left behind", () => {
+    render(<NumberRow label="Turns" value={20} min={1} max={200} onChange={vi.fn()} />);
+    const field = screen.getByLabelText<HTMLInputElement>("Turns");
+
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
+
+    expect(field.value).toBe("20");
+    expect(screen.queryByText(/Enter a whole number/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the spaces and new lines typed into a list, and passes on its entries", () => {
+    // The box was rebuilt from its trimmed entries at every keystroke, so
+    // "npm " lost its space at once and a new line could not be started.
+    const seen = vi.fn();
+    function Harness() {
+      const [lines, setLines] = useState<string[]>([]);
+      return (
+        <LinesRow
+          label="Commands"
+          lines={lines}
+          maxLines={3}
+          maxLength={20}
+          onChange={(next) => {
+            seen(next);
+            setLines(next);
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Commands");
+
+    for (const text of ["npm", "npm ", "npm test", "npm test\n", "npm test\n  pytest"]) {
+      fireEvent.change(box, { target: { value: text } });
+      expect(box.value).toBe(text);
+    }
+    expect(seen).toHaveBeenLastCalledWith(["npm test", "pytest"]);
+  });
+
+  it("holds a list back, and says why, rather than drop what does not fit", () => {
+    const onChange = vi.fn();
+    render(
+      <LinesRow label="Commands" lines={["a"]} maxLines={2} maxLength={5} onChange={onChange} />,
+    );
+    const box = screen.getByLabelText("Commands");
+
+    fireEvent.change(box, { target: { value: "a\nb\nc" } });
+    expect(screen.getByText(/Keep this to 2 lines/)).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "a\ntoolong" } });
+    expect(screen.getByText(/longer than 5 characters/)).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("holds text that cannot be saved, and puts the saved one back when left", () => {
+    const onChange = vi.fn();
+    render(
+      <TextRow
+        label="Name"
+        value="Reviewer"
+        onChange={onChange}
+        check={(value) => (value.trim() ? null : "It needs a name.")}
+      />,
+    );
+    const field = screen.getByLabelText<HTMLInputElement>("Name");
+
+    fireEvent.change(field, { target: { value: "" } });
+    expect(field.value).toBe("");
+    expect(field).toHaveAccessibleDescription("It needs a name.");
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.blur(field);
+    expect(field.value).toBe("Reviewer");
   });
 
   it("restores a select whose handler rejected the new value", async () => {
@@ -306,6 +422,50 @@ describe("PrivacySection", () => {
     expect(screen.queryByLabelText("Vector storage")).not.toBeInTheDocument();
   });
 
+  it("asks before a shorter limit deletes history, and waits for the whole number", async () => {
+    // Saved at every keystroke, 30 went through 3 on its way, and history
+    // older than three days was deleted the next time the app loaded.
+    const setDraft = vi.fn();
+    render(<PrivacySection draft={withMemory("local")} setDraft={setDraft} view="privacy" />);
+    const field = screen.getByLabelText<HTMLInputElement>(/Delete tasks and sessions/);
+
+    fireEvent.change(field, { target: { value: "3" } });
+    fireEvent.change(field, { target: { value: "30" } });
+    expect(setDraft).not.toHaveBeenCalled();
+    expect(screen.getByText("Press Enter to apply.")).toBeInTheDocument();
+
+    fireEvent.blur(field);
+    let question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent("Delete tasks and sessions older than 30 days?");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(field.value).toBe("90"));
+    expect(setDraft).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "30" } });
+    fireEvent.blur(field);
+    question = await screen.findByRole("alertdialog");
+    fireEvent.click(within(question).getByRole("button", { name: "Delete older history" }));
+    await waitFor(() =>
+      expect(setDraft).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          privacy: expect.objectContaining({ history_retention_days: 30 }),
+        }),
+      ),
+    );
+  });
+
+  it("keeps history longer without a question", async () => {
+    const setDraft = vi.fn();
+    render(<PrivacySection draft={withMemory("local")} setDraft={setDraft} view="privacy" />);
+    const field = screen.getByLabelText(/Delete tasks and sessions/);
+
+    fireEvent.change(field, { target: { value: "365" } });
+    fireEvent.blur(field);
+
+    await waitFor(() => expect(setDraft).toHaveBeenCalled());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("still offers to test the embedded store", () => {
     // Local does not mean nothing can go wrong: the first test downloads the
     // embedding model, which is the slowest and most failure-prone step there
@@ -313,5 +473,66 @@ describe("PrivacySection", () => {
     render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
 
     expect(screen.getByRole("button", { name: /Test/ })).toBeEnabled();
+  });
+});
+
+describe("AppearanceSection shortcuts", () => {
+  it("holds a combination until it is whole and free, so it cannot stop other settings saving", () => {
+    const setDraft = vi.fn();
+    const draft = settings({
+      keyboard_shortcuts: {},
+      desktop: { stop_key: "Control+Alt+Shift+S" },
+    } as unknown as Partial<AppSettings>);
+    render(<AppearanceSection draft={draft} setDraft={setDraft} view="shortcuts" />);
+    const field = screen.getByLabelText("Toggle sidebar");
+
+    fireEvent.change(field, { target: { value: "Mod+" } });
+    expect(screen.getByText(/has an invalid shortcut/)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "Mod+K" } });
+    expect(screen.getByText(/conflicts with Command palette/)).toBeInTheDocument();
+    expect(setDraft).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "Mod+L" } });
+    expect(setDraft).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ keyboard_shortcuts: { toggle_sidebar: "Mod+L" } }),
+    );
+  });
+});
+
+describe("ChatSection presets", () => {
+  function withPreset(system_prompt: string): AppSettings {
+    return settings({
+      chat: {
+        custom_instructions: "",
+        auto_titles: true,
+        presets: [{ id: "p1", name: "Reviewer", system_prompt, effort: null, model: null }],
+      },
+    } as unknown as Partial<AppSettings>);
+  }
+
+  it("asks before deleting a preset's instructions", async () => {
+    const setDraft = vi.fn();
+    render(<ChatSection draft={withPreset("Review like a senior.")} setDraft={setDraft} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove preset" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(setDraft).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() =>
+      expect(setDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ chat: expect.objectContaining({ presets: [] }) }),
+      ),
+    );
+  });
+
+  it("removes an empty one at once", async () => {
+    const setDraft = vi.fn();
+    render(<ChatSection draft={withPreset("")} setDraft={setDraft} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove preset" }));
+
+    await waitFor(() => expect(setDraft).toHaveBeenCalled());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

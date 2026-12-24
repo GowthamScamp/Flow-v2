@@ -1,6 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect } from "react";
 import type { LocalModelSettings, ModelRuntimeStatus, ProviderProfile } from "../api/types";
+import { runsInCloud } from "../providers";
 import { useModelRuntime } from "../store/modelRuntime";
 import { useSession } from "../store/session";
 
@@ -61,7 +62,9 @@ export function ModelStatus({
   const { status, pending, error, track, refresh, load, unload } = useModelRuntime();
   const busyTurn = useSession((s) => s.busy);
   const turnModel = useSession((s) => s.modelStatus);
-  const local = provider?.kind === "ollama";
+  // Loading, unloading and memory are this computer's; a cloud model has none.
+  const local = provider !== undefined && !runsInCloud(provider);
+  const service = provider?.kind === "ollama" ? "Ollama" : "OpenRouter";
 
   useEffect(() => {
     track(providerId);
@@ -125,8 +128,12 @@ export function ModelStatus({
 
   const processor = status ? processorOf(status) : null;
   let message: string | null | undefined = null;
-  if (!local) message = "Runs in the cloud on OpenRouter; nothing is kept on this computer.";
-  else if (busyTurn && turnModel && turnModel.state !== "ready") message = turnModel.message;
+  if (!local) {
+    message =
+      service === "Ollama"
+        ? "Runs in Ollama's cloud: what you send to it leaves this computer."
+        : "Runs in the cloud on OpenRouter; nothing is kept on this computer.";
+  } else if (busyTurn && turnModel && turnModel.state !== "ready") message = turnModel.message;
   else if (status && status.state !== "ready") message = status.message;
 
   return (
@@ -149,7 +156,7 @@ export function ModelStatus({
         >
           <header>
             <strong>{model}</strong>
-            <small>{local ? "Ollama · on this computer" : "OpenRouter · cloud"}</small>
+            <small>{local ? "Ollama · on this computer" : `${service} · cloud`}</small>
           </header>
           {message && <p className="model-status-message">{message}</p>}
           {error && <p className="model-status-message error">{error}</p>}

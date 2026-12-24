@@ -105,6 +105,7 @@ export function StopKeyRow({
           type="button"
           className={recording ? "stop-key-record recording" : "stop-key-record"}
           aria-pressed={recording}
+          data-keeps-escape={recording || undefined}
           onClick={() => {
             setRecording((on) => !on);
             setMessage("");

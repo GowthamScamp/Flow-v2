@@ -108,6 +108,11 @@ export function SessionSidebar({
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !query) return;
+              event.preventDefault();
+              setQuery("");
+            }}
             // Short enough to fit the column; the label says what it searches.
             placeholder="Search"
             aria-label={`Search projects and ${noun.many}`}

@@ -46,3 +46,10 @@ export const FULL_AUTO: PermissionModeInfo = {
 };
 
 export const ALL_PERMISSION_MODES: readonly PermissionModeInfo[] = [...PERMISSION_MODES, FULL_AUTO];
+
+/** Where a folder's commands run, by the stored value (`execution_profile`). */
+export const EXECUTION_PROFILE_LABEL: Record<"no_exec" | "docker" | "trusted_host", string> = {
+  no_exec: "Commands off",
+  docker: "In a Docker container",
+  trusted_host: "On this computer",
+};

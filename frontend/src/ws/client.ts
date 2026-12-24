@@ -66,6 +66,8 @@ export class ChatSocket {
   private reconnectTimer: number | null = null;
   private generation = 0;
   private retryAllowed = true;
+  /** This connection's handshake arrived: from here on it is a working one. */
+  private ready = false;
   private lastRunId: string | null = null;
   private lastSequence = -1;
 
@@ -89,9 +91,18 @@ export class ChatSocket {
     this.sessionId = sessionId;
   }
 
+  /**
+   * Whether the next connection asks only for what followed the last event
+   * seen. The window then already shows everything before it.
+   */
+  get hasCursor(): boolean {
+    return this.lastRunId !== null;
+  }
+
   connect(): void {
     this.closedByUser = false;
     this.retryAllowed = true;
+    this.ready = false;
     this.clearReconnectTimer();
     const generation = ++this.generation;
     this.disposeCurrentSocket();
@@ -132,7 +143,6 @@ export class ChatSocket {
 
     ws.onopen = () => {
       if (!isCurrent()) return;
-      this.retries = 0;
       this.handlers.onOpen();
     };
     ws.onmessage = (ev) => {
@@ -148,7 +158,17 @@ export class ChatSocket {
       }
       const cursor = envelopeCursor(raw);
       if (cursor && cursor.runId === this.lastRunId && cursor.sequence <= this.lastSequence) return;
-      if (isTerminalConfigurationError(raw)) this.retryAllowed = false;
+      if (event?.type === "ready") {
+        this.ready = true;
+        // Only a connection that works starts the waits over. Counted from the
+        // socket opening, one that opened and failed was retried every second
+        // for as long as the app was open.
+        this.retries = 0;
+      }
+      // Before the handshake it means this task cannot start. After it, a run
+      // that failed for good says nothing about the connection, which must
+      // still come back when it drops.
+      if (!this.ready && isTerminalConfigurationError(raw)) this.retryAllowed = false;
       // Acknowledgement-only events are deliberately not rendered, but they
       // still advance the replay cursor. Malformed/unknown frames must not:
       // accepting their sequence could make a valid later replay disappear.

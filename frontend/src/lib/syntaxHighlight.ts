@@ -70,7 +70,19 @@ const ALIASES: Record<string, string> = {
   rb: "ruby",
 };
 
-const MAX_HIGHLIGHT_CHARACTERS = 200_000;
+/**
+ * Highlighting runs on the main thread. Measured on a desktop CPU, TypeScript
+ * takes about 0.75 s for 60,000 characters and 2.7 s for 200,000, during which
+ * the window does not respond: past this, a block is plain text.
+ */
+const MAX_HIGHLIGHT_CHARACTERS = 60_000;
+
+/**
+ * A longer line is left plain, the rest of the block is not. One line's time
+ * grows with the square of its length: a 10,000-character one (minified code,
+ * an encoded file) took 4 s by itself.
+ */
+const MAX_LINE_CHARACTERS = 1_000;
 let highlighterPromise: Promise<HighlighterCore> | null = null;
 const languagePromises = new Map<SupportedHighlightLanguage, Promise<void>>();
 
@@ -98,6 +110,7 @@ export async function highlightCode(
     return highlighter.codeToTokens(code, {
       lang: resolvedLanguage,
       theme: dark ? "github-dark" : "github-light",
+      tokenizeMaxLineLength: MAX_LINE_CHARACTERS,
     }).tokens;
   } catch {
     // Highlighting is presentation-only. A grammar or engine failure must never

@@ -61,45 +61,55 @@ export function LibraryPanel({
     void refresh();
   }, [refresh]);
 
-  async function add(files: FileList | null) {
-    const file = files?.[0];
+  async function add(files: File[]) {
     // Whichever way this pick resolves, the input stops being aimed at a
     // document. Clearing it in a `finally` would be too late: an early return
     // below would leave the next ordinary add pointed at the same row.
     const target = reindexing;
     setReindexing(null);
-    if (!file || busy) return;
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setStatus(`${file.name} is ${formatBytes(file.size)}; the limit is 20 MB.`);
-      return;
-    }
+    const chosen = target ? files.slice(0, 1) : files;
+    if (!chosen.length || busy) return;
     setBusy(true);
-    setStatus(
-      target
-        ? `Reindexing ${target.title}…`
-        : documents && documents.length > 0
-          ? `Indexing ${file.name}…`
-          : `Indexing ${file.name}. The first document also downloads the embedding ` +
-            `model (~130 MB), so this one takes longer than the rest.`,
-    );
-    try {
-      const content_base64 = toBase64(new Uint8Array(await file.arrayBuffer()));
-      const media = file.type ? { media_type: file.type } : {};
-      if (target) {
-        await backend.reindexDocument(target.id, { content_base64, ...media });
-        setStatus(`${target.title} was reindexed from ${file.name}.`);
-      } else {
-        await backend.addDocument({ filename: file.name, content_base64, ...media });
-        setStatus(`${file.name} is indexed and searchable.`);
+    const added: string[] = [];
+    const problems: string[] = [];
+    for (const [index, file] of chosen.entries()) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        problems.push(`${file.name} is ${formatBytes(file.size)}; the limit is 20 MB.`);
+        continue;
       }
-    } catch (cause) {
-      setStatus(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-      // Refresh on failure too: a document whose indexing failed is kept, with
-      // its reason and a retry button, and that row is what the user acts on.
-      await refresh();
+      const place = chosen.length > 1 ? ` (${index + 1} of ${chosen.length})` : "";
+      const first = index === 0 && !target && !(documents && documents.length > 0);
+      setStatus(
+        target
+          ? `Reindexing ${target.title}…`
+          : first
+            ? `Indexing ${file.name}${place}. The first document also downloads the embedding ` +
+              `model (~130 MB), so this one takes longer than the rest.`
+            : `Indexing ${file.name}${place}…`,
+      );
+      try {
+        const content_base64 = toBase64(new Uint8Array(await file.arrayBuffer()));
+        const media = file.type ? { media_type: file.type } : {};
+        if (target) await backend.reindexDocument(target.id, { content_base64, ...media });
+        else await backend.addDocument({ filename: file.name, content_base64, ...media });
+        added.push(file.name);
+      } catch (cause) {
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        problems.push(chosen.length > 1 ? `${file.name}: ${reason}` : reason);
+      }
     }
+    const done = !added.length
+      ? ""
+      : target
+        ? `${target.title} was reindexed from ${added[0]}.`
+        : added.length === 1
+          ? `${added[0]} is indexed and searchable.`
+          : `${added.length} documents are indexed and searchable.`;
+    setStatus([done, ...problems].filter(Boolean).join(" "));
+    setBusy(false);
+    // Refresh on failure too: a document whose indexing failed is kept, with
+    // its reason and a retry button, and that row is what the user acts on.
+    await refresh();
   }
 
   async function remove(document: LibraryDocument) {
@@ -167,9 +177,10 @@ export function LibraryPanel({
           type="file"
           className="sr-only"
           tabIndex={-1}
-          aria-label="Add a document to the library"
+          multiple={!reindexing}
+          aria-label="Add documents to the library"
           onChange={(event) => {
-            void add(event.target.files);
+            void add(Array.from(event.target.files ?? []));
             event.target.value = "";
           }}
         />
@@ -184,7 +195,7 @@ export function LibraryPanel({
             </>
           ) : (
             <>
-              <Plus size={13} aria-hidden /> Add a document
+              <Plus size={13} aria-hidden /> Add documents
             </>
           )}
         </button>
@@ -233,7 +244,8 @@ export function LibraryPanel({
               </div>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !memoryEnabled}
+                title="Reindex from the file"
                 onClick={() => {
                   // The uploaded bytes are not kept, only the extracted text,
                   // so re-indexing has to be given the file again.
@@ -246,6 +258,7 @@ export function LibraryPanel({
               </button>
               <button
                 type="button"
+                title="Remove from the library"
                 onClick={() => void remove(document)}
                 aria-label={`Remove ${document.title}`}
               >

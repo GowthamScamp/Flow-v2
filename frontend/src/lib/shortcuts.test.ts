@@ -42,6 +42,20 @@ describe("keyboard shortcuts", () => {
     expect(matchesShortcut(event("p", { ctrlKey: true }), custom, "command_palette")).toBe(false);
   });
 
+  it("works on a layout with other letters, and with Shift on a punctuation key", () => {
+    // Ctrl+K on a Russian layout reports "л": no shortcut worked there at all.
+    const russian = { ...event("л", { ctrlKey: true }), code: "KeyK" };
+    expect(matchesShortcut(russian, {}, "command_palette")).toBe(true);
+    const shifted = { ...event(">", { ctrlKey: true, shiftKey: true }), code: "Period" };
+    expect(matchesShortcut(shifted, { toggle_inspector: "Mod+Shift+." }, "toggle_inspector")).toBe(
+      true,
+    );
+    // On AZERTY the key that types A sits where Q is: it is A, not Q.
+    const azerty = { ...event("a", { ctrlKey: true }), code: "KeyQ" };
+    expect(matchesShortcut(azerty, { command_palette: "Mod+A" }, "command_palette")).toBe(true);
+    expect(matchesShortcut(azerty, { command_palette: "Mod+Q" }, "command_palette")).toBe(false);
+  });
+
   it("reports invalid and conflicting custom shortcuts", () => {
     expect(shortcutError({ command_palette: "Ctrl+" })).toMatch(/invalid shortcut/i);
     expect(shortcutError({ command_palette: "Ctrl+K", toggle_sidebar: "control+k" })).toMatch(

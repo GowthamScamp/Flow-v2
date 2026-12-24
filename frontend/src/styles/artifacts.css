@@ -301,8 +301,8 @@
 }
 
 .file-tree .tree-inline button {
-  width: 19px;
-  height: 19px;
+  width: var(--flow-space-6);
+  height: var(--flow-space-6);
   display: grid;
   place-items: center;
   flex: 0 0 auto;
@@ -385,8 +385,12 @@
   font-size: var(--text-xs);
 }
 
-.explorer-section > button:hover {
+.explorer-section > button:hover:not(:disabled) {
   background: var(--surface-subtle);
+}
+
+.explorer-section > button:disabled {
+  color: var(--text-faint);
 }
 
 .explorer-section > button span {
@@ -592,6 +596,134 @@
   font-size: var(--text-xs);
 }
 
+/* A problem stays until it is dismissed; a confirmation goes by itself. */
+.editor-status.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--flow-space-2);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+  color: var(--text);
+}
+
+.editor-status.error > button {
+  width: var(--flow-space-6);
+  height: var(--flow-space-6);
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  margin: calc(-1 * var(--flow-space-1));
+  border: 0;
+  border-radius: var(--flow-radius-xs);
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.editor-status.error > button:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+/* The file on disk and the unsaved edits differ: say so, above the text. */
+.editor-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--flow-space-2);
+  border-bottom: 1px solid var(--line);
+  padding: var(--flow-space-2) var(--flow-space-3);
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.editor-conflict > svg {
+  flex: 0 0 auto;
+  color: var(--warning);
+}
+
+.editor-conflict > span {
+  min-width: 12rem;
+  flex: 1;
+}
+
+.editor-conflict > button {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--flow-radius-xs);
+  padding: var(--flow-space-1) var(--flow-space-2);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.editor-conflict > button:hover {
+  border-color: var(--accent);
+}
+
+/* What ran, in Steps: a line per call, its output folded under it. */
+.panel-run-head {
+  width: 100%;
+  min-height: var(--row-xs);
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  border: 0;
+  padding: 3px var(--flow-space-2);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.panel-run-head:hover {
+  background: var(--surface-subtle);
+}
+
+.panel-run-head > span:not(.tool-state) {
+  flex: 0 0 auto;
+}
+
+.panel-run-head > code {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-family: var(--flow-font-code);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-run-head > .tool-state {
+  flex: 0 0 auto;
+  margin-left: auto;
+  text-transform: none;
+}
+
+.panel-run-chevron {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.panel-run-head[aria-expanded="true"] > .panel-run-chevron {
+  transform: rotate(90deg);
+}
+
+.panel-run-head[aria-expanded="true"] {
+  border-bottom: 1px solid var(--line);
+}
+
+/* The runtime panel's own controls, and the element xterm draws in. */
+.runtime-panel-actions {
+  display: flex;
+  flex: 0 0 auto;
+}
+
+.terminal-screen {
+  height: 100%;
+}
+
 /* Checkpoints. */
 .checkpoint-workspace {
   display: flex;
@@ -728,7 +860,6 @@
 .checkpoint-detail > header small {
   overflow: hidden;
   color: var(--text-faint);
-  font-family: var(--flow-font-code);
   font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1520,12 +1651,21 @@
     display: none;
   }
 
+  /* Its sources follow the report. Hidden, they were out of reach at every
+     width this panel normally has. */
   .report-preview-layout {
-    grid-template-columns: minmax(0, 1fr);
+    display: block;
+    overflow-y: auto;
+  }
+
+  .report-preview {
+    overflow: visible;
   }
 
   .report-citations {
-    display: none;
+    overflow: visible;
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 }
 
@@ -3043,7 +3183,7 @@
 
 .cg-tree-spacer {
   display: inline-block;
-  width: 14px;
+  width: var(--flow-space-6);
 }
 
 .cg-outline {
@@ -3438,4 +3578,19 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* 24px, the WCAG 2.2 minimum target: these icon buttons were 16 to 23. */
+.graph-refresh,
+.cg-card-head button,
+.cg-details-head button,
+.cg-status button:not(.cg-status-action),
+.cg-tree-toggle,
+.library-refresh,
+.library-list li > button,
+.canvas-toolbar > button:not(.primary-action) {
+  min-width: var(--flow-space-6);
+  min-height: var(--flow-space-6);
+  display: inline-grid;
+  place-items: center;
 }

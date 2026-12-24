@@ -53,9 +53,10 @@ test("in Research, Ask is one approval per round of searches", () => {
   expect(screen.getByText("Uses only your files and documents")).toBeVisible();
 });
 
-test("a choice is saved for every mode and the settings reload", async () => {
+test("a choice is saved for every mode and shows at once", async () => {
   const settings = withSetting("ask");
-  const save = vi.spyOn(backend, "saveSettings").mockResolvedValue(settings);
+  vi.spyOn(backend, "settings").mockResolvedValue(settings);
+  const save = vi.spyOn(backend, "saveSettings").mockImplementation(async (next) => next);
   render(<WebSearchMenu />);
   fireEvent.click(screen.getByRole("button", { name: "Web search: Ask" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Off/ }));
@@ -64,7 +65,7 @@ test("a choice is saved for every mode and the settings reload", async () => {
       expect.objectContaining({ research: expect.objectContaining({ web_search: "off" }) }),
     ),
   );
-  await waitFor(() => expect(useApp.getState().refresh).toHaveBeenCalled());
+  expect(await screen.findByRole("button", { name: "Web search: Off" })).toBeVisible();
 });
 
 test("the same choice again saves nothing", () => {

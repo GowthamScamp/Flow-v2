@@ -11,7 +11,7 @@ tests here keep every stylesheet to them.
 | `shell.css`      | The shell: sidebar, top bar, title bar and the artifact panel       |
 | `chat.css`       | The conversation: transcript, Markdown, tool cards and the composer |
 | `artifacts.css`  | Panels: the code workspace, diffs, research reports and sources     |
-| `hub.css`        | Mode homes, the workflow chooser and the task center                |
+| `hub.css`        | All tasks, task rows and the Task Center                            |
 | `settings.css`   | Settings                                                            |
 | `onboarding.css` | First run and the status screens before the workbench               |
 

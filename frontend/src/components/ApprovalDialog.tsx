@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, FastForward, PencilLine, ShieldCheck, X } from "lucide-react";
 import { useSession } from "../store/session";
@@ -14,10 +23,41 @@ const DiffReview = lazy(() => import("./DiffReview"));
  * phrase ("This exact change", "write_file requests"); shown bare before, it
  * read as a fragment.
  */
-export function sessionScopeSentence(scope: string): string {
+export function sessionScopeSentence(scope: string, noun = "session"): string {
   const phrase = scope.replace(/_/g, " ").replace(/\.$/, "");
   const covered = phrase.charAt(0).toLowerCase() + phrase.slice(1);
-  return `Allowing for this session covers ${covered}, until the session closes.`;
+  return `Allowing for this ${noun} covers ${covered}, until the ${noun} closes.`;
+}
+
+/** How long a new request ignores Enter and Space. */
+export const SETTLE_MS = 400;
+
+/**
+ * Keeps an answer from being given by accident. A request opens over whatever
+ * the user was doing and takes focus, so the Space or Enter of a sentence being
+ * typed answered it unread; and when one request follows another, the second
+ * click of a double-click answered the next one.
+ */
+function useSettledAnswer(id: string | undefined) {
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    openedAt.current = performance.now();
+  }, [id]);
+  return {
+    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (!(event.target instanceof HTMLElement) || !event.target.closest("button")) return;
+      if (!event.repeat && performance.now() - openedAt.current >= SETTLE_MS) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    onClickCapture: (event: MouseEvent<HTMLElement>) => {
+      if (event.detail < 2) return;
+      if (!(event.target instanceof HTMLElement) || !event.target.closest("footer button")) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  };
 }
 
 /**
@@ -42,7 +82,17 @@ export function sessionScopeSentence(scope: string): string {
  */
 export function ApprovalDialog() {
   const approval = useSession((s) => s.approval);
-  const answer = useSession((s) => s.answerApproval);
+  const answerApproval = useSession((s) => s.answerApproval);
+  const noun = useSession((s) => (s.mode === "coding" ? "session" : "task"));
+  /** The request an answer could not be sent for: the connection was down. */
+  const [unsent, setUnsent] = useState<string | null>(null);
+  const settled = useSettledAnswer(approval?.id);
+  const answer: typeof answerApproval = (...reply) => {
+    const id = approval?.id;
+    answerApproval(...reply);
+    // Still there: nothing was sent. Without a word, the button looked dead.
+    setUnsent(id && useSession.getState().approval?.id === id ? id : null);
+  };
   const returnFocus = useReturnFocus();
   const autoApproveWrites = useSession((s) => s.autoApproveWrites);
   const approveRemaining = useSession((s) => s.approveRemainingWrites);
@@ -84,13 +134,21 @@ export function ApprovalDialog() {
   // Web access works the same way, and only for web requests.
   useEffect(() => {
     if (approval && (autoWrite || (isWeb && autoApproveWeb))) {
-      answer(true);
+      answerApproval(true);
     }
-  }, [approval, autoWrite, isWeb, autoApproveWeb, answer]);
+  }, [approval, autoWrite, isWeb, autoApproveWeb, answerApproval]);
 
   if (!approval) return null;
   if (autoWrite) return null;
   if (isWeb && autoApproveWeb) return null;
+
+  const notSent =
+    unsent === approval.id ? (
+      <p className="approval-risk approval-unsent" role="alert">
+        Flow is not connected, so your answer was not sent. It reconnects by itself; answer again in
+        a moment.
+      </p>
+    ) : null;
 
   if (appApproval) {
     return (
@@ -109,8 +167,10 @@ export function ApprovalDialog() {
               event.preventDefault();
               rejectRef.current?.focus();
             }}
+            {...settled}
           >
             <Dialog.Title className="sr-only">Flow needs you</Dialog.Title>
+            {notSent}
             <AppApprovalCard
               key={approval.id}
               approval={approval}
@@ -143,6 +203,10 @@ export function ApprovalDialog() {
             ? "Only the reviewed content below will be applied. Flow will reject the write if the file changed meanwhile."
             : "Review the requested action and its scope before allowing it.";
 
+  const keptChanges = reviewed !== null && reviewed !== approval.proposedContent;
+  const approve = () => answer(true, editing ? draft : keptChanges ? reviewed : undefined);
+  const reject = () => answer(false, undefined, undefined, { message: note });
+
   return (
     <Dialog.Root open modal>
       <Dialog.Portal>
@@ -159,6 +223,16 @@ export function ApprovalDialog() {
             event.preventDefault();
             rejectRef.current?.focus();
           }}
+          // The same keys as on an app's card (UX.md §10).
+          onKeyDown={(event) => {
+            if (!event.altKey || event.ctrlKey || event.metaKey) return;
+            const key = event.key.toLowerCase();
+            if (key !== "a" && key !== "d") return;
+            event.preventDefault();
+            if (key === "a") approve();
+            else reject();
+          }}
+          {...settled}
         >
           <header>
             <p className="approval-kind">
@@ -171,13 +245,16 @@ export function ApprovalDialog() {
             <p className="approval-risk" id="approval-risk">
               {risk}
             </p>
-            {approval.scopeDescription && <p>{sessionScopeSentence(approval.scopeDescription)}</p>}
+            {approval.scopeDescription && (
+              <p>{sessionScopeSentence(approval.scopeDescription, noun)}</p>
+            )}
             {approval.expiresAt && (
               <p>
                 Automatically rejected at {new Date(approval.expiresAt * 1000).toLocaleTimeString()}
                 .
               </p>
             )}
+            {notSent}
           </header>
 
           <div className="approval-body">
@@ -199,6 +276,10 @@ export function ApprovalDialog() {
               approval.proposedContent !== null ? (
               <Suspense fallback={<DiffView diff={approval.detail} />}>
                 <DiffReview
+                  // A new request is reviewed from the start, even one that
+                  // proposes the same text again: what was rejected in the
+                  // last one must not stay on screen while all of it applies.
+                  key={approval.id}
                   original={approval.originalContent}
                   proposed={approval.proposedContent}
                   onChange={setReviewed}
@@ -224,7 +305,7 @@ export function ApprovalDialog() {
               onKeyDown={(event) => {
                 if (event.key === "Enter" && note.trim()) {
                   event.preventDefault();
-                  answer(false, undefined, undefined, { message: note });
+                  reject();
                 }
               }}
             />
@@ -244,8 +325,9 @@ export function ApprovalDialog() {
             )}
             <button
               className="approval-reject"
-              onClick={() => answer(false, undefined, undefined, { message: note })}
+              onClick={reject}
               ref={rejectRef}
+              aria-keyshortcuts="Alt+D"
             >
               <X aria-hidden size={14} />
               Reject
@@ -270,35 +352,19 @@ export function ApprovalDialog() {
                 Allow web access this turn
               </button>
             )}
-            <button
-              className="approval-approve"
-              onClick={() =>
-                answer(
-                  true,
-                  editing
-                    ? draft
-                    : reviewed !== null && reviewed !== approval.proposedContent
-                      ? reviewed
-                      : undefined,
-                )
-              }
-            >
+            <button className="approval-approve" onClick={approve} aria-keyshortcuts="Alt+A">
               <ShieldCheck aria-hidden size={14} />
-              {editing
-                ? "Apply my version"
-                : reviewed !== null && reviewed !== approval.proposedContent
-                  ? "Apply kept changes"
-                  : "Approve"}
+              {editing ? "Apply my version" : keptChanges ? "Apply kept changes" : "Approve"}
             </button>
             {!editing && approval.toolName && (
               <button className="approval-secondary" onClick={() => answer(true, undefined, true)}>
-                Allow for this session
+                Allow for this {noun}
               </button>
             )}
             {!editing && approval.allowPrefix && (
               <button
                 className="approval-secondary"
-                title="Also run this kind of command without asking in this folder. You can remove it in Settings > Permissions."
+                title="Also run this kind of command without asking in this folder. You can remove it in Settings → Permissions & sandbox."
                 onClick={() => answer(true, undefined, undefined, { alwaysAllow: true })}
               >
                 Always allow <code>{approval.allowPrefix}</code>

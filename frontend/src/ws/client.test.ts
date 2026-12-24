@@ -228,6 +228,78 @@ describe("ChatSocket", () => {
     client.close();
   });
 
+  /** A frame of the handshake or a failure, outside any run. */
+  function control(type: string, payload: Record<string, unknown>) {
+    return { ...envelope("run-1", 0, ""), type, run_id: null, turn_id: null, payload };
+  }
+  const READY = {
+    mode: "coding",
+    demo: false,
+    history: [],
+    adapters: { llm: "a", search: "none", sandbox: "local", memory: "none" },
+  };
+
+  it("waits longer each time a connection opens and fails before it works", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const attempts: number[] = [];
+      const client = new ChatSocket(
+        "coding",
+        {
+          onEvent: () => undefined,
+          onOpen: () => undefined,
+          onClose: (attempt) => attempts.push(attempt),
+        },
+        false,
+        "session-1",
+      );
+      client.connect();
+      for (const wait of [1_000, 2_000, 4_000]) {
+        await vi.advanceTimersByTimeAsync(0);
+        const socket = FakeWebSocket.instances.at(-1);
+        socket?.open();
+        socket?.close();
+        await vi.advanceTimersByTimeAsync(wait);
+      }
+      expect(attempts).toEqual([1, 2, 3]);
+
+      // One that works starts the count over.
+      const working = FakeWebSocket.instances.at(-1);
+      working?.open();
+      working?.message(control("ready", READY));
+      working?.close();
+      expect(attempts.at(-1)).toBe(1);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["before the handshake, which will fail again the same way", false, 0],
+    // A rejected key ends the run, not the connection: it must still come back
+    // when the computer wakes from sleep.
+    ["in a run of a connection that works", true, 1],
+  ])("reads a final error %s", async (_when, handshake, attempt) => {
+    const closed = vi.fn();
+    const client = new ChatSocket(
+      "coding",
+      { onEvent: () => undefined, onOpen: () => undefined, onClose: closed },
+      false,
+      "session-1",
+    );
+    client.connect();
+    await waitForSockets(1);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    if (handshake) socket.message(control("ready", READY));
+    socket.message(control("error", { message: "Key rejected", retryable: false }));
+    socket.close();
+
+    expect(closed).toHaveBeenCalledWith(attempt);
+    client.close();
+  });
+
   it("asks for a Work task as mode=work", async () => {
     const client = new ChatSocket(
       "work",

@@ -43,6 +43,7 @@ const STEP_ICON: Record<string, LucideIcon> = {
   list_dir: Folder,
   glob: Search,
   grep: Search,
+  search_code: Search,
   graph_query: Network,
   code_graph: Network,
 };
@@ -71,6 +72,7 @@ export function ActivityBlock({ firstId }: { firstId: string }) {
     (state) => state.busy && state.timeline[state.timeline.length - 1]?.id === last?.id,
   );
   const live = atTail || steps.some(isRunning);
+  const inCode = useSession((state) => state.mode === "coding");
 
   const [open, setOpen] = useState(live);
   const wasLive = useRef(live);
@@ -133,7 +135,7 @@ export function ActivityBlock({ firstId }: { firstId: string }) {
           {live ? <Loader2 className="spin" size={14} /> : <HeadIcon steps={steps} />}
         </span>
         <span className="activity-title" aria-live={live ? "polite" : "off"}>
-          {live ? liveLabel(current) : activitySummary(steps)}
+          {live ? liveLabel(current) : activitySummary(steps, inCode)}
         </span>
         {hosts.length > 0 && (
           <span className="activity-sites" aria-hidden>

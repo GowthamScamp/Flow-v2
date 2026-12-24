@@ -54,8 +54,9 @@ export function mentionAt(text: string, caret: number): MentionToken | null {
 /**
  * Replace a mention token with a chosen value, and report where the caret goes.
  *
- * A trailing space is appended so the next keystroke starts a new word rather
- * than re-opening the menu on a mention that has already been chosen.
+ * A space follows it, the one already there or a new one, so the next keystroke
+ * starts a new word rather than re-opening the menu on a mention that has
+ * already been chosen.
  */
 export function applyMention(
   text: string,
@@ -63,8 +64,9 @@ export function applyMention(
   value: string,
 ): { text: string; caret: number } {
   const inserted = `@${value} `;
+  const after = text.slice(token.end);
   return {
-    text: text.slice(0, token.start) + inserted + text.slice(token.end),
+    text: text.slice(0, token.start) + inserted + (after.startsWith(" ") ? after.slice(1) : after),
     caret: token.start + inserted.length,
   };
 }
@@ -82,12 +84,14 @@ export function completedMentions(text: string): string[] {
   return found;
 }
 
-/** Remove every occurrence of one mention from the prompt. */
+/**
+ * Remove every occurrence of one mention from the prompt, with the space after
+ * it. Nothing else changes: tidying every double space as well flattened the
+ * indentation of code pasted into the same prompt.
+ */
 export function removeMention(text: string, value: string): string {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text
-    .replace(new RegExp(`(^|\\s)@${escaped}(?=\\s|$) ?`, "g"), "$1")
-    .replace(/ {2,}/g, " ");
+  return text.replace(new RegExp(`(^|\\s)@${escaped}(?=\\s|$) ?`, "g"), "$1");
 }
 
 export interface MentionCandidate {

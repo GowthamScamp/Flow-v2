@@ -16,6 +16,8 @@ const RESUME_PROMPT =
 export function InterruptedRunBanner() {
   const sessionId = useSession((state) => state.sessionId);
   const busy = useSession((state) => state.busy);
+  const connected = useSession((state) => state.connected);
+  const research = useSession((state) => state.mode === "research");
   const sendPrompt = useSession((state) => state.sendPrompt);
   const latest = useRuns((state) =>
     sessionId
@@ -26,6 +28,9 @@ export function InterruptedRunBanner() {
   );
   const [dismissed, setDismissed] = useState<string | null>(null);
 
+  // Research carries on from its own offer above the composer; sent as a
+  // question, "continue that task" would start a new run about those words.
+  if (research) return null;
   if (!latest || busy || latest.error_code !== "backend_restarted" || dismissed === latest.id) {
     return null;
   }
@@ -37,9 +42,11 @@ export function InterruptedRunBanner() {
       </span>
       <button
         className="primary-action compact"
+        disabled={!connected}
         onClick={() => {
-          setDismissed(latest.id);
-          void sendPrompt(RESUME_PROMPT);
+          void sendPrompt(RESUME_PROMPT).then((sent) => {
+            if (sent) setDismissed(latest.id);
+          });
         }}
       >
         <RotateCcw aria-hidden size={13} />

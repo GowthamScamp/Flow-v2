@@ -39,6 +39,10 @@ export function loadMath(): Promise<MathPlugins> {
     };
     return loaded;
   });
+  // A failed load is tried again by the next answer with math in it.
+  loading.catch(() => {
+    loading = null;
+  });
   return loading;
 }
 

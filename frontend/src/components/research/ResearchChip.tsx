@@ -1,11 +1,30 @@
 import { FlaskConical } from "lucide-react";
 import { requestNewItem } from "../../lib/modeMemory";
 import { useApp } from "../../store/app";
+import { takeDraftTo, useComposer } from "../../store/composer";
 import { effectiveChoice, isMode, MODES, useResearchRun } from "../../store/researchRun";
 import { useSession } from "../../store/session";
 import { MenuButton, type MenuChoice } from "../ui/MenuButton";
 
 export type ResearchChoice = "off" | "standard" | "deep";
+
+/**
+ * Turn research on or off by starting the new task that needs, taking what was
+ * typed along: the choice is made while writing the question, and the new
+ * task's empty box read as the question being lost. Attached files belong to
+ * the task they were uploaded to (attachments.py checks), so they stay, and
+ * the new task's box says so.
+ */
+function startWith(kind: "work" | "research"): void {
+  const { context, files } = useComposer.getState();
+  takeDraftTo(`draft:${kind}`);
+  if (files[context]?.length) {
+    useComposer.setState({
+      notice: "Your attached files stay with the other task. Attach them again to use them here.",
+    });
+  }
+  requestNewItem(kind);
+}
 
 /**
  * Research in Work's composer row: Off, Standard or Deep (UX.md §4.2).
@@ -36,7 +55,10 @@ export function useResearchChoice(): {
     isMode(defaultMode) ? defaultMode : "standard",
   ).mode;
   const value: ResearchChoice = mode === "research" ? depth : "off";
-  const switching = started ? " Starts a new task." : "";
+  const hasFiles = useComposer((state) => Boolean(state.files[state.context]?.length));
+  const switching = started
+    ? ` Starts a new task. Your text comes along${hasFiles ? "; attached files stay here" : ""}.`
+    : "";
   const choices: MenuChoice<ResearchChoice>[] = [
     {
       value: "off",
@@ -53,11 +75,11 @@ export function useResearchChoice(): {
   function choose(next: ResearchChoice) {
     if (next === value) return;
     if (next === "off") {
-      requestNewItem("work");
+      startWith("work");
       return;
     }
     setMode(next);
-    if (mode === "work") requestNewItem("research");
+    if (mode === "work") startWith("research");
   }
 
   return { visible: mode === "work" || mode === "research", value, choices, choose };

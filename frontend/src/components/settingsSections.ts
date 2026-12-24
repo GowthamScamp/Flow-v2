@@ -31,11 +31,11 @@ export const SETTINGS_SECTIONS: readonly {
   description: string;
 }[] = [
   { id: "providers", label: "Providers & models", description: "Ollama and OpenRouter" },
-  { id: "workspaces", label: "Workspaces", description: "Projects and recent folders" },
+  { id: "workspaces", label: "Workspaces", description: "The folders Code works in" },
   {
     id: "permissions",
     label: "Permissions & sandbox",
-    description: "Approval and execution posture",
+    description: "What Flow may do without asking",
   },
   {
     id: "apps",
@@ -51,14 +51,14 @@ export const SETTINGS_SECTIONS: readonly {
   {
     id: "research",
     label: "Search & research",
-    description: "Sources, fetch, and search backends",
+    description: "Search services, spending and sources",
   },
   {
     id: "code-graph",
     label: "Code graph",
     description: "Indexing, live updates and the repository map",
   },
-  { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
+  { id: "memory", label: "Vector memory", description: "Recall and the document library" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
   {
     id: "chat",
@@ -73,9 +73,9 @@ export const SETTINGS_SECTIONS: readonly {
   { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
   { id: "shortcuts", label: "Keyboard shortcuts", description: "Workbench and navigation keys" },
   { id: "privacy", label: "Privacy & retention", description: "History and audit retention" },
-  { id: "desktop", label: "Desktop", description: "Startup and window behavior" },
+  { id: "desktop", label: "Desktop", description: "Startup, window and notifications" },
   { id: "diagnostics", label: "Diagnostics", description: "Backend health, version, and logs" },
-  { id: "audit", label: "Audit log", description: "Durable record of approvals and tools" },
+  { id: "audit", label: "Audit log", description: "What the agent did, step by step" },
   {
     id: "about",
     label: "About & license",

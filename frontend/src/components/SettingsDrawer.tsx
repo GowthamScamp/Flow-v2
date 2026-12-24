@@ -26,11 +26,10 @@ import { useReturnFocus } from "../lib/returnFocus";
  * and closing Settings because `App.tsx` renders it as a sibling, not because of
  * anything mounted here.
  *
- * Unmounting on close is deliberate: closing now discards an unsaved draft and
- * reverts the live appearance preview, which is what "close without saving"
- * should mean. `SettingsView` reads its section from the URL and reports every
- * nav move back through `onSectionChange`, so reopening lands where you left
- * off rather than where you first opened it.
+ * Unmounting on close loses nothing: `SettingsView` saves each change as it is
+ * made and flushes the last one as it goes. It reads its section from the URL
+ * and reports every nav move back through `onSectionChange`, so reopening lands
+ * where you left off rather than where you first opened it.
  */
 export function SettingsDrawer({
   bootstrap,
@@ -53,7 +52,14 @@ export function SettingsDrawer({
         <Dialog.Content
           className="settings-drawer"
           aria-describedby={undefined}
-          onEscapeKeyDown={onClose}
+          onEscapeKeyDown={(event) => {
+            // Radix hears Esc before the page does. A control that is using
+            // the key itself (recording a new stop key) keeps it.
+            const target = event.target;
+            if (target instanceof Element && target.closest("[data-keeps-escape]")) {
+              event.preventDefault();
+            }
+          }}
           {...returnFocus}
         >
           <header className="settings-drawer-head">

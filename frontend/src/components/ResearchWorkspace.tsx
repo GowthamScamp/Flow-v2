@@ -13,9 +13,11 @@ import { backend } from "../api/client";
 import type { ReportCitation, ResearchDocument, ResearchNote, ResearchSource } from "../api/types";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
+import { clearDraft, getDraft, setDraft as keepDraft } from "../store/unsavedDrafts";
 import { ANALYST_OUTLINE, isBlankReport } from "./analystOutline";
 import { useConfirm } from "./ConfirmDialog";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { Skeleton } from "./ui/StateViews";
 
 type ExportFormat = "markdown" | "html" | "pdf" | "docx" | "bibtex" | "ris";
 
@@ -76,6 +78,18 @@ export function ResearchWorkspace({
   );
 }
 
+/** Why the server did not store a report (backend/app/ws.py, artifact_update). */
+const SAVE_REFUSED: ReadonlySet<string> = new Set([
+  "citation_validation_failed",
+  "artifact_not_found",
+  "artifact_read_only",
+  "invalid_artifact_update",
+]);
+
+function reportKey(sessionId: string, reportId: string): string {
+  return `report:${sessionId}:${reportId}`;
+}
+
 function ReportEditor({
   sessionId,
   onOpenSource,
@@ -89,7 +103,6 @@ function ReportEditor({
   const updateArtifact = useSession((state) => state.updateArtifact);
   const sendPrompt = useSession((state) => state.sendPrompt);
   const busy = useSession((state) => state.busy);
-  const draftCache = useRef(new Map<string, string>());
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -107,7 +120,21 @@ function ReportEditor({
   currentRef.current = current;
   const currentId = current?.id;
   const ephemeral = current?.metadata.ephemeral === true;
-  const draftKey = current && sessionId ? `${sessionId}\u0000${current.id}` : null;
+  // Kept outside this component: it unmounts when another tab is chosen.
+  const draftKey = current && sessionId ? reportKey(sessionId, current.id) : null;
+  /** What was last sent to be stored, until the stored report comes back. */
+  const sent = useRef<{ key: string; text: string } | null>(null);
+  // Or until it is refused, which the server says in the task. Left at
+  // "Saving…" with Save switched off, the edit looked stored and was not.
+  const lastError = useSession((state) => {
+    const last = state.timeline.at(-1);
+    return last?.kind === "error" ? last : null;
+  });
+  useEffect(() => {
+    if (!lastError || !sent.current || !SAVE_REFUSED.has(lastError.code ?? "")) return;
+    sent.current = null;
+    setStatus(lastError.message);
+  }, [lastError]);
   const evidenceKey =
     current && sessionId ? `${sessionId}\u0000${current.id}\u0000${current.updated_at}` : null;
   const activeEvidenceKey = useRef<string | null>(null);
@@ -130,7 +157,17 @@ function ReportEditor({
       setDirty(false);
       return;
     }
-    const cached = draftCache.current.get(draftKey);
+    let cached = getDraft(draftKey)?.text;
+    const saved = sent.current?.key === draftKey;
+    // The save came back, or the draft says what is stored already: not a draft.
+    if (
+      cached !== undefined &&
+      (cached === artifact.content || (saved && sent.current?.text === cached))
+    ) {
+      clearDraft(draftKey);
+      cached = undefined;
+    }
+    if (saved) sent.current = null;
     setSelected(artifact.id);
     // A report with no body gets the analyst scaffold rather than an empty
     // box: it is the same five-section structure `synthesize` asks the model
@@ -146,7 +183,9 @@ function ReportEditor({
     // "discard unsaved changes?" on a report nobody has touched.
     setDirty(cached !== undefined);
     if (ephemeral) setMode("preview");
-    if (cached !== undefined) {
+    if (saved) {
+      setStatus("Saved.");
+    } else if (cached !== undefined) {
       setStatus("Restored the unsaved draft for this task.");
     } else if (ephemeral) {
       setStatus("Private report: copy or download it before leaving this task.");
@@ -209,12 +248,13 @@ function ReportEditor({
       return;
     }
     if (!updateArtifact(current.id, draft)) {
-      setStatus("Reconnect before saving this artifact.");
+      setStatus("Not connected, so the report was not saved. Try again in a moment.");
       return;
     }
-    if (draftKey) draftCache.current.delete(draftKey);
-    setDirty(false);
-    setStatus("Report update sent. Citation validation runs before it is stored.");
+    // The draft stays until the stored report comes back: the server checks it
+    // first, and a refusal must not cost the edits.
+    if (draftKey) sent.current = { key: draftKey, text: draft };
+    setStatus("Saving… Its citations are checked first.");
   }
 
   async function chooseArtifact(id: string): Promise<boolean> {
@@ -222,17 +262,16 @@ function ReportEditor({
       dirty &&
       !(await confirm({
         title: "Discard unsaved report changes?",
-        body: "The edits to this report are lost, and the other artifact opens in its place.",
+        body: "The edits to this report are lost, and the other report opens in its place.",
         confirmLabel: "Discard and switch",
         tone: "danger",
       }))
     ) {
       return false;
     }
-    if (dirty && draftKey) draftCache.current.delete(draftKey);
+    if (dirty && draftKey) clearDraft(draftKey);
     const next = artifacts.find((item) => item.id === id);
-    const nextKey = next && sessionId ? `${sessionId}\u0000${next.id}` : null;
-    const cached = nextKey ? draftCache.current.get(nextKey) : undefined;
+    const cached = next && sessionId ? getDraft(reportKey(sessionId, next.id))?.text : undefined;
     setSelected(id);
     setDraft(cached ?? next?.content ?? "");
     setDirty(cached !== undefined);
@@ -416,7 +455,7 @@ function ReportEditor({
             const nextDraft = event.target.value;
             setDraft(nextDraft);
             setDirty(true);
-            if (draftKey) draftCache.current.set(draftKey, nextDraft);
+            if (draftKey) keepDraft(draftKey, nextDraft, null, { task: sessionId });
             setStatus("");
           }}
         />
@@ -595,6 +634,10 @@ function SourceLibrary({
   });
   const groundedSourceCount = new Set(notes.map((note) => note.source_id)).size;
 
+  // Not read yet is not the same as none: the list used to say "none" first.
+  if (sessionId && library?.sessionId !== sessionId && !error) {
+    return <Skeleton rows={6} label="Loading the sources" />;
+  }
   if (!sessionId || (!sources.length && !error)) {
     return (
       <EmptyResearch
@@ -691,7 +734,11 @@ function SourceLibrary({
                 : "External source content is untrusted evidence, never agent instruction."}
               {!isUserFile(current.url) && (
                 <button
-                  onClick={() => void navigator.clipboard.writeText(current.url)}
+                  onClick={() =>
+                    void navigator.clipboard.writeText(current.url).catch(() => {
+                      setError("Clipboard access was unavailable. Copy the address above instead.");
+                    })
+                  }
                   aria-label="Copy source URL"
                 >
                   <Clipboard aria-hidden size={11} /> Copy URL

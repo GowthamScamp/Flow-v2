@@ -1,30 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, TerminalSquare } from "lucide-react";
-import type { DocumentCitation, LiveSource, ToolCard } from "../store/session";
+import {
+  useSession,
+  type DocumentCitation,
+  type LiveSource,
+  type ToolCard,
+} from "../store/session";
 import { SourceChipRow } from "./SourceCard";
 import { ToolImageStrip } from "./ToolImages";
 import { backend } from "../api/client";
-import { toolChange, toolVerb } from "../lib/toolLine";
-
-/**
- * The single most useful argument to show in the collapsed header.
- *
- * The header used to list argument *names* -- `(path, pattern)` -- which is the
- * one part of a call that is already implied by the tool name. What identifies
- * a call is the value: which file, which command, which query.
- */
-function summarize(args: Record<string, unknown>): string {
-  const PREFERRED = ["path", "file_path", "command", "query", "pattern", "url", "name", "action"];
-  const key =
-    PREFERRED.find((candidate) => typeof args[candidate] === "string" && args[candidate]) ??
-    Object.keys(args).find((candidate) => typeof args[candidate] === "string");
-  if (!key) {
-    const count = Object.keys(args).length;
-    return count ? `${count} argument${count === 1 ? "" : "s"}` : "";
-  }
-  const value = String(args[key]);
-  return value.length > 72 ? `${value.slice(0, 71)}…` : value;
-}
+import { TOOL_STATE_LABEL, toolChange, toolTarget, toolVerb } from "../lib/toolLine";
 
 /** Elapsed time, at a precision that matches how long the call actually took. */
 function formatElapsed(ms: number): string {
@@ -37,7 +22,6 @@ function formatElapsed(ms: number): string {
 const DECISION_LABEL: Record<string, string> = {
   policy_allow: "Allowed by your permission settings",
   approved: "Approved by you",
-  approved_session: "Approved for this session",
   rejected: "Rejected by you",
   denied: "Denied by your permission settings",
   // An unanswered approval and an over-long run both end this way; the
@@ -46,7 +30,8 @@ const DECISION_LABEL: Record<string, string> = {
 };
 
 /** How a call was allowed or refused, in words rather than the audit code. */
-function decisionLabel(decision: string): string {
+function decisionLabel(decision: string, noun: string): string {
+  if (decision === "approved_session") return `Approved for this ${noun}`;
   return DECISION_LABEL[decision] ?? decision.replaceAll("_", " ");
 }
 
@@ -67,7 +52,10 @@ export function ToolCallCard({
   const [outputStatus, setOutputStatus] = useState("");
   const argKeys = Object.keys(card.args);
   const output = fullOutput ?? card.liveOutput ?? card.result;
-  const summary = summarize(card.args);
+  const noun = useSession((state) => (state.mode === "coding" ? "session" : "task"));
+  const verb = toolVerb(card.name);
+  // The collapsed header names what the call was about, not its arguments.
+  const summary = toolTarget(card.name, card.args);
   const change = toolChange(card);
 
   // A finished call shows the duration the server measured (B-017). The
@@ -96,12 +84,10 @@ export function ToolCallCard({
       <button
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-label={`${card.name} ${summary} ${card.status}`}
+        aria-label={`${[verb, summary].filter(Boolean).join(" ")}: ${TOOL_STATE_LABEL[card.status]}`}
       >
         <span className={`tool-card-dot ${card.status}`} aria-hidden />
-        <span className="tool-card-name" title={card.name}>
-          {toolVerb(card.name)}
-        </span>
+        <span className="tool-card-name">{verb}</span>
         <span className="tool-card-args">{summary}</span>
         {change && <span className="tool-card-change">{change}</span>}
         {card.durationMs !== undefined && card.status !== "running"
@@ -111,13 +97,15 @@ export function ToolCallCard({
           : card.status === "running" &&
             elapsed !== null &&
             elapsed >= 100 && <span className="tool-card-elapsed">{formatElapsed(elapsed)}</span>}
-        {card.status !== "ok" && <span className="tool-card-status">{card.status}</span>}
+        {card.status !== "ok" && (
+          <span className="tool-card-status">{TOOL_STATE_LABEL[card.status]}</span>
+        )}
         {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
       </button>
 
       {open && (
         <div className="tool-card-body">
-          {card.decision && <p>{decisionLabel(card.decision)}</p>}
+          {card.decision && <p>{decisionLabel(card.decision, noun)}</p>}
           {card.outputRunId && (
             <button
               disabled={outputStatus === "Loading…"}
@@ -163,9 +151,7 @@ export function ToolCallCard({
         </div>
       )}
       {/* Screenshots stay in view, open or closed: they are what the step saw. */}
-      {card.images?.length ? (
-        <ToolImageStrip images={card.images} what={toolVerb(card.name)} />
-      ) : null}
+      {card.images?.length ? <ToolImageStrip images={card.images} what={verb} /> : null}
       <SourceChipRow sources={sources} documents={documents} />
     </div>
   );

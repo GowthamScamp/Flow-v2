@@ -4,6 +4,7 @@ import { backend } from "../api/client";
 import { composeDraft, useComposer } from "../store/composer";
 import { useFollowups } from "../store/followups";
 import { useSession } from "../store/session";
+import { onNewItemRequest } from "../lib/modeMemory";
 import { Composer } from "./Composer";
 
 vi.mock("../api/client", () => ({
@@ -116,12 +117,25 @@ describe("Composer", () => {
       useFollowups.getState().setPaused("chat-1", true);
       render(<Composer />);
 
-      expect(screen.getByRole("region", { name: "Queued messages" })).toHaveTextContent(
-        /waiting for you/,
-      );
+      const queue = screen.getByRole("region", { name: "Queued messages" });
+      expect(queue).toHaveTextContent("Queued: waiting for you");
+      // A reload pauses it too, after a run that finished perfectly well.
+      expect(queue).not.toHaveTextContent("did not finish");
       fireEvent.click(screen.getByRole("button", { name: "Send next" }));
 
       expect(sendNextQueued).toHaveBeenCalled();
+    });
+
+    it("offers Send next when nothing is left to start the queue", () => {
+      // Reloaded, or the run ended while another task was open: the messages
+      // read "Queued" for good, with no way to send them.
+      useSession.setState({ busy: false });
+      useFollowups.getState().enqueue("chat-1", "then email it");
+      render(<Composer />);
+
+      const queue = screen.getByRole("region", { name: "Queued messages" });
+      expect(queue).toHaveTextContent("Queued: waiting for you");
+      expect(screen.getByRole("button", { name: "Send next" })).toBeEnabled();
     });
 
     it("says what Alt+Enter does while the agent works", () => {
@@ -405,6 +419,128 @@ describe("Composer", () => {
     }
   });
 
+  describe("the slash menu from the keyboard", () => {
+    function type(value: string) {
+      const input = screen.getByLabelText("Message");
+      fireEvent.change(input, { target: { value } });
+      return input;
+    }
+    const highlighted = () =>
+      screen.getByRole("option", { selected: true }).querySelector("code")?.textContent;
+
+    beforeEach(() => useSession.setState({ mode: "coding", busy: false }));
+
+    it("sends a project's own command typed in full, though a built-in one starts with it", async () => {
+      vi.mocked(backend.workspaceCommands).mockResolvedValue({
+        commands: [{ name: "te", description: "Tell", body: "Tell me." }],
+      });
+      render(<Composer workspaceId="w1" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const input = type("/te");
+      expect(highlighted()).toBe("/te");
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(sendPrompt).toHaveBeenCalledWith("Tell me."));
+    });
+
+    it("narrows to what is typed, and says which command is highlighted", () => {
+      render(<Composer />);
+      const input = type("/te");
+
+      const options = screen.getAllByRole("option");
+      expect(options).toHaveLength(1);
+      expect(options[0]).toHaveTextContent("/test");
+      expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
+
+      type("/nothing-like-this");
+      expect(screen.queryByRole("listbox", { name: "Slash commands" })).not.toBeInTheDocument();
+    });
+
+    it("moves with the arrows, completes on Enter, and sends once complete", async () => {
+      render(<Composer />);
+      const input = type("/");
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(highlighted()).toBe("/test");
+      fireEvent.keyDown(input, { key: "ArrowUp" });
+      fireEvent.keyDown(input, { key: "ArrowUp" });
+      expect(highlighted()).toBe("/clear");
+
+      type("/te");
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(input).toHaveValue("/test ");
+      expect(sendPrompt).not.toHaveBeenCalled();
+
+      type("/test");
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(sendPrompt).toHaveBeenCalledWith(expect.stringMatching(/^Run the appropriate/)),
+      );
+    });
+
+    it("completes on Tab, and closes on Escape without stopping anything", () => {
+      const onEscape = vi.fn();
+      const listen = (event: KeyboardEvent) => {
+        if (event.key === "Escape" && !event.defaultPrevented) onEscape();
+      };
+      window.addEventListener("keydown", listen);
+      render(<Composer />);
+      const input = type("/rev");
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(screen.queryByRole("listbox", { name: "Slash commands" })).not.toBeInTheDocument();
+      expect(input).toHaveValue("/rev");
+      // The workbench stops the run on an Escape nobody took.
+      expect(onEscape).not.toHaveBeenCalled();
+      window.removeEventListener("keydown", listen);
+
+      type("/revi");
+      fireEvent.keyDown(input, { key: "Tab" });
+      expect(input).toHaveValue("/review ");
+    });
+  });
+
+  describe("commands typed while a run works", () => {
+    const steerAgent = vi.fn();
+
+    beforeEach(() => {
+      localStorage.clear();
+      useFollowups.setState({ queues: {}, paused: {} });
+      steerAgent.mockReset().mockReturnValue(true);
+      useSession.setState({ busy: true, mode: "coding", sessionId: "code-1", steerAgent });
+    });
+
+    function type(value: string, alt = false) {
+      const input = screen.getByLabelText("Message");
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter", altKey: alt });
+    }
+
+    it("means the same as it does between runs, sent now or queued", () => {
+      render(<Composer />);
+      type("/test the parser");
+      expect(steerAgent).toHaveBeenCalledWith(
+        expect.stringMatching(/^Run the appropriate repository tests for the parser/),
+      );
+
+      type("/review", true);
+      expect(useFollowups.getState().queues["code-1"][0].text).toMatch(
+        /^Review the uncommitted changes/,
+      );
+    });
+
+    it("never tells the agent /clear or /compact", () => {
+      const started = vi.fn();
+      const stop = onNewItemRequest(started);
+      render(<Composer />);
+      type("/compact");
+      expect(screen.getByText("Compacting has to wait until this run ends.")).toBeInTheDocument();
+      type("/clear");
+      expect(started).toHaveBeenCalled();
+      expect(steerAgent).not.toHaveBeenCalled();
+      stop();
+    });
+  });
+
   it("offers no coding shortcuts in a Work task and sends a slash verbatim", () => {
     // One command list for every mode offered `/test` in a chat that has no
     // workspace, and expanded it into instructions the model could not follow.
@@ -429,6 +565,18 @@ describe("Composer", () => {
 
     expect(input).toHaveValue("keep this draft");
     await waitFor(() => expect(screen.getByText(/draft is preserved/i)).toBeInTheDocument());
+  });
+
+  it("keeps a message that is too long, and says what to do with it", () => {
+    render(<Composer />);
+    const input = screen.getByLabelText("Message");
+    const long = "x".repeat(64 * 1024 + 1);
+    fireEvent.change(input, { target: { value: long } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(input).toHaveValue(long);
+    expect(screen.getByText(/65,537 characters.*attach it/)).toBeInTheDocument();
   });
 
   it("takes a question another surface prepared, focused and unsent", async () => {
@@ -691,7 +839,7 @@ describe("Composer attachments", () => {
       sendPrompt,
       ensureSession: vi.fn().mockResolvedValue("s1"),
     });
-    useComposer.setState({ draft: "" });
+    useComposer.setState({ draft: "", files: {}, notice: null, setAside: null });
     vi.mocked(backend.addDocument)
       .mockReset()
       .mockResolvedValue({} as never);
@@ -756,6 +904,27 @@ describe("Composer attachments", () => {
     );
     expect(await screen.findByText(/added to the library/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Add to library/ })).not.toBeInTheDocument();
+  });
+
+  it("offers again only the file that did not reach the library", async () => {
+    vi.mocked(backend.uploadAttachment).mockRejectedValue(new Error("Not this type."));
+    vi.mocked(backend.addDocument)
+      .mockReset()
+      .mockResolvedValueOnce({} as never)
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValueOnce({} as never);
+    const { container } = render(<Composer />);
+    choose(container, file("a.zip", "A"), file("b.zip", "B"));
+    fireEvent.click(await screen.findByRole("button", { name: /Add to library/ }));
+    expect(await screen.findByText(/disk full/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Add to library/ }));
+    await screen.findByText(/b\.zip added to the library/);
+    expect(vi.mocked(backend.addDocument).mock.calls.map(([value]) => value.filename)).toEqual([
+      "a.zip",
+      "b.zip",
+      "b.zip",
+    ]);
   });
 
   it("says when more files were chosen than a message can carry", async () => {
@@ -824,7 +993,7 @@ describe("Composer attachments", () => {
       sessionId: null,
       ensureSession: vi.fn(async () => {
         await created;
-        useSession.setState({ sessionId: "s-new" });
+        useSession.setState({ sessionId: "s-new", createdSessionId: "s-new" });
         return "s-new";
       }),
     });
@@ -843,6 +1012,172 @@ describe("Composer attachments", () => {
         attachments: [expect.objectContaining({ id: "att-notes.md" })],
       }),
     );
+  });
+
+  describe("with more than one task", () => {
+    const open = (sessionId: string) => act(() => useSession.setState({ sessionId }));
+
+    it("keeps files with the task they were attached in", async () => {
+      const { container } = render(<Composer />);
+      choose(container, file("notes.md", "text"));
+      await screen.findByText("notes.md");
+
+      open("s2");
+      expect(screen.queryByText("notes.md")).not.toBeInTheDocument();
+      open("s1");
+      expect(screen.getByText("notes.md")).toBeInTheDocument();
+    });
+
+    it("never puts a finished upload, or the message waiting for it, in another task", async () => {
+      const finish = slowUpload();
+      const { container } = render(<Composer />);
+      choose(container, file("notes.md", "text"));
+      const box = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(box, { target: { value: "What do the notes say?" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+
+      open("s2");
+      fireEvent.change(box, { target: { value: "Half a thought" } });
+      await act(async () => finish());
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(screen.queryByText("notes.md")).not.toBeInTheDocument();
+
+      open("s1");
+      expect(box).toHaveValue("What do the notes say?");
+      expect(screen.getByText("notes.md")).toBeInTheDocument();
+    });
+
+    /** Another task, with a draft of its own, opened from a new one. */
+    function newTaskWith(text: string) {
+      localStorage.clear();
+      useSession.setState({ sessionId: null, mode: "coding", createdSessionId: null });
+      localStorage.setItem("flow:prompt-draft:session%3As2", "Half a thought");
+      render(<Composer />);
+      const box = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(box, { target: { value: text } });
+      return box;
+    }
+
+    it("leaves a first message in the new task when another is opened while it is sent", async () => {
+      let settle: (sent: boolean) => void = () => undefined;
+      sendPrompt.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
+      const box = newTaskWith("My first question");
+      fireEvent.keyDown(box, { key: "Enter" });
+
+      open("s2");
+      // Opening it gave up the connection the question was waiting for.
+      await act(async () => settle(false));
+
+      expect(box).toHaveValue("Half a thought");
+      open("");
+      act(() => useSession.setState({ sessionId: null }));
+      expect(box).toHaveValue("My first question");
+    });
+
+    it("leaves the text in the new task when another is opened while its first file goes up", async () => {
+      let created: (id: string) => void = () => undefined;
+      const ensureSession = vi.fn(() => new Promise<string>((resolve) => (created = resolve)));
+      useSession.setState({ ensureSession });
+      const box = newTaskWith("About this file");
+      fireEvent.change(document.querySelector('input[type="file"]')!, {
+        target: { files: [file("notes.md", "text")] },
+      });
+
+      open("s2");
+      expect(box).toHaveValue("Half a thought");
+      await act(async () => created("s3"));
+
+      expect(box).toHaveValue("Half a thought");
+      expect(screen.queryByText("notes.md")).not.toBeInTheDocument();
+      act(() => useSession.setState({ sessionId: null }));
+      expect(box).toHaveValue("About this file");
+    });
+
+    it("says what could not come along to a new task", () => {
+      render(<Composer />);
+      act(() => useComposer.setState({ notice: "Your attached files stay with the other task." }));
+      open("s2");
+      expect(screen.getByText("Your attached files stay with the other task.")).toBeInTheDocument();
+      expect(useComposer.getState().notice).toBeNull();
+    });
+  });
+
+  it("puts back what was in the box, files too, once an edit is sent", async () => {
+    const { container } = render(<Composer />);
+    choose(container, file("notes.md", "text"));
+    await screen.findByText("notes.md");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "My next question" } });
+
+    act(() => useSession.setState({ editing: { seq: 3, text: "Old prompt", attachments: [] } }));
+    expect(box).toHaveValue("Old prompt");
+    expect(screen.queryByText("notes.md")).not.toBeInTheDocument();
+    sendPrompt.mockImplementationOnce(async () => {
+      useSession.setState({ editing: null });
+      return true;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send edit" }));
+
+    await waitFor(() => expect(box).toHaveValue("My next question"));
+    expect(sendPrompt).toHaveBeenCalledWith("Old prompt", { attachments: [], branchFrom: 3 });
+    expect(screen.getByText("notes.md")).toBeInTheDocument();
+  });
+
+  it("puts back what was in the box when an edit is cancelled or left", () => {
+    render(<Composer />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "My next question" } });
+    const edit = () =>
+      act(() => useSession.setState({ editing: { seq: 3, text: "Old prompt", attachments: [] } }));
+    edit();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(box).toHaveValue("My next question");
+
+    edit();
+    act(() => useSession.setState({ editing: null, sessionId: "s2" }));
+    act(() => useSession.setState({ sessionId: "s1" }));
+    expect(box).toHaveValue("My next question");
+  });
+
+  it("carries on with an edit after a project's page was open over it", () => {
+    act(() => useSession.setState({ editing: { seq: 3, text: "Old prompt", attachments: [] } }));
+    const first = render(<Composer />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Old prompt, improved" },
+    });
+    first.unmount();
+    render(<Composer />);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Old prompt, improved");
+  });
+
+  it("says that files wait when only the words can reach a running task", async () => {
+    const steerAgent = vi.fn(() => true);
+    useSession.setState({ busy: true, mode: "work", steerAgent });
+    const { container } = render(<Composer />);
+    choose(container, file("notes.md", "text"));
+    await screen.findByText("notes.md");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "use the notes" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    expect(steerAgent).toHaveBeenCalledWith("use the notes");
+    expect(screen.getByText(/The files stay here/)).toBeInTheDocument();
+    expect(screen.getByText("notes.md")).toBeInTheDocument();
+  });
+
+  it("pastes copied cells as text, and a screenshot as a file", async () => {
+    // Excel, Word and PowerPoint put a picture beside the text they copy.
+    render(<Composer />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    const picture = file("image.png", "png");
+    const asText = fireEvent.paste(box, {
+      clipboardData: { files: [picture], getData: () => "Region\tSales" },
+    });
+    expect(asText).toBe(true);
+    expect(backend.uploadAttachment).not.toHaveBeenCalled();
+
+    fireEvent.paste(box, { clipboardData: { files: [picture], getData: () => "" } });
+    expect(await screen.findByText("image.png")).toBeInTheDocument();
   });
 
   it("holds a waiting message when its file is refused, and says so", async () => {

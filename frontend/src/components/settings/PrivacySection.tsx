@@ -1,6 +1,30 @@
 import { useState } from "react";
 import { backend } from "../../api/client";
+import { useConfirm } from "../ConfirmDialog";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
+
+/** An address the backend can use; it checks the rest and says what it refused. */
+function urlProblem(value: string): string | null {
+  try {
+    const { protocol } = new URL(value.trim());
+    if (protocol === "http:" || protocol === "https:") return null;
+  } catch {
+    // Not an address yet: said below.
+  }
+  return "Enter a full address, such as http://127.0.0.1:6333.";
+}
+
+function prefixProblem(value: string): string | null {
+  return /^[A-Za-z0-9_-]{1,100}$/.test(value.trim())
+    ? null
+    : "Use 1 to 100 letters, digits, _ or -.";
+}
+
+function modelProblem(value: string): string | null {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,299}$/.test(value.trim())
+    ? null
+    : "Enter a model name, such as BAAI/bge-small-en-v1.5.";
+}
 
 /**
  * History and audit retention, plus the semantic-memory store.
@@ -16,6 +40,7 @@ export function PrivacySection({
 }: DraftProps & { view?: "privacy" | "memory" }) {
   const showPrivacy = view !== "memory";
   const showMemory = view !== "privacy";
+  const confirm = useConfirm();
   const [apiKey, setApiKey] = useState("");
   const [memoryStatus, setMemoryStatus] = useState("");
   // The embedded store runs Qdrant against a directory under the app's own data
@@ -29,7 +54,38 @@ export function PrivacySection({
   const patchMemory = (next: Partial<typeof draft.memory>) =>
     setDraft({ ...draft, memory: { ...draft.memory, ...next } });
 
+  /**
+   * Older history is deleted the next time Flow loads after this is saved, so
+   * a shorter limit is a deletion and asks like one.
+   */
+  async function changeHistoryLimit(history_retention_days: number): Promise<boolean> {
+    if (
+      history_retention_days < draft.privacy.history_retention_days &&
+      !(await confirm({
+        title: `Delete tasks and sessions older than ${history_retention_days} ${history_retention_days === 1 ? "day" : "days"}?`,
+        body: "Anything not used for that long is deleted with its messages and outputs, now and from here on. Pinned ones are kept. This cannot be undone.",
+        confirmLabel: "Delete older history",
+        tone: "danger",
+      }))
+    ) {
+      return false;
+    }
+    patchPrivacy({ history_retention_days });
+    return true;
+  }
+
   async function saveKey(clear = false) {
+    if (
+      clear &&
+      !(await confirm({
+        title: "Remove the Qdrant API key?",
+        body: "Flow deletes its copy. Memory stops working until you store a key again, if the server needs one.",
+        confirmLabel: "Remove key",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
     try {
       const settings = await backend.saveMemorySecret(apiKey.trim(), clear);
       setApiKey("");
@@ -65,30 +121,38 @@ export function PrivacySection({
             checked={draft.privacy.retain_history}
             onChange={(retain_history) => patchPrivacy({ retain_history })}
           />
+          <p className="settings-hint">
+            With this off, what you write and what Flow answers is not kept: a new task is gone when
+            you leave it. Tasks you already have stay.
+          </p>
           <NumberRow
-            label="History retention (days)"
+            label="Delete tasks and sessions not used for (days)"
             value={draft.privacy.history_retention_days}
             min={1}
             max={3650}
-            onChange={(history_retention_days) => patchPrivacy({ history_retention_days })}
+            commit="blur"
+            onChange={changeHistoryLimit}
           />
+          <p className="settings-hint">Pinned tasks and sessions are kept until you delete them.</p>
           <ToggleRow
-            label="Write security audit"
+            label="Keep an audit log of what the agent does"
             checked={draft.privacy.audit_enabled}
             onChange={(audit_enabled) => patchPrivacy({ audit_enabled })}
           />
           <NumberRow
-            label="Tool output retention (days)"
+            label="Keep full tool output for (days)"
             value={draft.privacy.tool_output_retention_days ?? 7}
             min={1}
             max={90}
+            commit="blur"
             onChange={(tool_output_retention_days) => patchPrivacy({ tool_output_retention_days })}
           />
           <NumberRow
-            label="Audit retention (days)"
+            label="Keep the audit log for (days)"
             value={draft.privacy.audit_retention_days}
             min={1}
             max={3650}
+            commit="blur"
             onChange={(audit_retention_days) => patchPrivacy({ audit_retention_days })}
           />
         </>
@@ -114,6 +178,7 @@ export function PrivacySection({
             label="Vector storage"
             value={draft.memory.backend}
             options={["local", "server"]}
+            labels={{ local: "On this computer", server: "On a Qdrant server" }}
             onChange={(backend) => patchMemory({ backend: backend as "local" | "server" })}
           />
           <p className="settings-hint">
@@ -126,6 +191,7 @@ export function PrivacySection({
               label="Qdrant URL"
               value={draft.memory.url}
               onChange={(url) => patchMemory({ url })}
+              check={urlProblem}
               mono
             />
           )}
@@ -133,12 +199,14 @@ export function PrivacySection({
             label="Collection prefix"
             value={draft.memory.collection_prefix}
             onChange={(collection_prefix) => patchMemory({ collection_prefix })}
+            check={prefixProblem}
             mono
           />
           <TextRow
             label="FastEmbed model"
             value={draft.memory.embedding_model}
             onChange={(embedding_model) => patchMemory({ embedding_model })}
+            check={modelProblem}
             mono
           />
           <NumberRow

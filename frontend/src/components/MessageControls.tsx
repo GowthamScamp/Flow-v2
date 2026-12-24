@@ -42,7 +42,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 /** ‹ 2 / 3 › between the versions of one prompt. */
 function BranchSwitcher({ item }: { item: UserMessage }) {
-  const busy = useSession((state) => state.busy);
+  // Without a connection these would do nothing, and say nothing.
+  const busy = useSession((state) => state.busy || !state.connected);
   const selectBranch = useSession((state) => state.selectBranch);
   const branch = item.branch;
   if (!branch || branch.count < 2) return null;
@@ -72,7 +73,7 @@ function BranchSwitcher({ item }: { item: UserMessage }) {
 }
 
 export function PromptControls({ item }: { item: UserMessage }) {
-  const busy = useSession((state) => state.busy);
+  const busy = useSession((state) => state.busy || !state.connected);
   const startEdit = useSession((state) => state.startEdit);
   const coding = useSession((state) => state.mode === "coding");
   const [rewinding, setRewinding] = useState(false);
@@ -133,7 +134,7 @@ function useIsLastAnswer(answerId: string): boolean {
 }
 
 export function AnswerControls({ item }: { item: AssistantMessage }) {
-  const busy = useSession((state) => state.busy);
+  const busy = useSession((state) => state.busy || !state.connected);
   const regenerate = useSession((state) => state.regenerate);
   const prompt = usePromptBefore(item.id);
   const isLast = useIsLastAnswer(item.id);

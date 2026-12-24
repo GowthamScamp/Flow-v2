@@ -9,6 +9,10 @@ Zustand stores: the state the components share.
 | `activity.ts`          | A reply's thinking, searching and reading, as one block                            |
 | `researchRun.ts`       | The next research run's mode and format, and the current run's progress            |
 | `composer.ts`          | The message box's draft and focus requests                                         |
+| `followups.ts`         | Messages queued to run after the task in progress                                  |
+| `unsavedDrafts.ts`     | Text typed into an editor and not saved yet: a file, a canvas, a report            |
+| `workspaceFiles.ts`    | The files open in Code's editor, per workspace                                     |
+| `shells.ts`            | The user's own shells, one per workspace: which are running, and how they ended    |
 | `conversationModel.ts` | What the composer needs to know about the conversation's model                     |
 | `modelRuntime.ts`      | Where the local model is: running, loading, in memory, or not                      |
 | `codeGraphLive.ts`     | The code graph's build progress and recent changes                                 |

@@ -46,11 +46,30 @@ export function TurnReportCard({ item }: { item: TurnReportItem }) {
         return;
       }
       const result = await backend.rollbackTurn(sessionId, item.runId);
+      // The Changes tab lists the same turn; it reads these.
+      useSession.setState((state) => ({
+        artifacts: state.artifacts.map((artifact) =>
+          artifact.run_id === item.runId && artifact.kind === "file_checkpoint"
+            ? { ...artifact, metadata: { ...artifact.metadata, reverted: true } }
+            : artifact.id === `turn-${item.runId}`
+              ? {
+                  ...artifact,
+                  metadata: { ...artifact.metadata, rolled_back_at: Date.now() / 1000 },
+                }
+              : artifact,
+        ),
+      }));
       window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
       setUndone(true);
+      const skipped = result.skipped?.length ?? 0;
       setStatus(
         `Undone: ${result.restored} file${result.restored === 1 ? "" : "s"} restored` +
-          (result.removed.length ? `, ${result.removed.length} removed.` : "."),
+          (result.removed.length ? `, ${result.removed.length} removed` : "") +
+          // Said here as the Changes tab says it: "Undone" alone would claim
+          // files it could not put back.
+          (skipped
+            ? `, ${skipped} left unchanged (behind a link, or open in another program).`
+            : "."),
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));

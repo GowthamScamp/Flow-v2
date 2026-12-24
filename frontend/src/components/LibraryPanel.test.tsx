@@ -71,7 +71,7 @@ describe("LibraryPanel", () => {
     );
 
     expect(await screen.findByText(/needs semantic memory/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /add a document/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /add documents/i })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /turn on semantic memory/i }));
     expect(onOpenSettings).toHaveBeenCalledWith("memory");
     useApp.setState({ bootstrap: null });
@@ -137,6 +137,26 @@ describe("LibraryPanel", () => {
       expect(backend.addDocument).toHaveBeenCalledWith(
         expect.objectContaining({ filename: "notes.md", content_base64: btoa("hello") }),
       ),
+    );
+  });
+
+  // One pick took one file, so a folder of papers was a dialog per paper; the
+  // others chosen with it were dropped without a word.
+  it("adds every file chosen, and says which ones could not be", async () => {
+    vi.mocked(backend.addDocument).mockImplementation(async ({ filename }) => {
+      if (filename === "bad.bin") throw new Error("not text");
+      return document({ title: filename });
+    });
+    const { container } = show();
+    await screen.findByText(/Nothing here yet/);
+
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [file("a.md", [104]), file("bad.bin", [0]), file("b.md", [105])] },
+    });
+
+    await waitFor(() => expect(backend.addDocument).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText(/2 documents are indexed/)).toHaveTextContent(
+      "2 documents are indexed and searchable. bad.bin: not text",
     );
   });
 

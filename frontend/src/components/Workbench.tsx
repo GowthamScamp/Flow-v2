@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FolderOpen, Square } from "lucide-react";
 import { useLocation, useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
@@ -8,18 +8,21 @@ import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRunNotifications } from "../hooks/useRunNotifications";
 import {
+  appModeOf,
   draftRoute,
   forgetSession,
   ITEM_NOUN,
   onNewItemRequest,
   rememberModeSession,
+  sessionRoute,
   type AppMode,
   type StartKind,
 } from "../lib/modeMemory";
 import { rememberWorkspace } from "../lib/recentWorkspaces";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
+import { isNotFound } from "../lib/apiErrors";
 import { folderName, sameFolder } from "../lib/folderPath";
-import { useApp } from "../store/app";
+import { useApp, type ArtifactTab } from "../store/app";
 import { useCodeGraphLive } from "../store/codeGraphLive";
 import { isProblem, useSession } from "../store/session";
 import { PLAN_APPROVED_PROMPT, PlanApprovalCard } from "./PlanApprovalCard";
@@ -29,6 +32,7 @@ import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
 import { InterruptedRunBanner } from "./InterruptedRunBanner";
+import { ModelSetupCard } from "./ModelSetupCard";
 import { ModelStatus } from "./ModelStatus";
 import { ProjectView } from "./ProjectView";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
@@ -147,6 +151,7 @@ export function Workbench({
   );
 
   const refresh = useApp((state) => state.refresh);
+  const changeSettings = useApp((state) => state.changeSettings);
   const sidebarOpen = useApp((state) => state.sidebarOpen);
   const artifactOpen = useApp((state) => state.artifactOpen);
   const runtimeOpen = useApp((state) => state.runtimeOpen);
@@ -158,7 +163,7 @@ export function Workbench({
   const setRuntimeOpen = useApp((state) => state.setRuntimeOpen);
   const setArtifactTab = useApp((state) => state.setArtifactTab);
   const setGraphExpanded = useCodeGraphLive((state) => state.setExpanded);
-  useRunNotifications(bootstrap.settings.desktop?.notify_when_done !== false);
+  useRunNotifications(bootstrap.settings.desktop?.notify_when_done !== false, navigate);
   const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
   const busy = useSession((state) => state.busy);
   const lastIsAnswer = useSession((state) => state.timeline.at(-1)?.kind === "assistant");
@@ -216,6 +221,7 @@ export function Workbench({
     (provider.kind !== "openrouter" || provider.api_key_configured),
   );
   const updateConversationModel = useConversationModel((state) => state.update);
+  const pendingPermission = useConversationModel((state) => state.pendingPermission);
   const bindingSettings = hasLoadedBinding ? (binding?.settings ?? null) : undefined;
   const thinkByDefault = bootstrap.settings.local_models?.think_by_default ?? false;
   useEffect(() => {
@@ -252,15 +258,38 @@ export function Workbench({
     void backend
       .session(requestedSessionId)
       .then((value) => {
-        if (mounted) setBinding(value);
+        if (!mounted) return;
+        // An address in the other mode (an old link, a hand-typed one): Code's
+        // shell around a Work task offered folders and commands it has not got.
+        if (value.mode && appModeOf(value.mode) !== requestedMode) {
+          // This mode remembered it on the way in, and would bring it back
+          // each time instead of a task of its own.
+          forgetSession(value.id);
+          navigate(sessionRoute(value.mode, value.id), { replace: true });
+          return;
+        }
+        setBinding(value);
+        // The mode picked for a session not created yet is now the session's.
+        useConversationModel.getState().update({ pendingPermission: null });
       })
-      .catch(() => {
-        if (mounted) setBinding(null);
+      .catch((error: unknown) => {
+        if (!mounted) return;
+        setBinding(null);
+        if (!isNotFound(error)) return;
+        // An old link, or a task deleted since this mode last showed it. An
+        // empty new task with nothing said read as "your work is gone".
+        forgetSession(requestedSessionId);
+        toast({
+          level: "info",
+          title: `That ${ITEM_NOUN[requestedMode].one} is no longer here`,
+          message: "It may have been deleted. This is a new one.",
+        });
+        navigate(draftRoute(requestedMode), { replace: true });
       });
     return () => {
       mounted = false;
     };
-  }, [requestedSessionId]);
+  }, [navigate, requestedMode, requestedSessionId]);
 
   useEffect(() => {
     const adopted = adoptedSessionRef.current;
@@ -309,6 +338,20 @@ export function Workbench({
       state.artifacts.find((item) => item.kind === "canvas" || item.kind === "report")?.kind ??
       null,
   );
+  // What the side panel can show here, for the palette's commands: a command
+  // for a view this task does not have opened the panel on something else.
+  const hasCanvas = useSession((state) => state.artifacts.some((item) => item.kind === "canvas"));
+  const hasChanges = useSession((state) =>
+    state.artifacts.some((item) => item.kind === "file_checkpoint"),
+  );
+  const panels = useMemo<ArtifactTab[]>(() => {
+    const list: ArtifactTab[] = ["plan", "output", "library"];
+    if (mode === "research" && sessionId) list.push("report", "sources");
+    if (hasCanvas) list.push("canvas");
+    if (mode === "coding" && hasChanges) list.push("changes");
+    if (mode === "coding" && workspace) list.push("files", "graph");
+    return list;
+  }, [hasCanvas, hasChanges, mode, sessionId, workspace]);
   const autoOpened = useRef(new Set<string>());
   useEffect(() => {
     if (compact || !busy || !sessionId || autoOpened.current.has(sessionId)) return;
@@ -380,6 +423,9 @@ export function Workbench({
         return;
       }
       if (event.key === "Escape" && useSession.getState().busy) {
+        // In a field of its own Esc is that field's: cancelling a file's
+        // rename in the side panel stopped the agent's run.
+        if (isEditableTarget(event.target) && !inComposer(event.target)) return;
         event.preventDefault();
         useSession.getState().stop();
         return;
@@ -434,14 +480,32 @@ export function Workbench({
   ]);
 
   async function selectWorkspace(id: string): Promise<void> {
-    if (id === workspace?.id) return;
+    if (id === workspace?.id && requestedMode === "coding") return;
+    if (requestedMode === "coding" && sessionId && busy) {
+      toast({
+        level: "warning",
+        title: "Stop the current run first",
+        message: "A session moves to another folder between runs.",
+      });
+      return;
+    }
     try {
+      if (requestedMode !== "coding") {
+        // Only Code works in a folder: choosing one from Work (the palette)
+        // opens a Code session there. A Work task has nothing to move.
+        await changeSettings((current) => ({ ...current, selected_workspace_id: id }));
+        await refresh();
+        startConversation("coding");
+        goto(draftRoute("coding"));
+        return;
+      }
       if (sessionId) {
+        const folder = bootstrap.workspaces.find((item) => item.id === id);
         if (
           !(await confirm({
-            title: `Rebind this ${noun.one} to the selected project?`,
-            body: "Existing history remains readable, but future tools will use the new workspace snapshot.",
-            confirmLabel: "Rebind",
+            title: `Move this session to “${folder?.name ?? "the selected folder"}”?`,
+            body: "Its messages stay. From now on it reads and changes files in that folder.",
+            confirmLabel: "Move the session",
           }))
         ) {
           return;
@@ -453,11 +517,15 @@ export function Workbench({
         connect(requestedMode, sessionId);
         return;
       }
-      await backend.saveSettings({ ...bootstrap.settings, selected_workspace_id: id });
+      await changeSettings((current) => ({ ...current, selected_workspace_id: id }));
       await refresh();
-    } catch {
-      // Settings → Workspaces surfaces the failure with full context.
-      onOpenSettings("workspaces");
+    } catch (cause) {
+      toast({
+        level: "error",
+        title: "Could not use that folder",
+        message: cause instanceof Error ? cause.message : String(cause),
+        action: { label: "Folders", run: () => onOpenSettings("workspaces") },
+      });
     }
   }
 
@@ -511,13 +579,11 @@ export function Workbench({
 
   /** Whether the mode changed. */
   async function changePermission(permission_mode: PermissionMode): Promise<boolean> {
-    if (!sessionId || busy) {
+    if (busy) {
       toast({
         level: "warning",
-        title: busy ? "Stop the current run first" : "Send a message first",
-        message: busy
-          ? "The permission mode changes between runs."
-          : `The mode applies to a ${noun.one} once it exists.`,
+        title: "Stop the current run first",
+        message: "The permission mode changes between runs.",
       });
       return false;
     }
@@ -531,6 +597,11 @@ export function Workbench({
       }))
     ) {
       return false;
+    }
+    if (!sessionId) {
+      // Not created yet: it is created in this mode, with its first message.
+      useConversationModel.getState().update({ pendingPermission: permission_mode });
+      return true;
     }
     try {
       const updated = await backend.updateSession(sessionId, { permission_mode });
@@ -552,8 +623,15 @@ export function Workbench({
   async function approvePlan(permission_mode: PermissionMode): Promise<void> {
     setApprovingPlan(true);
     try {
-      if ((await changePermission(permission_mode)) && (await untilConnected())) {
-        await useSession.getState().sendPrompt(PLAN_APPROVED_PROMPT);
+      if (!(await changePermission(permission_mode))) return;
+      const sent =
+        (await untilConnected()) && (await useSession.getState().sendPrompt(PLAN_APPROVED_PROMPT));
+      if (!sent) {
+        toast({
+          level: "error",
+          title: "The plan was not started",
+          message: `The mode has changed. Send “go ahead” when the ${noun.one} has connected again.`,
+        });
       }
     } finally {
       setApprovingPlan(false);
@@ -563,32 +641,33 @@ export function Workbench({
   const planWaiting =
     binding?.permission?.mode === "strict" && !busy && lastIsAnswer && Boolean(sessionId);
 
-  async function rebindProvider(): Promise<void> {
+  /** Move the open task onto the model new tasks use. Its messages stay. */
+  async function carryOnWithCurrentModel(): Promise<void> {
     const selected = bootstrap.settings.selected_provider_id;
     if (!sessionId || !selected) {
       onOpenSettings("providers");
       return;
     }
-    if (
-      !(await confirm({
-        title: `Use the currently selected model for this ${noun.one}?`,
-        body: "The existing history is preserved and future runs use a new provider snapshot.",
-        confirmLabel: "Use this model",
-      }))
-    ) {
-      return;
-    }
+    // Only a session that never had a folder takes the selected one. Sent
+    // every time, changing the model also moved the session to another folder.
+    const folder =
+      requestedMode === "coding" && !binding?.workspace_profile_id
+        ? bootstrap.settings.selected_workspace_id
+        : null;
     try {
       const updated = await backend.updateSession(sessionId, {
         provider_id: selected,
-        ...(bootstrap.settings.selected_workspace_id
-          ? { workspace_id: bootstrap.settings.selected_workspace_id }
-          : {}),
+        ...(folder ? { workspace_id: folder } : {}),
       });
       setBinding(updated);
       connect(requestedMode, sessionId);
-    } catch {
-      onOpenSettings("providers");
+    } catch (cause) {
+      toast({
+        level: "error",
+        title: "Could not change the model",
+        message: cause instanceof Error ? cause.message : String(cause),
+        action: { label: "Models", run: () => onOpenSettings("providers") },
+      });
     }
   }
 
@@ -678,11 +757,12 @@ export function Workbench({
       <PermissionPicker
         permission={
           binding?.permission?.mode ??
+          pendingPermission ??
           workspace?.permission_mode ??
           bootstrap.settings.default_permission_mode
         }
         onChange={(next) => void changePermission(next)}
-        disabled={!sessionId}
+        disabled={busy}
       />
     ) : undefined;
   // The side panel's share of the work area: about 360px beside a 1280px
@@ -697,11 +777,19 @@ export function Workbench({
     />
   ) : taskListOpen ? (
     <TaskListPage
-      bootstrap={bootstrap}
       mode={requestedMode}
       onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
       onNewConversation={() => newConversation()}
       onClose={() => navigate(location.pathname)}
+      onDeleted={(ids) => {
+        for (const id of ids) forgetSession(id);
+        const open = requestedSessionId ?? sessionId;
+        if (!open || !ids.includes(open)) return;
+        // The task under this page is gone. A new one takes its place, and the
+        // page stays: tidying up is not over with the first delete.
+        startConversation(requestedMode);
+        navigate(`${draftRoute(requestedMode)}?view=tasks`, { replace: true });
+      }}
     />
   ) : (
     <Conversation
@@ -734,7 +822,10 @@ export function Workbench({
       }
       aboveComposer={
         planWaiting ? (
-          <PlanApprovalCard onApprove={(next) => void approvePlan(next)} disabled={approvingPlan} />
+          <PlanApprovalCard
+            onApprove={(next) => void approvePlan(next)}
+            disabled={approvingPlan || !connected}
+          />
         ) : undefined
       }
     />
@@ -835,7 +926,7 @@ export function Workbench({
         showSidebarToggle={compact || !sidebarOpen}
         artifactOpen={artifactOpen}
         onToggleArtifact={toggleArtifact}
-        taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
+        taskCenter={<TaskCenter sessions={bootstrap.sessions} />}
         onConversationSettings={sessionId ? () => setConversationSettingsOpen(true) : undefined}
         onOpenCodeMap={openCodeMap}
       />
@@ -848,28 +939,11 @@ export function Workbench({
       )}
 
       {/* A new task says this in its own card, under the composer. */}
-      {!providerReady && (sessionId || binding?.requires_rebind) && (
-        <div className="model-setup-banner" role="status">
-          <span>
-            <strong>
-              {binding?.requires_rebind
-                ? `Rebind this ${noun.one} to continue`
-                : "Connect a model to start"}
-            </strong>
-            <small>
-              {binding?.requires_rebind
-                ? "Historical messages remain readable until a current provider is selected."
-                : "Run one on this computer with Ollama, or use OpenRouter with an API key."}
-            </small>
-          </span>
-          <button
-            onClick={() =>
-              binding?.requires_rebind ? void rebindProvider() : onOpenSettings("providers")
-            }
-          >
-            {binding?.requires_rebind ? "Use active model" : "Open Settings"}
-          </button>
-        </div>
+      {!providerReady && hasLoadedBinding && (
+        <ModelSetupCard
+          onOpenSettings={(section) => onOpenSettings(section)}
+          task={{ noun: noun.one, provider, onUseCurrent: () => void carryOnWithCurrentModel() }}
+        />
       )}
 
       <InterruptedRunBanner />
@@ -957,10 +1031,13 @@ export function Workbench({
         onOpenChange={setPalette}
         shortcuts={shortcuts}
         workspaces={bootstrap.workspaces}
-        selectedWorkspaceId={bootstrap.settings.selected_workspace_id}
+        // The folder on screen, which only Code has: compared with the default
+        // one, choosing a folder from Work, or that default, did nothing.
+        selectedWorkspaceId={requestedMode === "coding" ? (workspace?.id ?? null) : null}
         onSelectWorkspace={(id) => void selectWorkspace(id)}
         onNavigate={goto}
         onArtifactTab={setArtifactTab}
+        panels={panels}
         onOpenCodeMap={openCodeMap}
         onOpenTaskList={() => goto(`${location.pathname}?view=tasks`)}
         currentMode={requestedMode}
@@ -972,7 +1049,7 @@ export function Workbench({
         }}
         onToggleSidebar={toggleSidebarForLayout}
         onToggleArtifact={toggleArtifact}
-        onToggleRuntime={toggleRuntime}
+        onToggleRuntime={requestedMode === "coding" ? toggleRuntime : undefined}
       />
     </div>
   );
@@ -997,6 +1074,10 @@ async function copyLastResponse(): Promise<void> {
     }
   }
   toast({ level: "info", title: "Nothing to copy yet", timeoutMs: 2_500 });
+}
+
+function inComposer(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest(".composer") !== null;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {

@@ -4,30 +4,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord, SessionSummary } from "../api/types";
+import { isNotFound } from "../lib/apiErrors";
 import { sessionRoute } from "../lib/modeMemory";
 import { runState, TASK_STATE_LABEL } from "../lib/runStatus";
 import { formatAbsolute, formatRelative } from "../lib/time";
-import {
-  ACTIVE_RUN_STATUSES as ACTIVE,
-  onRunTransition,
-  useRunPolling,
-  useRuns,
-} from "../store/runs";
+import { ACTIVE_RUN_STATUSES as ACTIVE, useRunPolling, useRuns } from "../store/runs";
 
 /**
- * `floating` is the corner button used on the hub screens. Inside a
- * conversation that corner belongs to the composer -- the floating button sat
- * on top of Send in any window narrower than about 1,100px -- so the workbench
- * mounts the `toolbar` variant in its top bar instead. Run state comes from the
- * one shared poller (store/runs), which polls quickly while this panel is open.
+ * What is running, and what ran lately, in every task: a button in the top bar
+ * and its list. Run state comes from the one shared poller (store/runs), which
+ * polls quickly while the list is open. Telling you about a run you are not
+ * looking at is not done here (hooks/useRunNotifications).
  */
-export function TaskCenter({
-  sessions,
-  variant = "floating",
-}: {
-  sessions: SessionSummary[];
-  variant?: "floating" | "toolbar";
-}) {
+export function TaskCenter({ sessions }: { sessions: SessionSummary[] }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [sessionRows, setSessionRows] = useState(sessions);
@@ -42,46 +31,26 @@ export function TaskCenter({
   sessionsRef.current = sessionRows;
 
   // Titles are the only thing the session list contributes here, and the set
-  // rarely changes — so fetch it when the panel is actually being read, or
-  // when a run names a session we cannot label yet.
+  // rarely changes, so fetch it when the panel is actually being read, or when
+  // a run names a task not looked up before. Once per task: a run whose task
+  // is not in the list would otherwise fetch it again on every poll.
+  const lookedUp = useRef(new Set<string>());
+  /** Read for this opening already: the list changes at every poll, titles do not. */
+  const readForOpening = useRef(false);
   useEffect(() => {
+    if (!open) readForOpening.current = false;
     const known = new Set(sessionsRef.current.map((item) => item.id));
-    if (!open && !allRuns.some((run) => !known.has(run.session_id))) return;
-    let active = true;
+    const unknown = allRuns
+      .map((run) => run.session_id)
+      .filter((id) => !known.has(id) && !lookedUp.current.has(id));
+    if ((!open || readForOpening.current) && !unknown.length) return;
+    if (open) readForOpening.current = true;
+    for (const id of unknown) lookedUp.current.add(id);
     void backend
       .sessions()
-      .then((rows) => {
-        if (active) setSessionRows(rows);
-      })
+      .then(setSessionRows)
       .catch(() => undefined);
-    return () => {
-      active = false;
-    };
   }, [open, allRuns]);
-
-  // Desktop notifications on the transitions a person waits for.
-  useEffect(
-    () =>
-      onRunTransition((run) => {
-        if (
-          run.status !== "completed" &&
-          run.status !== "failed" &&
-          run.status !== "awaiting_approval"
-        ) {
-          return;
-        }
-        const session = sessionsRef.current.find((item) => item.id === run.session_id);
-        void window.flowDesktop?.notify?.(
-          run.status === "awaiting_approval"
-            ? "Flow needs approval"
-            : run.status === "completed"
-              ? "Flow task completed"
-              : "Flow task failed",
-          session?.title ?? "Agent task",
-        );
-      }),
-    [],
-  );
 
   useEffect(() => {
     // Opening the panel switches to the fast cadence; refresh at once so the
@@ -95,6 +64,28 @@ export function TaskCenter({
   );
   const activeCount = runs.filter((run) => ACTIVE.has(run.status)).length;
 
+  /**
+   * A run belongs to the mode its task was created in, and the wrong one would
+   * mount the wrong workbench over its transcript. So a task not in the list
+   * is asked for, rather than taken to be a Code session.
+   */
+  async function openTask(run: RunRecord) {
+    try {
+      const session = sessionsById.get(run.session_id) ?? (await backend.session(run.session_id));
+      setStatus("");
+      setOpen(false);
+      navigate(sessionRoute(session.mode, run.session_id));
+    } catch (error) {
+      setStatus(
+        isNotFound(error)
+          ? "That task is no longer here. It may have been deleted."
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
+    }
+  }
+
   async function cancel(run: RunRecord) {
     try {
       await backend.cancelRun(run.id);
@@ -107,30 +98,17 @@ export function TaskCenter({
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        {variant === "toolbar" ? (
-          <button
-            className="icon-button task-center-toolbar"
-            aria-label="Open Task Center"
-            title="Task Center"
-          >
-            <ListTodo aria-hidden size={16} />
-            {activeCount > 0 && <b>{activeCount}</b>}
-          </button>
-        ) : (
-          <button className="task-center-trigger" aria-label="Open Task Center">
-            <ListTodo aria-hidden size={15} />
-            <span>Tasks</span>
-            {activeCount > 0 && <b>{activeCount}</b>}
-          </button>
-        )}
+        <button
+          className="icon-button task-center-toolbar"
+          aria-label="Open Task Center"
+          title="Task Center"
+        >
+          <ListTodo aria-hidden size={16} />
+          {activeCount > 0 && <b>{activeCount}</b>}
+        </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
-          className="task-center"
-          side={variant === "toolbar" ? "bottom" : "top"}
-          align="end"
-          sideOffset={8}
-        >
+        <Popover.Content className="task-center" side="bottom" align="end" sideOffset={8}>
           <header>
             <div>
               <strong>Task Center</strong>
@@ -141,19 +119,12 @@ export function TaskCenter({
           <div className="task-center-list">
             {runs.slice(0, 12).map((run) => {
               const session = sessionsById.get(run.session_id);
-              // A run belongs to the mode its conversation was created in.
-              // Collapsing anything-but-research to "coding" sent every Work
-              // task to /coding/<id>, where the workbench would mount the
-              // wrong loop for the transcript it was about to load.
               return (
                 <article key={run.id}>
-                  <button
-                    className="task-open"
-                    onClick={() => navigate(sessionRoute(session?.mode, run.session_id))}
-                  >
+                  <button className="task-open" onClick={() => void openTask(run)}>
                     <RunIcon run={run} />
                     <span>
-                      <strong>{session?.title ?? "Agent task"}</strong>
+                      <strong>{session?.title ?? "A task"}</strong>
                       <small title={formatAbsolute(run.started_at)}>
                         {TASK_STATE_LABEL[runState(run)]} · {formatRelative(run.started_at)}
                       </small>
@@ -163,7 +134,8 @@ export function TaskCenter({
                     <button
                       className="task-cancel"
                       onClick={() => void cancel(run)}
-                      aria-label={`Cancel ${session?.title ?? "task"}`}
+                      aria-label={`Stop ${session?.title ?? "this task"}`}
+                      title="Stop"
                     >
                       <CircleStop aria-hidden size={14} />
                     </button>
@@ -173,8 +145,8 @@ export function TaskCenter({
             })}
             {!runs.length && (
               <div className="hub-empty">
-                <strong>No agent tasks yet</strong>
-                <span>Runs will appear here when you send a prompt.</span>
+                <strong>Nothing has run yet</strong>
+                <span>Tasks appear here while they work, and after.</span>
               </div>
             )}
           </div>

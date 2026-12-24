@@ -40,6 +40,33 @@ describe("MarkdownMessage", () => {
       vi.useRealTimers();
     }
   });
+
+  it("rests between highlights of a long block while it is written", async () => {
+    vi.useFakeTimers();
+    const highlight = vi.spyOn(syntax, "highlightCode").mockResolvedValue(null);
+    const wait = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    try {
+      const long = "x = 1\n".repeat(2_000);
+      const { rerender } = render(<MarkdownMessage streaming text={`\`\`\`python\n${long}`} />);
+      await wait(120);
+      expect(highlight).toHaveBeenCalledTimes(1);
+      // A word every 200 ms, as a model on a CPU writes: 12,000 characters rest 1.2 s.
+      for (let word = 1; word <= 5; word += 1) {
+        rerender(<MarkdownMessage streaming text={`\`\`\`python\n${long}${"y ".repeat(word)}`} />);
+        await wait(200);
+      }
+      expect(highlight).toHaveBeenCalledTimes(1);
+      await wait(1_000);
+      expect(highlight).toHaveBeenCalledTimes(2);
+    } finally {
+      highlight.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("routes numbered citations through the provenance callback", () => {
     const onCitation = vi.fn();
     render(<MarkdownMessage text="A grounded statement [2]." onCitation={onCitation} />);
@@ -47,6 +74,45 @@ describe("MarkdownMessage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open citation 2" }));
 
     expect(onCitation).toHaveBeenCalledWith(2);
+  });
+
+  it("leaves numbers in code and in links alone", () => {
+    const { container } = render(
+      <MarkdownMessage
+        text={"Use `rows[0]` as in [2](https://example.com/two), see [1].\n\n```js\na[3]\n```"}
+        onCitation={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("button", { name: /Open citation/ })).toHaveLength(1);
+    expect(container.querySelector("p code")?.textContent).toBe("rows[0]");
+    expect(screen.getByRole("link", { name: "2" })).toHaveAttribute(
+      "href",
+      "https://example.com/two",
+    );
+  });
+
+  it("never fetches a picture a model names; it links to it", () => {
+    const { container } = render(
+      <MarkdownMessage text={"![chart](https://example.com/c.png?q=private) ![x](file:///c:/a)"} />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name: "Image: chart" })).toBeInTheDocument();
+    expect(screen.getByText("Image: x").tagName).toBe("SPAN");
+  });
+
+  it("shows the source of a diagram that cannot be drawn", async () => {
+    vi.doMock("mermaid", () => ({
+      default: {
+        initialize: vi.fn(),
+        render: vi.fn(async () => {
+          throw new Error("Parse error");
+        }),
+      },
+    }));
+    render(<MarkdownMessage text={"```mermaid\ngraph TD; A--\n```"} />);
+    expect(await screen.findByText(/could not be drawn/)).toBeInTheDocument();
+    expect(screen.getByText("graph TD; A--")).toBeInTheDocument();
+    vi.doUnmock("mermaid");
   });
 
   it("renders unsupported fenced languages as safe plain text", () => {

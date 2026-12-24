@@ -207,7 +207,7 @@ export function ResearchActivity() {
           </p>
           <Stages run={run} live={live} />
           {run.queries.length > 0 && (
-            <div className="research-activity-queries" aria-label="Searches">
+            <div className="research-activity-queries" role="group" aria-label="Searches">
               {run.queries.map((query) => (
                 <span key={query} className="research-query">
                   <Search aria-hidden size={11} />
@@ -294,7 +294,7 @@ export function ResearchActivity() {
           )}
           {live && (
             <p className="research-activity-line faint">
-              Type in the composer to steer the run, for example “focus on studies after 2020”.
+              Type in the message box to steer the run, for example “focus on studies after 2020”.
             </p>
           )}
         </div>
@@ -305,7 +305,7 @@ export function ResearchActivity() {
           <ul aria-label="Suggested follow-up research">
             {run.followUps.map((question) => (
               <li key={question}>
-                <button type="button" onClick={() => void sendPrompt(question)}>
+                <button type="button" disabled={busy} onClick={() => void sendPrompt(question)}>
                   <Search aria-hidden size={12} />
                   <span>{question}</span>
                 </button>

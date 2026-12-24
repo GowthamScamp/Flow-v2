@@ -249,6 +249,11 @@ export function AppApprovalCard({
           maxLength={2000}
           placeholder="For example: use the File menu instead"
           onChange={(event) => setNote(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || !note.trim()) return;
+            event.preventDefault();
+            deny();
+          }}
         />
       </label>
 

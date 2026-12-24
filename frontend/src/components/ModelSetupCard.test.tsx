@@ -130,4 +130,42 @@ describe("ModelSetupCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Set up a model" }));
     expect(onOpenSettings).toHaveBeenCalledWith("providers");
   });
+
+  describe("above a saved task", () => {
+    const onUseCurrent = vi.fn();
+    const gone = { noun: "task", provider: undefined, onUseCurrent };
+
+    it("says its model is gone, and carries on with the current one", () => {
+      withProvider({ last_health: "healthy" });
+      render(<ModelSetupCard onOpenSettings={onOpenSettings} task={gone} />);
+
+      expect(screen.getByText("The model this task used is no longer set up")).toBeInTheDocument();
+      expect(screen.getByText(/carry on with qwen3.5:9b/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Use the current model" }));
+      expect(onUseCurrent).toHaveBeenCalled();
+    });
+
+    it("does not offer a current model that is not ready either", () => {
+      withProvider({ last_health: "unhealthy" });
+      render(<ModelSetupCard onOpenSettings={onOpenSettings} task={gone} />);
+
+      expect(screen.queryByRole("button", { name: "Use the current model" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Set up a model" })).toBeInTheDocument();
+    });
+
+    it("offers the current model beside fixing the task's own", () => {
+      withProvider({ last_health: "healthy" });
+      const own = {
+        ...(state.bootstrap as Bootstrap).providers[0],
+        id: "p2",
+        model: "gemma4:12b",
+        last_health: "unhealthy" as const,
+      };
+      render(<ModelSetupCard onOpenSettings={onOpenSettings} task={{ ...gone, provider: own }} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Start Ollama" }));
+      expect(backend.testProvider).toHaveBeenCalledWith("p2");
+      expect(screen.getByRole("button", { name: "Use the current model" })).toBeInTheDocument();
+    });
+  });
 });

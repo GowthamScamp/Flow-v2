@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { AttachmentInfo } from "../ws/events";
 
 const DRAFT_PREFIX = "flow:prompt-draft:";
 
@@ -21,13 +22,47 @@ export function draftFor(context: string, text: string): void {
   else persistDraft(context, text);
 }
 
+/**
+ * Put ``text`` in another box ahead of what that box already holds, which its
+ * owner typed and never sent.
+ */
+export function addToDraft(context: string, text: string): void {
+  const older = readDraft(context);
+  if (older === text || older.startsWith(`${text}\n`)) return;
+  draftFor(context, older.trim() ? `${text}\n\n${older}` : text);
+}
+
+/**
+ * Take what is typed here along to ``next``, the box of a new task. A draft
+ * waiting there is somebody's text too: between two new tasks they trade
+ * places, and one that comes from a task under way goes ahead of it, since that
+ * task's box is no place for a draft of another.
+ */
+export function takeDraftTo(next: string): void {
+  const { context, draft, setDraft, clearDraft } = useComposer.getState();
+  if (context === next || !draft.trim()) return;
+  const older = readDraft(next);
+  if (context.startsWith("draft:") && older.trim()) {
+    persistDraft(next, draft);
+    setDraft(older === draft ? "" : older);
+    return;
+  }
+  addToDraft(next, draft);
+  clearDraft(context);
+}
+
 const DEFAULT_CONTEXT = "draft:coding";
 
 function storageKey(context: string): string {
   return `${DRAFT_PREFIX}${encodeURIComponent(context).slice(0, 240)}`;
 }
 
+/** Drafts that storage did not take (it is full, or blocked), for this window. */
+const unstored = new Map<string, string>();
+
 function readDraft(context: string): string {
+  const held = unstored.get(context);
+  if (held !== undefined) return held;
   try {
     return localStorage.getItem(storageKey(context)) ?? "";
   } catch {
@@ -39,15 +74,44 @@ function persistDraft(context: string, draft: string): void {
   try {
     if (draft) localStorage.setItem(storageKey(context), draft);
     else localStorage.removeItem(storageKey(context));
+    unstored.delete(context);
   } catch {
-    // Storage can be unavailable (private mode, policy, or quota). The in-memory
-    // draft remains authoritative for this window.
+    // Storage can be unavailable (private mode, policy, or quota). The draft is
+    // kept here instead, so going to another task and back does not lose it.
+    unstored.set(context, draft);
   }
 }
+
+/** The box as it was before an edit of an earlier message took it over. */
+export interface SetAside {
+  /** The task, and the message being edited in it. */
+  context: string;
+  seq: number;
+  text: string;
+  files: readonly AttachmentInfo[];
+}
+
+/** No files, shared so selectors return a stable value. */
+export const NO_FILES: readonly AttachmentInfo[] = Object.freeze([]);
 
 interface ComposerState {
   context: string;
   draft: string;
+  /**
+   * Files attached and not sent yet, by the task they were attached in: they
+   * are still there after a look at another task, and never land in it. Kept
+   * for this window only; the server holds each one for its own task.
+   */
+  files: Record<string, readonly AttachmentInfo[]>;
+  setFiles: (
+    context: string,
+    next:
+      readonly AttachmentInfo[] | ((files: readonly AttachmentInfo[]) => readonly AttachmentInfo[]),
+  ) => void;
+  /** Kept here, not in the box, which is gone while a project page is open. */
+  setAside: SetAside | null;
+  /** Said once by the box when the next task opens (what could not come along). */
+  notice: string | null;
   setContext: (context: string) => void;
   setDraft: (draft: string) => void;
   /**
@@ -95,6 +159,17 @@ export const useComposer = create<ComposerState>((set, get) => ({
     persistDraft(target, "");
     if (target === get().context) set({ draft: "" });
   },
+  files: {},
+  setAside: null,
+  notice: null,
+  setFiles: (context, next) =>
+    set((state) => {
+      const value = typeof next === "function" ? next(state.files[context] ?? NO_FILES) : next;
+      const files = { ...state.files };
+      if (value.length) files[context] = value;
+      else delete files[context];
+      return { files };
+    }),
   carryDraft: (from) => {
     if (from === get().context) return;
     const typed = readDraft(from);

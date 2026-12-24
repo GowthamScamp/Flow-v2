@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { useSession } from "../store/session";
 import { useToasts, type Toast } from "../store/toasts";
@@ -79,14 +79,23 @@ export function Toasts() {
 
 function ClientToast({ toast }: { toast: Toast }) {
   const dismiss = useToasts((s) => s.dismiss);
+  // Its time stands still while the pointer or the keyboard is on it: an Undo
+  // or an Open must not disappear from under a hand already reaching for it.
+  const [held, setHeld] = useState(false);
   useEffect(() => {
     const timeout = toast.timeoutMs ?? (toast.level === "error" ? 0 : AUTO_DISMISS_MS);
-    if (!timeout) return;
+    if (!timeout || held) return;
     const timer = window.setTimeout(() => dismiss(toast.id), timeout);
     return () => window.clearTimeout(timer);
-  }, [dismiss, toast.id, toast.level, toast.timeoutMs]);
+  }, [dismiss, held, toast.id, toast.level, toast.timeoutMs]);
   return (
-    <div className={`toast toast-${toast.level === "success" ? "info" : toast.level}`}>
+    <div
+      className={`toast toast-${toast.level === "success" ? "info" : toast.level}`}
+      onMouseEnter={() => setHeld(true)}
+      onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
       <ToastIcon level={toast.level} />
       <span className="toast-text">
         <strong>{toast.title}</strong>

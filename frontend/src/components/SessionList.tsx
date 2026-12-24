@@ -269,9 +269,7 @@ export function SessionList({
               >
                 <button
                   className="session-open"
-                  disabled={busy}
                   onClick={() => {
-                    if (busy) return;
                     if (onOpenSession) onOpenSession(hit.session_id);
                     else resume(hit.session_id);
                   }}
@@ -320,6 +318,12 @@ export function SessionList({
                         maxLength={200}
                         value={title}
                         onChange={(event) => setTitle(event.target.value)}
+                        onKeyDown={(event) => {
+                          // Left alone, Escape would stop the run on screen.
+                          if (event.key !== "Escape") return;
+                          event.preventDefault();
+                          setEditing(null);
+                        }}
                         aria-label="Title"
                       />
                       <button type="submit" disabled={!title.trim()} aria-label="Save title">
@@ -337,20 +341,13 @@ export function SessionList({
                     <>
                       <button
                         className="session-open"
+                        // Open while another one runs, too: its run carries on
+                        // in the background, and its row says when it is done.
                         onClick={() => {
-                          if (busy || row.requires_rebind) return;
-                          if (onOpenSession) {
-                            onOpenSession(row.id);
-                          } else {
-                            resume(row.id);
-                          }
+                          if (onOpenSession) onOpenSession(row.id);
+                          else resume(row.id);
                         }}
-                        disabled={busy || row.requires_rebind}
-                        title={
-                          row.requires_rebind
-                            ? "This legacy session must be rebound to a provider and workspace."
-                            : `${row.title} · ${formatAbsolute(row.updated_at)}`
-                        }
+                        title={`${row.title} · ${formatAbsolute(row.updated_at)}`}
                       >
                         <strong>
                           {/* Research is something a Work task does, so it is a
@@ -365,10 +362,7 @@ export function SessionList({
                           )}
                           <span>{row.title}</span>
                         </strong>
-                        <RowStatus
-                          state={states.get(row.id)}
-                          rebind={Boolean(row.requires_rebind)}
-                        />
+                        <RowStatus state={states.get(row.id)} />
                       </button>
                       <div className="session-actions">
                         <button
@@ -438,7 +432,7 @@ const PAGE_SIZE = 100;
  * reads faster than one where every row repeats "2 messages" or "Done". So a
  * finished task shows nothing; one that did not finish says how it ended.
  */
-function RowStatus({ state, rebind }: { state: TaskState | undefined; rebind: boolean }) {
+function RowStatus({ state }: { state: TaskState | undefined }) {
   if (state === "needs-you" || state === "working" || state === "failed") {
     return (
       <small className={`session-row-status ${state}`}>
@@ -447,7 +441,6 @@ function RowStatus({ state, rebind }: { state: TaskState | undefined; rebind: bo
       </small>
     );
   }
-  if (rebind) return <small className="session-row-status">Rebind required</small>;
   if (state === "stopped" || state === "interrupted") {
     return <small className="session-row-status">{TASK_STATE_LABEL[state]}</small>;
   }

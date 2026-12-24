@@ -8,11 +8,18 @@ import type { ArtifactRecord, SessionSummary, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, sessionMode, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
-import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
+import {
+  permissionForNewConversation,
+  settingsForNewConversation,
+  thinkingOn,
+  useConversationModel,
+} from "./conversationModel";
 import { useFollowups } from "./followups";
 import { useProjects } from "./projects";
 import { useResearchRun } from "./researchRun";
+import { ACTIVE_RUN_STATUSES } from "./runs";
 import { useApp } from "./app";
+import { isNotFound } from "../lib/apiErrors";
 import { webSearchMode } from "../lib/webSearch";
 import type {
   AgentState,
@@ -166,6 +173,8 @@ export interface PendingApproval {
   proposedContent: string | null;
   /** The file as it is now, for hunk-by-hunk review; null when not sent. */
   originalContent?: string | null;
+  /** The call waiting on this answer; its result means it was given. */
+  toolCallId?: string | null;
   toolName?: string | null;
   scopeDescription?: string | null;
   expiresAt?: number;
@@ -306,6 +315,12 @@ export interface SessionState {
    * Distinguishes that from still connecting, which the banner conflated.
    */
   connectionHalted: boolean;
+  /**
+   * The saved messages are on screen. Until then a task being opened says it is
+   * restoring; with no model ready there is no connection to restore them over,
+   * so they are read from the store and this is what ends the wait.
+   */
+  historyLoaded: boolean;
   researchBasis: ResearchBasis;
   researchWebAvailable: boolean;
   researchWarning: string | null;
@@ -392,6 +407,12 @@ export interface SessionState {
    * step. Shown once the server confirms it (`steer_accepted`); refused as too
    * late, it joins the follow-up queue instead. */
   steerAgent: (text: string) => boolean;
+  /**
+   * The task this window created last, with a first message or a first file.
+   * The message box carries on in that one; any other task that comes on screen
+   * meanwhile was opened, and has a draft of its own.
+   */
+  createdSessionId: string | null;
   /** Messages sent to steer the run that the server has not yet confirmed. */
   pendingSteers: string[];
   /** How the last run ended, which decides whether queued messages go next. */
@@ -416,6 +437,14 @@ let transportEnabled = false;
  * send had failed, so it neither cleared nor restored the draft.
  */
 let abandonPendingOpen: (() => void) | null = null;
+/**
+ * Tasks this window left while they worked. Coming back, their queued messages
+ * may go on by themselves; after a reload, or for a task opened days later,
+ * they wait for the user instead.
+ */
+const leftWorking = new Set<string>();
+/** An "Always allow" was sent: the server has a rule the settings here lack. */
+let ruleAdded = false;
 let idSeq = 0;
 const nextId = () => `i${++idSeq}`;
 
@@ -514,7 +543,9 @@ function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
     if (m.role === "tool" && m.tool_call_id) {
       const card = pending.get(m.tool_call_id);
       if (card) {
-        card.status = "ok";
+        // The server says so, and so does the text of a step stored before it
+        // did; every failed step read as fine once the task was reopened.
+        card.status = m.ok === false || m.content?.startsWith("ERROR:") ? "error" : "ok";
         card.result = m.content ?? "";
         pending.delete(m.tool_call_id);
       }
@@ -563,6 +594,17 @@ function truncateAtPrompt(timeline: TimelineItem[], seq: number): TimelineItem[]
   const index = timeline.findIndex((item) => item.kind === "user" && item.seq === seq);
   return index < 0 ? timeline : timeline.slice(0, index);
 }
+
+function lastPrompt(timeline: TimelineItem[]): UserMessage | null {
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
+    const item = timeline[index];
+    if (item.kind === "user") return item;
+  }
+  return null;
+}
+
+/** How long the server may take to store a finished turn before it is asked. */
+const STORED_PROMPT_WAIT_MS = 1_000;
 
 /** The branch position a new version of `edited` will take (the newest). */
 function nextBranch(edited: UserMessage): BranchInfo {
@@ -624,6 +666,8 @@ export const useSession = create<SessionState>((set, get) => {
   }
 
   function retireConnection(): void {
+    const { busy, sessionId } = get();
+    if (busy && sessionId) leftWorking.add(sessionId);
     connectionGeneration += 1;
     settleAbandonedOpen();
     socket?.close();
@@ -673,11 +717,25 @@ export const useSession = create<SessionState>((set, get) => {
     }
     // Research updates feed the run block under the question.
     if (ev.type === "research_update") {
+      const research = useResearchRun.getState();
+      // A run's first event. Coming back to a task replays its run from the
+      // start: onto another task's run it was never shown, and onto its own it
+      // counted everything twice.
+      if (
+        ev.kind === "run" &&
+        (research.run.sessionId !== get().sessionId || research.run.stages.length > 0)
+      ) {
+        research.startRun(get().sessionId);
+      }
       useResearchRun.getState().apply(ev.kind, ev.data);
       return;
     }
     if (ev.type === "ready" && ev.research) {
-      useResearchRun.getState().setResumable(ev.research.resumable ?? null);
+      const resumable = ev.research.resumable ?? null;
+      // Its run was cut off, so nothing on screen belongs to it. A run left
+      // from another task counted as one going on, and hid the offer.
+      if (resumable) useResearchRun.getState().startRun(ev.session_id);
+      useResearchRun.getState().setResumable(resumable);
     }
     if (ev.type === "error" && ev.code === "session_busy" && get().pendingSteers.length) {
       // A message sent to steer the run reached it too late to be read: it
@@ -688,7 +746,55 @@ export const useSession = create<SessionState>((set, get) => {
       if (sessionId && useFollowups.getState().enqueue(sessionId, text)) return;
     }
     set((s) => reduce(s, ev));
-    if (ev.type === "turn_end") runQueuedFollowUp();
+    if (
+      ruleAdded &&
+      (ev.type === "tool_output_delta" || ev.type === "tool_result" || ev.type === "turn_end")
+    ) {
+      // The rule is stored before the call goes on, so it is there by now.
+      ruleAdded = false;
+      void useApp.getState().refresh();
+    }
+    if (ev.type === "turn_end") {
+      runQueuedFollowUp();
+      const generation = connectionGeneration;
+      window.setTimeout(() => {
+        if (generation === connectionGeneration) void adoptStoredPrompt();
+      }, STORED_PROMPT_WAIT_MS);
+    }
+  }
+
+  /**
+   * Give the last question its stored place, which Edit, Regenerate and Rewind
+   * need. The server tells the window that sent it; one that came back while
+   * the run was going never hears, and those buttons stayed missing.
+   */
+  async function adoptStoredPrompt(): Promise<void> {
+    const generation = connectionGeneration;
+    const { sessionId, busy } = get();
+    const asked = lastPrompt(get().timeline);
+    if (!sessionId || busy || !asked || asked.seq !== undefined) return;
+    try {
+      const { history } = await backend.transcript(sessionId);
+      if (generation !== connectionGeneration) return;
+      const stored = history.filter((message) => message.role === "user").at(-1);
+      if (stored?.seq === undefined || stored.content !== asked.text) return;
+      const { seq, branch, attachments, run_id: runId } = stored;
+      set((state) => ({
+        timeline: state.timeline.map((item) =>
+          item.id === asked.id && item.kind === "user"
+            ? {
+                ...item,
+                seq,
+                ...(branch ? { branch } : {}),
+                ...(attachments?.length ? { attachments } : {}),
+                ...(runId ? { runId } : {}),
+              }
+            : item,
+        ),
+      }));
+    } catch {
+      // Only those buttons wait; opening the task again brings them back.
+    }
   }
 
   /** After a run ends: the next queued message goes, unless the run was
@@ -709,6 +815,82 @@ export const useSession = create<SessionState>((set, get) => {
       const now = get();
       if (now.busy || now.submitting || now.sessionId !== sessionId) return;
       void now.sendNextQueued();
+    }, 0);
+  }
+
+  /**
+   * The queue of a task that finished, or is still working, while another was
+   * on screen. Nothing here saw its run end, so nothing sent the next message,
+   * and nothing paused the queue to offer it either.
+   */
+  async function resumeQueue(sessionId: string): Promise<void> {
+    const generation = connectionGeneration;
+    const wasWorking = leftWorking.delete(sessionId);
+    const followups = useFollowups.getState();
+    if (!followups.hydrate(sessionId).length || followups.paused[sessionId]) return;
+    const runs = await backend.runs().catch(() => []);
+    const state = get();
+    if (generation !== connectionGeneration || state.busy || state.submitting) return;
+    let latest: (typeof runs)[number] | undefined;
+    for (const run of runs) {
+      if (run.session_id !== sessionId) continue;
+      if (!latest || run.started_at > latest.started_at) latest = run;
+    }
+    // Still working: its end sends the next one, as always.
+    if (latest && ACTIVE_RUN_STATUSES.has(latest.status)) return;
+    if (wasWorking && latest?.status === "completed") void state.sendNextQueued();
+    else useFollowups.getState().setPaused(sessionId, true);
+  }
+
+  /**
+   * Show a task's saved messages without a connection: no model is ready, or
+   * its own was removed. It cannot carry on until that is fixed, but what it
+   * says is on this computer and always readable.
+   */
+  async function showSaved(sessionId: string): Promise<void> {
+    const generation = connectionGeneration;
+    try {
+      const [row, artifacts] = await Promise.all([
+        backend.transcript(sessionId),
+        backend.artifacts(sessionId).catch(() => []),
+      ]);
+      if (generation !== connectionGeneration) return;
+      const stored = sessionMode(row.mode);
+      set({
+        ...(stored ? { mode: stored } : {}),
+        sessionTitle: row.title,
+        projectId: row.project_id ?? null,
+        artifacts,
+        historyLoaded: true,
+        timeline: rebuildTimeline(row.history),
+      });
+    } catch (error) {
+      if (generation !== connectionGeneration) return;
+      if (isNotFound(error)) {
+        set({ sessionId: null });
+        return;
+      }
+      set({
+        historyLoaded: true,
+        timeline: [
+          {
+            kind: "error",
+            id: nextId(),
+            message: error instanceof Error ? error.message : String(error),
+          },
+        ],
+      });
+    }
+  }
+
+  /**
+   * The same, unless a connection starts first. Opening a task and learning
+   * that a model is ready happen one after the other in the same render.
+   */
+  function showSavedIfNotConnecting(sessionId: string): void {
+    const generation = connectionGeneration;
+    window.setTimeout(() => {
+      if (generation === connectionGeneration && !transportEnabled) void showSaved(sessionId);
     }, 0);
   }
 
@@ -733,10 +915,16 @@ export const useSession = create<SessionState>((set, get) => {
     let pendingInitialPrompt = initialPrompt;
     try {
       if (resolvedSession) {
-        const rows = await backend.sessions();
+        // This one row, not a list to look for it in: the list holds the newest
+        // tasks, so an older one read as deleted and opened an empty new task.
+        const row = await storedSession(resolvedSession);
         if (generation !== connectionGeneration) return false;
-        const row = rows.find((item) => item.id === resolvedSession && !item.requires_rebind);
         if (row) set({ sessionTitle: row.title, projectId: row.project_id ?? null });
+        if (row?.requires_rebind) {
+          // The server will not run it until it has a model; it can be read.
+          void showSaved(resolvedSession);
+          return false;
+        }
         // Read under its 3.0 name: a 2.x chat is a Work task. Every stored
         // mode must be recognised here, or the adoption guard below silently
         // stops working: a Work task opened on a /coding route could not
@@ -762,6 +950,7 @@ export const useSession = create<SessionState>((set, get) => {
         const created = await backend.createSession({
           mode,
           settings: settingsForNewConversation(),
+          ...permissionForNewConversation(mode),
           ...projectForNewConversation(),
         });
         noteProjectConversation(created);
@@ -769,7 +958,7 @@ export const useSession = create<SessionState>((set, get) => {
         if (generation !== connectionGeneration) return false;
         resolvedSession = created.id;
         createdNow = true;
-        set({ projectId: created.project_id ?? null });
+        set({ createdSessionId: created.id, projectId: created.project_id ?? null });
       }
       rememberSession(resolvedSession);
       // A conversation created a moment ago has no artifacts: asking would be
@@ -781,6 +970,9 @@ export const useSession = create<SessionState>((set, get) => {
       if (generation !== connectionGeneration) return false;
       set((state) => ({
         connected: false,
+        // Nothing retries this by itself, so the banner must not say it is
+        // still connecting; its button does (reconnectNow).
+        connectionHalted: resolvedSession !== null,
         timeline: [
           ...state.timeline,
           {
@@ -808,14 +1000,47 @@ export const useSession = create<SessionState>((set, get) => {
       finishOpen(false);
     };
     abandonPendingOpen = abandon;
+    let wasReady = false;
+    // What is on screen came from an earlier connection, with nothing stored
+    // to replace it: the first run replayed here may already be part of it.
+    let maybeShown = false;
     const nextSocket = new ChatSocket(
       mode,
       {
-        onEvent: (event) => {
+        onEvent: (received) => {
           if (generation !== connectionGeneration) return;
+          let event = received;
+          if (event.type === "ready") {
+            if (!wasReady) {
+              maybeShown = !event.history?.length && get().timeline.length > 0;
+            } else if (nextSocket.hasCursor && get().timeline.length) {
+              // Reconnected mid-task: only what followed the last event comes
+              // next. The stored messages end before the run in progress, so
+              // redrawing from them dropped the question and half its answer.
+              event = { ...event, history: [] };
+            }
+            wasReady = true;
+          } else if (event.type === "prompt_started" && maybeShown) {
+            maybeShown = false;
+            const { timeline } = get();
+            let shown = timeline.length - 1;
+            for (; shown >= 0; shown -= 1) {
+              const item = timeline[shown];
+              if (item.kind === "user" && item.text === event.text) break;
+            }
+            // Last on screen, it was only just sent from here.
+            if (shown >= 0 && shown < timeline.length - 1) {
+              set({ timeline: timeline.slice(0, shown) });
+            }
+          }
           handleEvent(event);
           if (event.type === "ready") {
-            set({ connected: true, reconnectAttempt: 0, connectionHalted: false });
+            set({
+              connected: true,
+              reconnectAttempt: 0,
+              connectionHalted: false,
+              historyLoaded: true,
+            });
             if (pendingInitialPrompt !== undefined) {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
@@ -833,6 +1058,8 @@ export const useSession = create<SessionState>((set, get) => {
               finishOpen(sent);
             } else {
               finishOpen(true);
+              const openId = get().sessionId;
+              if (openId) void resumeQueue(openId);
             }
           }
         },
@@ -889,6 +1116,7 @@ export const useSession = create<SessionState>((set, get) => {
     sessionId: null,
     reconnectAttempt: 0,
     connectionHalted: false,
+    historyLoaded: false,
     researchBasis: "model_knowledge",
     researchWebAvailable: false,
     researchWarning: null,
@@ -917,9 +1145,9 @@ export const useSession = create<SessionState>((set, get) => {
         busy: false,
         reconnectAttempt: 0,
       });
-      if (transportEnabled && requestedSessionId) {
-        void openSocket(m, get().demo, requestedSessionId);
-      }
+      if (!requestedSessionId) return;
+      if (transportEnabled) void openSocket(m, get().demo, requestedSessionId);
+      else showSavedIfNotConnecting(requestedSessionId);
     },
 
     setTransportEnabled: (enabled) => {
@@ -935,6 +1163,8 @@ export const useSession = create<SessionState>((set, get) => {
           approval: null,
           usingApp: null,
         });
+        const { sessionId, timeline } = get();
+        if (sessionId && !timeline.length) showSavedIfNotConnecting(sessionId);
         return;
       }
       set({ transportEnabled: true });
@@ -986,9 +1216,9 @@ export const useSession = create<SessionState>((set, get) => {
         reconnectAttempt: 0,
         sessionId,
       });
-      if (transportEnabled && sessionId) {
-        void openSocket(get().mode, get().demo, sessionId);
-      }
+      if (!sessionId) return;
+      if (transportEnabled) void openSocket(get().mode, get().demo, sessionId);
+      else showSavedIfNotConnecting(sessionId);
     },
 
     newSession: () => {
@@ -1055,6 +1285,7 @@ export const useSession = create<SessionState>((set, get) => {
     },
 
     editing: null,
+    createdSessionId: null,
     titleRevision: 0,
     sessionTitle: null,
     projectId: null,
@@ -1127,12 +1358,20 @@ export const useSession = create<SessionState>((set, get) => {
         const created = await backend.createSession({
           mode: get().mode,
           settings: settingsForNewConversation(),
+          ...permissionForNewConversation(get().mode),
           ...projectForNewConversation(),
         });
         noteProjectConversation(created);
+        // Another task was opened while this one was being created: the file
+        // still gets it, and the window stays where the user went.
+        if (get().sessionId) return created.id;
         adoptPendingThinking();
         rememberSession(created.id);
-        set({ sessionId: created.id, projectId: created.project_id ?? null });
+        set({
+          sessionId: created.id,
+          createdSessionId: created.id,
+          projectId: created.project_id ?? null,
+        });
         return created.id;
       } catch {
         return null;
@@ -1164,7 +1403,9 @@ export const useSession = create<SessionState>((set, get) => {
         ...(options?.grant ? { grant: options.grant } : {}),
         ...(options?.takeOver ? { take_over: true } : {}),
       });
-      if (sent) set({ approval: null });
+      if (!sent) return;
+      if (approved && options?.alwaysAllow) ruleAdded = true;
+      set({ approval: null });
     },
 
     stop: () => {
@@ -1228,7 +1469,15 @@ export const useSession = create<SessionState>((set, get) => {
 
     reconnectNow: () => {
       set({ reconnectAttempt: 0, connectionHalted: false });
-      socket?.reconnectNow();
+      if (socket) {
+        socket.reconnectNow();
+        return;
+      }
+      // It failed before there was a socket: the task itself could not be read.
+      const { sessionId, mode, demo, timeline } = get();
+      if (!sessionId || !transportEnabled) return;
+      if (timeline.every((item) => item.kind === "error")) set({ timeline: [] });
+      void openSocket(mode, demo, sessionId);
     },
   };
 });
@@ -1236,6 +1485,7 @@ export const useSession = create<SessionState>((set, get) => {
 /** The per-conversation state reset when a conversation is opened or started. */
 const FRESH = {
   editing: null as EditingPrompt | null,
+  rewinding: null as EditingPrompt | null,
   adapters: null as Adapters | null,
   timeline: [] as TimelineItem[],
   usage: null,
@@ -1251,6 +1501,7 @@ const FRESH = {
   usingApp: null as string | null,
   submitting: false,
   connectionHalted: false,
+  historyLoaded: false,
   agentState: "idle" as AgentState,
   researchBasis: "model_knowledge" as ResearchBasis,
   researchWebAvailable: false,
@@ -1267,6 +1518,16 @@ const FRESH = {
   pendingSteers: [] as string[],
   lastTurnOutcome: null as TurnOutcome | null,
 };
+
+/** The stored task with this id, or null when there is none. */
+async function storedSession(id: string): Promise<SessionSummary | null> {
+  try {
+    return await backend.session(id);
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
 
 /** The Think choice made before the conversation existed now belongs to it. */
 function adoptPendingThinking(): void {
@@ -1394,6 +1655,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         modelStatus: null,
         usageTotals: null,
         lastCallUsage: null,
+        // A new run starts with nothing waiting on the user.
+        approval: null,
         timeline: alreadyVisible
           ? s.timeline
           : [...s.timeline, { kind: "user", id: nextId(), text: ev.text }],
@@ -1541,7 +1804,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           break;
         }
       }
-      return { timeline: tl };
+      return { timeline: tl, ...answered(s, ev.tool_call_id) };
     }
 
     case "tool_output_delta": {
@@ -1560,7 +1823,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           break;
         }
       }
-      return { timeline: tl };
+      return { timeline: tl, ...answered(s, ev.tool_call_id) };
     }
 
     case "context":
@@ -1617,6 +1880,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           detail: ev.detail,
           proposedContent: ev.proposed_content,
           originalContent: ev.original_content ?? null,
+          toolCallId: ev.tool_call_id ?? null,
           toolName: ev.tool_name,
           scopeDescription: ev.scope_description,
           expiresAt: ev.expires_at,
@@ -1632,6 +1896,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
 
     case "using_app":
       return { usingApp: ev.app?.trim() || null };
+
+    case "approval_resolved":
+      return s.approval?.id === ev.id ? { approval: null } : {};
 
     case "approval_expired":
       return {
@@ -1737,6 +2004,15 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     default:
       return {};
   }
+}
+
+/**
+ * A call that has output or a result is no longer waiting for an answer. Coming
+ * back to a running task replays its requests too, answered ones included, and
+ * the last of them stayed on screen asking again.
+ */
+function answered(s: SessionState, toolCallId: string): Partial<SessionState> {
+  return s.approval?.toolCallId && s.approval.toolCallId === toolCallId ? { approval: null } : {};
 }
 
 function progressUpdate(state: RunProgressState, message: string): Partial<SessionState> {

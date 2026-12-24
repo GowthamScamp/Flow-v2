@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { backend } from "../api/client";
-import type { Bootstrap } from "../api/types";
+import type { AppSettings, Bootstrap } from "../api/types";
+import { rebase } from "../lib/mergeSettings";
 
 /** Surfaces that share the single artifact panel on the right of the workbench. */
 export type ArtifactTab =
@@ -28,6 +29,15 @@ interface AppState {
   sidebarOpen: boolean;
   initialize: () => Promise<void>;
   refresh: () => Promise<void>;
+  /**
+   * Change a setting from outside the Settings window. `edit` is given the
+   * settings on screen, and only what it changed is saved, over the newest ones.
+   *
+   * They are saved whole, and the copy on screen can be old: an "Always allow"
+   * answered in a task is stored by the server alone. Sent back as it was, that
+   * copy took the rule away again with a change of theme.
+   */
+  changeSettings: (edit: (settings: AppSettings) => AppSettings) => Promise<void>;
   /**
    * Persist an appearance change made outside the Settings drawer.
    *
@@ -104,6 +114,18 @@ function remember(state: AppState): void {
   }
 }
 
+/** Settings saves in order: two at once could each miss what the other changed. */
+let settingsSaves: Promise<unknown> = Promise.resolve();
+
+/** Save what changed between `shown` and `edited` over the server's own copy. */
+function saveEdit(shown: AppSettings, edited: AppSettings): Promise<AppSettings> {
+  const save = settingsSaves.then(async () =>
+    backend.saveSettings(rebase(shown, edited, await backend.settings())),
+  );
+  settingsSaves = save.catch(() => undefined);
+  return save;
+}
+
 export const useApp = create<AppState>((set, get) => ({
   bootstrap: null,
   loading: true,
@@ -126,6 +148,14 @@ export const useApp = create<AppState>((set, get) => ({
       // next explicit action or reconnect will retry using the last snapshot.
     }
   },
+  changeSettings: async (edit) => {
+    const shown = get().bootstrap?.settings;
+    if (!shown) return;
+    const saved = await saveEdit(shown, edit(shown));
+    set((state) =>
+      state.bootstrap ? { bootstrap: { ...state.bootstrap, settings: saved } } : state,
+    );
+  },
   saveAppearance: async (patch) => {
     const current = get().bootstrap;
     if (!current) return;
@@ -137,9 +167,17 @@ export const useApp = create<AppState>((set, get) => ({
     // the write is slow, and `adopt` on the next bootstrap is idempotent.
     set({ bootstrap: { ...current, settings } });
     try {
-      const saved = await backend.saveSettings(settings);
+      const saved = await saveEdit(current.settings, settings);
+      // A second choice made meanwhile is already on screen, and is saved next.
       set((state) =>
-        state.bootstrap ? { bootstrap: { ...state.bootstrap, settings: saved } } : state,
+        state.bootstrap
+          ? {
+              bootstrap: {
+                ...state.bootstrap,
+                settings: rebase(settings, state.bootstrap.settings, saved),
+              },
+            }
+          : state,
       );
     } catch {
       // Appearance is cosmetic and already applied locally; a failed write

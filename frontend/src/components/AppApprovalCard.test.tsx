@@ -94,6 +94,17 @@ describe("AppApprovalCard: using an app", () => {
     expect(screen.queryByRole("radio", { name: /^Always/ })).toBeNull();
   });
 
+  it("sends the note with Enter, as the other request card does", () => {
+    const onAnswer = vi.fn();
+    render(<AppApprovalCard approval={request()} onAnswer={onAnswer} />);
+    const note = screen.getByLabelText(/If you say no/);
+    fireEvent.keyDown(note, { key: "Enter" });
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.change(note, { target: { value: "use the File menu" } });
+    fireEvent.keyDown(note, { key: "Enter" });
+    expect(onAnswer).toHaveBeenCalledWith(false, { message: "use the File menu" });
+  });
+
   it("says no with an optional note, and Alt+D and Alt+A answer from the keyboard", () => {
     const onAnswer = vi.fn();
     render(<AppApprovalCard approval={request()} onAnswer={onAnswer} />);

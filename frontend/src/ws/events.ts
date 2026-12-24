@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import type { ResearchBasis, UsageTotals } from "../api/types";
+import type { WebSearchMode } from "../lib/webSearch";
 
 export type AgentState =
   "idle" | "calling_model" | "awaiting_approval" | "running_tool" | "stopped" | "done";
@@ -52,6 +53,8 @@ export interface RestoredMessage {
   incomplete?: boolean;
   error_code?: string | null;
   name: string | null;
+  /** On `role: "tool"`: false when the step failed; left out when it did not. */
+  ok?: boolean;
   /** On `role: "tool"` — which call this result answers. Pair by this, not name. */
   tool_call_id: string | null;
   /** `arguments` is the raw JSON string the model produced. */
@@ -195,6 +198,8 @@ export interface ApprovalRequestEvent {
   proposed_content: string | null;
   /** The file as it is now ("" when new), for hunk-by-hunk review. */
   original_content?: string | null;
+  /** The call that is waiting: its output or result means it was answered. */
+  tool_call_id?: string | null;
   tool_name?: string | null;
   scope_description?: string | null;
   expires_at?: number;
@@ -230,6 +235,11 @@ export interface ApprovalExpiredEvent {
   type: "approval_expired";
   id: string;
   message: string;
+}
+/** The request was answered, so a window that comes back to the run drops it. */
+export interface ApprovalResolvedEvent {
+  type: "approval_resolved";
+  id: string;
 }
 export interface ArtifactUpsertedEvent {
   type: "artifact_upserted";
@@ -408,7 +418,6 @@ export interface GraphStatusEvent {
   error: string | null;
 }
 
-/** Files changed and the graph took them in (the agent's edits or the watcher). */
 /**
  * Flow's hands are on an app now (`app`), or no longer (null). A connection
  * event: not persisted, never replayed.
@@ -417,6 +426,7 @@ export interface UsingAppEvent {
   type: "using_app";
   app: string | null;
 }
+/** Files changed and the graph took them in (the agent's edits or the watcher). */
 export interface GraphUpdatedEvent {
   type: "graph_updated";
   files: string[];
@@ -442,6 +452,7 @@ export type ServerEvent =
   | TurnEndEvent
   | ApprovalRequestEvent
   | ApprovalExpiredEvent
+  | ApprovalResolvedEvent
   | RewoundEvent
   | TurnReportEvent
   | ArtifactUpsertedEvent
@@ -487,6 +498,8 @@ export type ClientMessage =
       research?: ResearchRunOptions;
       /** The Think toggle for this turn, for a model that can switch it. */
       thinking?: boolean;
+      /** Web search for this turn: never, only when allowed, or freely. */
+      web_search?: WebSearchMode;
     }
   | {
       type: "research_control";
@@ -832,6 +845,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             detail: z.string(),
             proposed_content: z.string().nullable().optional(),
             original_content: z.string().nullable().optional(),
+            tool_call_id: z.string().nullable().optional(),
             tool_name: z.string().nullable().optional(),
             scope_description: z.string().nullable().optional(),
             expires_at: z.number().optional(),
@@ -859,6 +873,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         detail: payload.detail,
         proposed_content: payload.proposed_content ?? null,
         original_content: payload.original_content ?? null,
+        tool_call_id: payload.tool_call_id ?? null,
         tool_name: payload.tool_name,
         scope_description: payload.scope_description,
         expires_at: payload.expires_at,
@@ -869,6 +884,10 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         source: payload.source ?? null,
         offers: payload.offers ?? [],
       };
+    }
+    case "approval_resolved": {
+      const payload = decodePayload(z.object({ id: z.string() }).loose(), rawPayload);
+      return payload ? { type: "approval_resolved", id: payload.id } : null;
     }
     case "approval_expired": {
       const payload = decodePayload(

@@ -71,6 +71,7 @@ describe("the composer's ＋", () => {
 
   it("saves a web search choice for every task", async () => {
     const settings = withSettings("ask");
+    vi.spyOn(backend, "settings").mockResolvedValue(settings);
     const save = vi.spyOn(backend, "saveSettings").mockResolvedValue(settings);
     render(<ComposerMenu onAttach={vi.fn()} />);
     const web = within(open()).getByRole("group", { name: "Web search" });

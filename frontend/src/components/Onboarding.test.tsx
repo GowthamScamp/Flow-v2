@@ -61,6 +61,7 @@ const bootstrap: Bootstrap = {
         mcp_servers: "ask",
         external_apis: "ask",
         local_models: "allow",
+        computer_use: "ask",
       },
     },
     agent: {
@@ -362,10 +363,70 @@ it("saves an OpenRouter key before discovering its model picker options", async 
   expect(backend.createProvider).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "openrouter", api_key: "fixture-openrouter-key" }),
   );
-  expect(await screen.findByText("Discovered 1 model(s).")).toBeInTheDocument();
+  expect(await screen.findByText("Found 1 model. Choose one in Model.")).toBeInTheDocument();
   const input = screen.getByLabelText("Model");
   expect(document.getElementById(input.getAttribute("list") ?? "")).toContainHTML(
     'value="openai/gpt-oss-20b:free"',
   );
   expect(screen.getByLabelText("OpenRouter API key")).toHaveValue("");
+});
+
+describe("Onboarding for someone starting from nothing", () => {
+  const empty: Bootstrap = {
+    ...bootstrap,
+    providers: [],
+    workspaces: [],
+    settings: {
+      ...bootstrap.settings,
+      selected_provider_id: null,
+      selected_workspace_id: null,
+    },
+  };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(backend, "createProvider").mockResolvedValue({ ...provider, id: "local", model: "" });
+    vi.spyOn(backend, "updateProvider").mockResolvedValue({ ...provider, id: "local" });
+  });
+
+  it("says what to do when Ollama is not there, as a problem", async () => {
+    vi.spyOn(backend, "testProvider").mockResolvedValue({
+      ...healthy,
+      ok: false,
+      message: "Ollama isn't installed.",
+      code: "ollama_not_installed",
+    });
+    render(<Onboarding bootstrap={empty} onComplete={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Ollama isn't installed. Install Ollama from ollama.com; Flow starts it for you after that.",
+    );
+  });
+
+  it("fills in an installed model when none was chosen, and saves it on the way on", async () => {
+    vi.spyOn(backend, "models").mockResolvedValue([{ id: "qwen3:8b" }] as never);
+    render(<Onboarding bootstrap={empty} onComplete={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
+    await waitFor(() => expect(screen.getByLabelText("Model")).toHaveValue("qwen3:8b"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
+
+    await waitFor(() =>
+      expect(backend.updateProvider).toHaveBeenCalledWith(
+        "local",
+        expect.objectContaining({ model: "qwen3:8b" }),
+      ),
+    );
+  });
+
+  it("moves the focus to each step's heading", async () => {
+    render(<Onboarding bootstrap={empty} onComplete={vi.fn()} />);
+    expect(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Configure later" }));
+
+    expect(screen.getByRole("heading", { name: "Open a project folder" })).toHaveFocus();
+    // No folder picker in a browser: the button did nothing at all there.
+    expect(screen.queryByRole("button", { name: "Browse…" })).not.toBeInTheDocument();
+  });
 });

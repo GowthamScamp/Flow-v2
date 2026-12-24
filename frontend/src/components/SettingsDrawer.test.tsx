@@ -1,7 +1,8 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Bootstrap } from "../api/types";
 import { modalIsOpen } from "../lib/shortcuts";
+import { ConfirmProvider } from "./ConfirmDialog";
 import { SettingsDrawer } from "./SettingsDrawer";
 
 vi.mock("../store/app", () => ({
@@ -77,6 +78,28 @@ describe("SettingsDrawer", () => {
 
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(modalIsOpen()).toBe(false);
+  });
+
+  it("closes on Esc, except while a new stop key is being recorded", () => {
+    // The recorder says "Esc cancels", and Esc closed the whole window.
+    const onClose = vi.fn();
+    const withKeys = {
+      ...bootstrap,
+      settings: { ...bootstrap.settings, desktop: { stop_key: "Control+Alt+Shift+S" } },
+    } as unknown as Bootstrap;
+    render(
+      <ConfirmProvider>
+        <SettingsDrawer bootstrap={withKeys} open section="shortcuts" onClose={onClose} />
+      </ConfirmProvider>,
+    );
+    const record = screen.getByRole("button", { name: "Change" });
+    fireEvent.click(record);
+    fireEvent.keyDown(record, { key: "Escape", code: "Escape" });
+    expect(record).toHaveAttribute("aria-pressed", "false");
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(record, { key: "Escape", code: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("does not cancel wheel events while it is closed", () => {

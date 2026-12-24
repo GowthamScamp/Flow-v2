@@ -1,8 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../../api/client";
 import type { AppSettings, Bootstrap } from "../../api/types";
+import { ConfirmProvider } from "../ConfirmDialog";
 import { ResearchSection } from "./ResearchSection";
+
+/** Removing a service asks first, so the section needs the question's host. */
+const render = (ui: ReactElement) => renderBare(<ConfirmProvider>{ui}</ConfirmProvider>);
 
 vi.mock("../../api/client", () => ({
   backend: {
@@ -49,7 +54,7 @@ function show() {
 }
 
 function chooseKind(kind: string) {
-  const select = screen.getByDisplayValue("tavily");
+  const select = screen.getByLabelText("Search service");
   fireEvent.change(select, { target: { value: kind } });
 }
 
@@ -65,7 +70,7 @@ describe("ResearchSection search services", () => {
 
   it("offers the five search services, Perplexica no longer among them", () => {
     show();
-    const options = within(screen.getByDisplayValue("tavily"))
+    const options = within(screen.getByLabelText("Search service"))
       .getAllByRole("option")
       .map((option) => option.getAttribute("value"));
     expect(options).toEqual(["tavily", "exa", "brave", "searxng", "duckduckgo"]);
@@ -127,6 +132,51 @@ describe("ResearchSection selection", () => {
     expect(onSelectProfile).toHaveBeenCalledWith(
       expect.objectContaining({ selected_search_profile_id: "sx", search_backend: "searxng" }),
     );
+  });
+});
+
+describe("ResearchSection removing a service", () => {
+  const profile = {
+    id: "tv",
+    name: "Tavily",
+    kind: "tavily",
+    base_url: "https://api.tavily.com",
+    enabled: true,
+    api_key_configured: true,
+    max_results: 10,
+    timeout_seconds: 20,
+    last_health: "healthy",
+    last_error: null,
+  };
+
+  it("asks first, because its key goes with it", async () => {
+    vi.mocked(backend.deleteSearchProfile)
+      .mockReset()
+      .mockResolvedValue({} as never);
+    const onDeactivate = vi.fn(async () => undefined);
+    render(
+      <ResearchSection
+        bootstrap={{ search_profiles: [profile], providers: [] } as unknown as Bootstrap}
+        refresh={vi.fn()}
+        draft={settings()}
+        setDraft={vi.fn()}
+        onDeactivate={onDeactivate}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent("Its API key is deleted with it.");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(backend.deleteSearchProfile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() => expect(onDeactivate).toHaveBeenCalledWith("tv"));
+    expect(backend.deleteSearchProfile).toHaveBeenCalledWith("tv");
   });
 });
 

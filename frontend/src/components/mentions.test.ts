@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyMention, flattenTree, mentionAt, rankPaths } from "./mentions";
+import {
+  applyMention,
+  completedMentions,
+  flattenTree,
+  mentionAt,
+  rankPaths,
+  removeMention,
+} from "./mentions";
 
 describe("finding the mention under the caret", () => {
   it("finds a mention being typed at the end of the prompt", () => {
@@ -76,8 +83,9 @@ describe("applying a chosen mention", () => {
     const token = mentionAt(text, 10)!;
 
     expect(applyMention(text, token, "src/api/client.ts").text).toBe(
-      "check @src/api/client.ts  then stop",
+      "check @src/api/client.ts then stop",
     );
+    expect(applyMention(text, token, "src/api/client.ts").caret).toBe(25);
   });
 
   it("leaves a trailing space, so the menu does not reopen on the chosen value", () => {
@@ -86,6 +94,24 @@ describe("applying a chosen mention", () => {
 
     expect(result.text.endsWith(" ")).toBe(true);
     expect(mentionAt(result.text, result.caret)).toBeNull();
+  });
+});
+
+describe("the mentions a prompt already holds", () => {
+  it("lists each once, when it is complete", () => {
+    expect(completedMentions("see @a.ts and @b.ts then @a.ts again @c.t")).toEqual([
+      "a.ts",
+      "b.ts",
+    ]);
+  });
+
+  it("removes one everywhere, and leaves pasted code as it was", () => {
+    const code = "def main():\n    if ready:\n        run()";
+    expect(removeMention(`fix @app/x.py please, @app/x.py\n${code}`, "app/x.py")).toBe(
+      `fix please, \n${code}`,
+    );
+    // A longer path that starts the same is another file.
+    expect(removeMention("@app/x.pyi stays", "app/x.py")).toBe("@app/x.pyi stays");
   });
 });
 

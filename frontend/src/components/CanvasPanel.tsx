@@ -2,14 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { Check, Copy, Download, History, Save } from "lucide-react";
+import { Check, Copy, Download, History, RotateCcw, Save } from "lucide-react";
 import { backend } from "../api/client";
 import type { ArtifactRecord } from "../api/types";
 import { canvasExtension } from "../lib/canvas";
-import { formatAbsolute } from "../lib/time";
+import { formatAbsolute, plural } from "../lib/time";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
+import { clearDraft, getDraft, setDraft as keepDraft } from "../store/unsavedDrafts";
 import { CodeEditor } from "./CodeEditor";
+import { useConfirm } from "./ConfirmDialog";
 
 interface CanvasVersion {
   content: string;
@@ -26,6 +28,18 @@ function versionsOf(record: ArtifactRecord): CanvasVersion[] {
       typeof (item as CanvasVersion).content === "string" &&
       typeof (item as CanvasVersion).saved_at === "number",
   );
+}
+
+/** The canvas opened last, whatever order the list is in. */
+function newest(canvases: ArtifactRecord[]): ArtifactRecord | undefined {
+  return canvases.reduce<ArtifactRecord | undefined>(
+    (latest, item) => (!latest || item.created_at > latest.created_at ? item : latest),
+    undefined,
+  );
+}
+
+function draftKey(id: string): string {
+  return `canvas:${id}`;
 }
 
 /** A read-only side-by-side comparison: an earlier version against the canvas. */
@@ -60,25 +74,31 @@ function VersionDiff({ before, after }: { before: string; after: string }) {
 /**
  * Long code or documents from the conversation, editable on their own and
  * versioned on every save (4.11). Ctrl+S saves; each save keeps the previous
- * text as a version that can be compared or restored.
+ * text as a version that can be compared or restored. What is typed and not yet
+ * saved is kept outside this component, which unmounts with its tab.
  */
 export default function CanvasPanel() {
   const artifacts = useSession((state) => state.artifacts);
   const canvases = useMemo(() => artifacts.filter((item) => item.kind === "canvas"), [artifacts]);
   const canvasId = useApp((state) => state.canvasId);
   const setCanvasId = useApp((state) => state.setCanvasId);
-  const record = canvases.find((item) => item.id === canvasId) ?? canvases[canvases.length - 1];
-  const [draft, setDraft] = useState(record?.content ?? "");
+  const record = canvases.find((item) => item.id === canvasId) ?? newest(canvases);
+  const [draft, showDraft] = useState(
+    () => (record && getDraft(draftKey(record.id))?.text) ?? record?.content ?? "",
+  );
   const [versionIndex, setVersionIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
 
+  const confirm = useConfirm();
+
   const recordId = record?.id;
   const recordContent = record?.content;
   useEffect(() => {
-    setDraft(recordContent ?? "");
+    showDraft((recordId && getDraft(draftKey(recordId))?.text) ?? recordContent ?? "");
     setVersionIndex(null);
+    setError("");
   }, [recordId, recordContent]);
 
   if (!record) {
@@ -93,14 +113,25 @@ export default function CanvasPanel() {
   const language = typeof record.metadata.language === "string" ? record.metadata.language : "text";
   const versions = versionsOf(record);
   const dirty = draft !== record.content;
+
+  function setDraft(text: string) {
+    if (!record) return;
+    showDraft(text);
+    if (text === record.content) clearDraft(draftKey(record.id));
+    else keepDraft(draftKey(record.id), text, null, { task: record.session_id });
+  }
+
   const shown = versionIndex !== null ? versions[versionIndex] : null;
 
   async function save() {
-    if (!record || !dirty) return;
+    if (!record || !dirty || saving) return;
+    const sent = draft;
     setSaving(true);
     setError("");
     try {
-      const updated = await backend.updateCanvas(record.id, { content: draft });
+      const updated = await backend.updateCanvas(record.id, { content: sent });
+      // What was typed while the save was under way is still unsaved.
+      if (getDraft(draftKey(record.id))?.text === sent) clearDraft(draftKey(record.id));
       useSession.setState((state) => ({
         artifacts: state.artifacts.map((item) => (item.id === updated.id ? updated : item)),
       }));
@@ -109,6 +140,23 @@ export default function CanvasPanel() {
     } finally {
       setSaving(false);
     }
+  }
+
+  /** Bring an earlier version back into the editor, to look over and save. */
+  async function restore(version: CanvasVersion) {
+    if (
+      dirty &&
+      !(await confirm({
+        title: "Replace your unsaved changes?",
+        body: "They were never saved, so they are not kept as a version. Save first to keep them.",
+        confirmLabel: "Replace them",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    setDraft(version.content);
+    setVersionIndex(null);
   }
 
   async function copy() {
@@ -161,7 +209,7 @@ export default function CanvasPanel() {
             disabled={!versions.length}
           >
             <option value="">
-              {versions.length ? `${versions.length} earlier versions` : "No earlier versions"}
+              {versions.length ? plural(versions.length, "earlier version") : "No earlier versions"}
             </option>
             {versions.map((version, index) => (
               <option key={version.saved_at} value={index}>
@@ -171,6 +219,15 @@ export default function CanvasPanel() {
           </select>
         </label>
         <span className="canvas-spacer" />
+        {dirty && !shown && (
+          <button
+            onClick={() => setDraft(record.content)}
+            aria-label="Discard unsaved changes"
+            title="Go back to the saved text (Ctrl+Z brings your changes back)"
+          >
+            <RotateCcw aria-hidden size={13} />
+          </button>
+        )}
         <button onClick={() => void copy()} aria-label="Copy canvas">
           {copied ? <Check aria-hidden size={13} /> : <Copy aria-hidden size={13} />}
         </button>
@@ -196,14 +253,7 @@ export default function CanvasPanel() {
         <>
           <div className="canvas-version-bar">
             <span>Version {(versionIndex ?? 0) + 1} (left) against the canvas now (right)</span>
-            <button
-              onClick={() => {
-                setDraft(shown.content);
-                setVersionIndex(null);
-              }}
-            >
-              Restore this version
-            </button>
+            <button onClick={() => void restore(shown)}>Restore this version</button>
             <button onClick={() => setVersionIndex(null)}>Back to editing</button>
           </div>
           <VersionDiff before={shown.content} after={draft} />
@@ -211,6 +261,7 @@ export default function CanvasPanel() {
       ) : (
         <CodeEditor
           path={`canvas.${canvasExtension(language)}`}
+          documentKey={`canvas:${record.id}`}
           value={draft}
           onChange={setDraft}
           onSave={() => void save()}

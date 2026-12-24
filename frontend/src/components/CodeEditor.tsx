@@ -1,33 +1,114 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useTheme } from "../store/theme";
+import { useDarkTheme } from "../hooks/useDarkTheme";
+
+/** A place to show: the line, and a number that tells two requests apart. */
+export interface RevealLine {
+  line: number;
+  nonce: number;
+}
 
 interface Props {
   path: string;
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
+  /**
+   * Which document this is, when the path does not say (every canvas is
+   * `canvas.md`). Two documents never share an editor: see below.
+   */
+  documentKey?: string;
+  /** Scroll to a line and put the cursor on it. */
+  reveal?: RevealLine | null;
+  onRevealed?: () => void;
 }
 
-export function CodeEditor({ path, value, onChange, onSave }: Props) {
-  const theme = useTheme((state) => state.theme);
-  const [extensions, setExtensions] = useState<Extension[]>([]);
-  const dark =
-    theme === "dark" ||
-    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+/** Where the reader was in each document, for coming back to its tab. */
+const places = new Map<string, { head: number; top: number }>();
+const MAX_PLACES = 200;
+
+function rememberPlace(key: string, view: EditorView): void {
+  places.delete(key);
+  places.set(key, { head: view.state.selection.main.head, top: view.scrollDOM.scrollTop });
+  if (places.size > MAX_PLACES) places.delete(places.keys().next().value as string);
+}
+
+const BASIC_SETUP = {
+  autocompletion: true,
+  bracketMatching: true,
+  closeBrackets: true,
+  foldGutter: true,
+  highlightActiveLine: true,
+  highlightSelectionMatches: true,
+  lineNumbers: true,
+  searchKeymap: true,
+};
+
+export function CodeEditor({
+  path,
+  value,
+  onChange,
+  onSave,
+  documentKey = path,
+  reveal,
+  onRevealed,
+}: Props) {
+  const dark = useDarkTheme();
+  const [language, setLanguage] = useState<Extension[]>([]);
+  const [created, setCreated] = useState<{ key: string; view: EditorView } | null>(null);
+  // Null between two documents: the editor on hand is still the last one's.
+  const view = created?.key === documentKey ? created.view : null;
+  const revealedRef = useRef(onRevealed);
+  revealedRef.current = onRevealed;
 
   useEffect(() => {
     let active = true;
-    setExtensions([]);
-    void languageExtensions(path).then((value) => {
-      if (active) setExtensions(value);
+    setLanguage([]);
+    void languageExtensions(path).then((next) => {
+      if (active) setLanguage(next);
     });
     return () => {
       active = false;
     };
   }, [path]);
+
+  // One array per change of language or path: a new one on every keystroke
+  // makes CodeMirror rebuild its whole configuration each time.
+  const extensions = useMemo(
+    () => [
+      ...language,
+      EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": `Edit ${path}` }),
+    ],
+    [language, path],
+  );
+
+  useEffect(() => {
+    if (!view || !reveal) return;
+    const line = view.state.doc.line(Math.min(Math.max(1, reveal.line), view.state.doc.lines));
+    view.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+    view.focus();
+    revealedRef.current?.();
+  }, [view, reveal]);
+
+  // Where the reader is, noted as it changes: by the time an editor unmounts it
+  // is out of the page, where nothing has a scroll position.
+  useEffect(() => {
+    if (!view) return;
+    const note = () => rememberPlace(documentKey, view);
+    view.scrollDOM.addEventListener("scroll", note, { passive: true });
+    view.dom.addEventListener("keyup", note);
+    view.dom.addEventListener("pointerup", note);
+    return () => {
+      view.scrollDOM.removeEventListener("scroll", note);
+      view.dom.removeEventListener("keyup", note);
+      view.dom.removeEventListener("pointerup", note);
+    };
+  }, [view, documentKey]);
 
   return (
     <div
@@ -40,22 +121,28 @@ export function CodeEditor({ path, value, onChange, onSave }: Props) {
       }}
     >
       <CodeMirror
-        aria-label={`Edit ${path}`}
-        basicSetup={{
-          autocompletion: true,
-          bracketMatching: true,
-          closeBrackets: true,
-          foldGutter: true,
-          highlightActiveLine: true,
-          highlightSelectionMatches: true,
-          lineNumbers: true,
-          searchKeymap: true,
-        }}
-        extensions={[...extensions, EditorView.contentAttributes.of({ spellcheck: "false" })]}
+        // An editor per document. Shared, the one before stayed in the undo
+        // history: Ctrl+Z after changing tabs put the other file's text into
+        // this one, and the next save wrote it there.
+        key={documentKey}
+        basicSetup={BASIC_SETUP}
+        extensions={extensions}
         height="100%"
         onChange={onChange}
         theme={dark ? "dark" : "light"}
         value={value}
+        onCreateEditor={(editor) => {
+          const place = places.get(documentKey);
+          if (place) {
+            editor.dispatch({
+              selection: { anchor: Math.min(place.head, editor.state.doc.length) },
+            });
+            window.requestAnimationFrame(() => {
+              editor.scrollDOM.scrollTop = place.top;
+            });
+          }
+          setCreated({ key: documentKey, view: editor });
+        }}
       />
     </div>
   );

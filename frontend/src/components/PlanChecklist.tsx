@@ -29,13 +29,13 @@ export function PlanChecklist({ steps }: { steps: PlanStep[] }) {
 function Marker({ status }: { status: PlanStep["status"] }) {
   if (status === "done") {
     return (
-      <span className="plan-marker done" aria-label="done">
+      <span className="plan-marker done" role="img" aria-label="Done:">
         ✓
       </span>
     );
   }
   if (status === "active") {
-    return <span className="plan-marker active" aria-label="in progress" />;
+    return <span className="plan-marker active" role="img" aria-label="In progress:" />;
   }
-  return <span className="plan-marker" aria-label="pending" />;
+  return <span className="plan-marker" role="img" aria-label="Not started:" />;
 }

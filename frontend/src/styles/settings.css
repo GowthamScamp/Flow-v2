@@ -769,8 +769,11 @@
 }
 
 /* --- Chat settings (4.6) -------------------------------------------------- */
+/* The label above its text box, both the full width. Without a column of its
+   own it kept the row's two, which left the box a third of the page. */
 .setting-row-stacked {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--flow-space-1);
 }
 
@@ -804,6 +807,11 @@
   gap: var(--flow-space-2);
 }
 
+.settings-subsection > .secondary-action,
+.preset-card > .quiet-action {
+  justify-self: start;
+}
+
 .settings-subsection h3 {
   margin: 0;
   font-size: var(--text-md);
@@ -824,6 +832,38 @@
   margin: 0;
   color: var(--text-soft);
   font-size: var(--text-sm);
+}
+
+/* What is wrong with a field, or what it waits for, close under its row. */
+.setting-note {
+  margin: -4px 2px 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.setting-note.error {
+  color: var(--danger);
+}
+
+.setting-row [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+/* One kind of tool in a list of rules for single tools. */
+.permission-group {
+  min-width: 0;
+  margin: var(--flow-space-3) 0 0;
+  border: 0;
+  padding: 0;
+}
+
+.permission-group legend {
+  margin-bottom: var(--flow-space-1);
+  padding: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 /* A heading that splits one settings section into named groups. */
@@ -1352,6 +1392,13 @@
   .settings-content {
     overflow: visible;
     padding: 24px 16px 44px;
+  }
+
+  /* Here the whole page scrolls and carries no padding of its own, so the
+     offset above pushed the save status below the window's edge. */
+  .settings-footer {
+    bottom: 0;
+    padding-bottom: var(--flow-space-3);
   }
 
   .permission-grid {

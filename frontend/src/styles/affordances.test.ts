@@ -143,15 +143,18 @@ describe("search field affordances", () => {
     });
   }
 
-  it("keeps the recents header from styling bare inputs and labels", () => {
-    // `.mode-recents > header` holds both the search field and the "Select all"
-    // checkbox. Selectors written as `> header input` / `> header label` match
-    // both, and at (0,1,2) they outrank `.select-all input` (0,1,1) -- which is
-    // how the checkbox ended up stretched to `width: 100%` and the search field
-    // squeezed out of the header entirely.
-    for (const { selector } of rulesFor(sheet("hub.css"))) {
+  it("keeps the All tasks tools from styling bare inputs and labels", () => {
+    // `.task-list-tools` holds both the search field and the "Select all"
+    // checkbox. A selector ending in a bare `input` or `label` matches both,
+    // and outranks `.select-all input` -- which is how, on the page this one
+    // replaced, the checkbox ended up stretched to `width: 100%` and the
+    // search field squeezed out of the header entirely.
+    const rules = rulesFor(sheet("hub.css"));
+    // Not vacuous: this watched a class that had been deleted with that page.
+    expect(rules.some((rule) => rule.selector === ".task-list-tools")).toBe(true);
+    for (const { selector } of rules) {
       expect(
-        /\.mode-recents\s*>\s*header\s+(input|label)\b/.test(selector),
+        /\.task-list-(?:tools|page)\b[^,]*[\s>](?:input|label)\s*(?:,|$)/.test(selector),
         `"${selector}" also matches the Select all control`,
       ).toBe(false);
     }

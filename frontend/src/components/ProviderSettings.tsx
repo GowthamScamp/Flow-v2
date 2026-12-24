@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { backend } from "../api/client";
 import type {
   Bootstrap,
@@ -9,9 +9,13 @@ import type {
   ProviderProfile,
   ReasoningOptions,
 } from "../api/types";
+import { useFocusOnMount } from "../hooks/useFocusOnMount";
+import { HEALTH_LABEL } from "../lib/healthLabel";
+import { providerHint } from "../lib/providerHints";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { useConfirm } from "./ConfirmDialog";
 import { ModelControls, unknownCapabilities } from "./ModelControls";
+import { NumberRow } from "./settings/rows";
 
 interface Props {
   bootstrap: Bootstrap;
@@ -20,47 +24,17 @@ interface Props {
   onRuntimeChange: () => void;
 }
 
-/**
- * What to do about a failed connection test.
- *
- * The backend now returns ProviderError.code alongside the message. Prose alone
- * could not be acted on: "daemon not running", "model not pulled" and "key
- * rejected" all arrived as a sentence the UI had to substring-match, so it
- * matched none of them and showed the raw text for every failure.
- */
-const TEST_FAILURE_HINTS: Record<string, string> = {
-  provider_configuration_error: "Check the model, endpoint and generation controls in Edit.",
-  ollama_unavailable: "Start the Ollama daemon, then test again.",
-  ollama_not_installed: "Install Ollama from ollama.com; Flow starts it for you after that.",
-  ollama_start_failed:
-    "Ollama would not start. Its own message is above; Diagnostics has the full log.",
-  ollama_error: "Ollama answered with an error. Its own message is above.",
-  model_missing: "Pull the model first - use Pull below, or `ollama pull <model>`.",
-  provider_authentication_failed: "The provider rejected this API key. Check it in Edit.",
-  provider_payment_required:
-    "This account is out of credit. Add credit with the provider, or pick a free model.",
-  provider_rate_limited:
-    "The provider is rate-limiting this key. Wait and retry, or choose a less busy model - free tiers throttle hardest.",
-  provider_endpoint_or_model_missing:
-    "Nothing is served at that path. Check the base URL, and that the model name matches exactly.",
-  provider_http_error: "The provider returned an error. Its own message is above.",
-  provider_disabled: "This profile is switched off. Enable it in Edit, then test again.",
-  provider_kind_invalid:
-    "This profile's provider type is not one this build supports. Recreate it with a listed type.",
-  provider_kind_unsupported:
-    "This profile's provider type is not one this build supports. Recreate it with a listed type.",
-  provider_inference_probe_failed:
-    "The endpoint answered but could not generate. The model may be too large to load.",
-  provider_inference_probe_unsupported:
-    "This adapter cannot verify inference; connectivity was checked instead.",
-  provider_unavailable:
-    "Nothing answered at this base URL. Check the address and that the server is up.",
-  provider_secret_missing: "No API key is stored for this profile. Add one in Edit.",
-};
-
-function testFailureHint(code: string | null | undefined): string {
-  return code ? (TEST_FAILURE_HINTS[code] ?? "") : "";
+/** What happened to a profile, and whether it went wrong. */
+interface Note {
+  text: string;
+  bad?: boolean;
 }
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+const RUNNING = ["queued", "running"];
 
 export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeChange }: Props) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
@@ -70,8 +44,15 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   const [model, setModel] = useState(providerPresets.ollama.model);
   const [apiKey, setApiKey] = useState("");
   const [enabled, setEnabled] = useState(true);
-  const [status, setStatus] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState<Record<string, Note>>({});
+  /** The profile being saved, tested or searched, so one press is one request. */
+  const [busy, setBusy] = useState<string | null>(null);
+  const note = (key: string, text: string, bad = false) =>
+    setStatus((value) => ({ ...value, [key]: { text, bad } }));
   const confirm = useConfirm();
+  const focusFirst = useFocusOnMount<HTMLInputElement>();
+  /** Counts the times the form was opened, so opening it focuses its start. */
+  const [opened, setOpened] = useState(0);
   const [models, setModels] = useState<string[]>([]);
   const [modelMetadata, setModelMetadata] = useState<ModelInfo[]>([]);
   const [capabilities, setCapabilities] = useState<ProviderCapabilities>(unknownCapabilities);
@@ -91,7 +72,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   const pullProviderId = pullOperation?.provider_id;
   const pullStatus = pullOperation?.status;
   useEffect(() => {
-    if (!pullId || !pullProviderId || !["queued", "running"].includes(pullStatus ?? "")) return;
+    if (!pullId || !pullProviderId || !RUNNING.includes(pullStatus ?? "")) return;
     let active = true;
     let inFlight = false;
     const timer = window.setInterval(() => {
@@ -103,7 +84,13 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
           if (!active) return;
           setPullOperation(next);
           const progress = next.progress == null ? "" : ` ${Math.round(next.progress * 100)}%`;
-          setStatus((value) => ({ ...value, [next.provider_id]: `${next.message}${progress}` }));
+          setStatus((value) => ({
+            ...value,
+            [next.provider_id]: {
+              text: `${next.message}${progress}`,
+              bad: next.status === "failed",
+            },
+          }));
           if (next.status === "succeeded") {
             setModel(next.target);
             void discoverRef.current(next.provider_id);
@@ -113,7 +100,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
           if (!active) return;
           setStatus((value) => ({
             ...value,
-            [pullProviderId]: error instanceof Error ? error.message : String(error),
+            [pullProviderId]: { text: errorText(error), bad: true },
           }));
         })
         .finally(() => {
@@ -147,11 +134,14 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
 
   function beginAdd() {
     resetForm("ollama");
+    setOpened((count) => count + 1);
+    note("new", "");
     setEditing("new");
   }
 
   function beginEdit(provider: ProviderProfile) {
     formGeneration.current += 1;
+    setOpened((count) => count + 1);
     setEditing(provider.id);
     setKind(provider.kind);
     setName(provider.name);
@@ -167,11 +157,26 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     setMaxOutputTokens(provider.max_output_tokens);
     setPullModel(provider.model);
     setPullOperation(null);
+    if (provider.kind !== "ollama") return;
+    // A download goes on when Settings closes. Show it again, with its Cancel.
+    const generation = formGeneration.current;
+    void backend
+      .operations(provider.id)
+      .then((list) => {
+        const running = list.find((item) => RUNNING.includes(item.status));
+        if (running && generation === formGeneration.current) {
+          setPullOperation(running);
+          setPullModel(running.target);
+        }
+      })
+      .catch(() => undefined);
   }
 
-  async function save() {
+  /** Save the form as it is; the saved profile, or null when it was refused. */
+  async function saveForm(): Promise<ProviderProfile | null> {
     const key = editing ?? "new";
-    setStatus((value) => ({ ...value, [key]: "Saving…" }));
+    setBusy(key);
+    note(key, "Saving…");
     try {
       const common = {
         name,
@@ -188,37 +193,54 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
         editing && editing !== "new"
           ? await backend.updateProvider(editing, common)
           : await backend.createProvider({ ...common, kind });
-      setStatus((value) => ({
-        ...value,
-        [saved.id]: "Saved. Use Test when you want to verify the connection.",
-      }));
-      setEditing(null);
       setApiKey("");
       await refresh();
       if (bootstrap.settings.selected_provider_id === saved.id) onRuntimeChange();
+      return saved;
     } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [key]: error instanceof Error ? error.message : String(error),
-      }));
+      note(key, errorText(error), true);
+      return null;
+    } finally {
+      setBusy(null);
     }
   }
 
+  async function save(andTest: boolean) {
+    const saved = await saveForm();
+    if (!saved) return;
+    setEditing(null);
+    note(saved.id, "Saved. Press Test to check that it answers before you use it.");
+    // The first model is the one to use: there is no other to choose.
+    if (!bootstrap.settings.selected_provider_id && saved.enabled && saved.model.trim()) {
+      await onSelect(saved.id);
+    }
+    if (andTest) await test(saved);
+  }
+
+  /** Look up the models. A new profile is saved first: that is what is asked. */
+  async function discoverFromForm() {
+    if (!editing) return;
+    if (editing !== "new") {
+      await discover(editing);
+      return;
+    }
+    const saved = await saveForm();
+    if (!saved) return;
+    setEditing(saved.id);
+    await discover(saved.id);
+  }
+
   async function test(provider: ProviderProfile) {
-    setStatus((value) => ({ ...value, [provider.id]: "Testing connection…" }));
+    setBusy(provider.id);
+    note(provider.id, "Testing connection…");
     try {
       const result = await backend.testProvider(provider.id);
-      const hint = result.ok ? "" : testFailureHint(result.code);
-      setStatus((value) => ({
-        ...value,
-        [provider.id]: hint ? `${result.message} ${hint}` : result.message,
-      }));
+      const hint = result.ok ? "" : providerHint(result.code);
+      note(provider.id, hint ? `${result.message} ${hint}` : result.message, !result.ok);
     } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [provider.id]: error instanceof Error ? error.message : String(error),
-      }));
+      note(provider.id, errorText(error), true);
     } finally {
+      setBusy(null);
       // Awaited without a catch, a failing refresh threw out of `finally` --
       // replacing the test result the user had just asked for with an unhandled
       // rejection. The stale list is the lesser problem, so it is kept.
@@ -233,14 +255,12 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   async function discover(providerId: string) {
     const stored = bootstrap.providers.find((item) => item.id === providerId);
     if (editing === providerId && stored && url !== stored.base_url) {
-      setStatus((value) => ({
-        ...value,
-        [providerId]: "Save the endpoint before discovering models.",
-      }));
+      note(providerId, "Save the new address first, then look for its models.", true);
       return;
     }
     const generation = formGeneration.current;
-    setStatus((value) => ({ ...value, [providerId]: "Discovering models…" }));
+    setBusy(providerId);
+    note(providerId, "Looking for models…");
     try {
       const found = await backend.models(providerId);
       if (generation === formGeneration.current) {
@@ -248,18 +268,24 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
         setModelMetadata(found);
         const selected = found.find((item) => item.id === model);
         if (selected) applyMetadata(selected, true);
+        else if (!model.trim() && found[0]) {
+          // Nothing chosen yet: start from one that is there.
+          setModel(found[0].id);
+          applyMetadata(found[0]);
+        }
       }
-      setStatus((value) => ({
-        ...value,
-        [providerId]: found.length
-          ? `Discovered ${found.length} model(s).`
-          : "No models were returned.",
-      }));
+      note(
+        providerId,
+        found.length
+          ? `Found ${found.length} model${found.length === 1 ? "" : "s"}. Choose one in Model.`
+          : kind === "ollama"
+            ? "Ollama has no models yet. Pull one below, for example qwen3:8b."
+            : "No models were returned.",
+      );
     } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [providerId]: error instanceof Error ? error.message : String(error),
-      }));
+      note(providerId, errorText(error), true);
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -274,14 +300,11 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   async function startPull(providerId: string) {
     const target = pullModel.trim();
     if (!target) return;
-    setStatus((value) => ({ ...value, [providerId]: `Starting pull for ${target}…` }));
+    note(providerId, `Starting the download of ${target}…`);
     try {
       setPullOperation(await backend.pullOllamaModel(providerId, target));
     } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [providerId]: error instanceof Error ? error.message : String(error),
-      }));
+      note(providerId, errorText(error), true);
     }
   }
 
@@ -289,19 +312,19 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     if (!pullOperation) return;
     try {
       setPullOperation(await backend.cancelOperation(pullOperation.id));
+      note(pullOperation.provider_id, "The download was cancelled.");
     } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [pullOperation.provider_id]: error instanceof Error ? error.message : String(error),
-      }));
+      note(pullOperation.provider_id, errorText(error), true);
     }
   }
 
   async function remove(provider: ProviderProfile) {
     if (
       !(await confirm({
-        title: `Remove the provider profile “${provider.name}”?`,
-        body: "Its stored credential reference is deleted with it. Tasks and sessions that used it stay readable and can be rebound to another provider.",
+        title: `Remove “${provider.name}”?`,
+        body: provider.api_key_configured
+          ? "Its API key is deleted with it. Tasks and sessions that used it stay, and can carry on with another model."
+          : "Tasks and sessions that used it stay, and can carry on with another model.",
         confirmLabel: "Remove",
         tone: "danger",
       }))
@@ -311,12 +334,10 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     try {
       await backend.deleteProvider(provider.id);
       await refresh();
+      if (editing === provider.id) setEditing(null);
       if (bootstrap.settings.selected_provider_id === provider.id) onRuntimeChange();
     } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [provider.id]: error instanceof Error ? error.message : String(error),
-      }));
+      note(provider.id, errorText(error), true);
     }
   }
 
@@ -324,14 +345,10 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     editing && editing !== "new"
       ? bootstrap.providers.find((provider) => provider.id === editing)?.api_key_configured
       : false;
+  const working = busy !== null && busy === editing;
+  const pulling = Boolean(pullOperation && RUNNING.includes(pullOperation.status));
   const valid =
     name.trim() &&
-    Number.isInteger(contextWindow) &&
-    contextWindow >= 1024 &&
-    contextWindow <= 10_000_000 &&
-    Number.isInteger(maxOutputTokens) &&
-    maxOutputTokens >= 1 &&
-    maxOutputTokens <= 1_000_000 &&
     (!reasoning?.thinking_budget ||
       (reasoning.thinking_budget >= 1024 && reasoning.thinking_budget < maxOutputTokens)) &&
     (!providerNeedsApiKey(kind) || storedKey || apiKey.trim());
@@ -339,15 +356,16 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   return (
     <div className="settings-stack">
       <div className="safety-callout">
-        <strong>Model providers</strong>
+        <strong>Where the model runs</strong>
         <p>
-          Run a model on this computer with Ollama, or use OpenRouter with an API key. Save
-          configuration independently from connection testing; API keys are stored by the operating
-          system.
+          On this computer with Ollama, or in the cloud with OpenRouter and an API key. Test a model
+          once before you use it. Keys are kept in your computer&apos;s own credential store, never
+          in Flow&apos;s files.
         </p>
       </div>
       {bootstrap.providers.map((provider) => {
         const selected = bootstrap.settings.selected_provider_id === provider.id;
+        const said = status[provider.id];
         return (
           <article className={`settings-card ${selected ? "selected" : ""}`} key={provider.id}>
             <div className="settings-card-main">
@@ -365,7 +383,9 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             </div>
 
             <div className="settings-card-meta">
-              <span className={`health-pill ${provider.last_health}`}>{provider.last_health}</span>
+              <span className={`health-pill ${provider.last_health}`}>
+                {HEALTH_LABEL[provider.last_health]}
+              </span>
               <span>
                 {provider.api_key_configured
                   ? "Key stored"
@@ -373,6 +393,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                     ? "No key"
                     : "Runs on this computer"}
               </span>
+              {!provider.enabled && <span>Switched off</span>}
             </div>
 
             <div className="card-actions">
@@ -388,16 +409,21 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   Use
                 </button>
               )}
-              <button onClick={() => void test(provider)}>Test</button>
+              <button disabled={busy === provider.id} onClick={() => void test(provider)}>
+                Test
+              </button>
               <button onClick={() => beginEdit(provider)}>Edit</button>
               <button className="danger-link" onClick={() => void remove(provider)}>
                 Remove
               </button>
             </div>
 
-            {(status[provider.id] || provider.last_error) && (
-              <p className={`inline-status ${provider.last_health === "unhealthy" ? "error" : ""}`}>
-                {status[provider.id] || provider.last_error}
+            {(said || provider.last_error) && (
+              <p
+                className={`inline-status ${(said ? said.bad : provider.last_health === "unhealthy") ? "error" : ""}`}
+                role="status"
+              >
+                {said?.text || provider.last_error}
               </p>
             )}
           </article>
@@ -405,8 +431,15 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
       })}
 
       {editing && (
-        <article className="settings-card form-card">
-          <h3>{editing === "new" ? "Add provider" : "Edit provider"}</h3>
+        <form
+          key={opened}
+          className="settings-card form-card"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (valid && !working) void save(Boolean(model.trim()));
+          }}
+        >
+          <h3>{editing === "new" ? "Add a model provider" : `Edit ${name || "provider"}`}</h3>
           {editing === "new" && (
             <label className="setting-row">
               <span>Provider</span>
@@ -425,7 +458,12 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
 
           <label className="setting-row">
             <span>Name</span>
-            <input value={name} onChange={(event) => setName(event.target.value)} />
+            <input
+              ref={focusFirst}
+              value={name}
+              maxLength={100}
+              onChange={(event) => setName(event.target.value)}
+            />
           </label>
 
           {kind !== "openrouter" && (
@@ -451,6 +489,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
               <input
                 className="mono"
                 list="provider-model-options"
+                placeholder={kind === "ollama" ? "Discover finds what is installed" : undefined}
                 value={model}
                 onChange={(event) => {
                   formGeneration.current += 1;
@@ -458,9 +497,14 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   applyMetadata(modelMetadata.find((item) => item.id === event.target.value));
                 }}
               />
-              {editing !== "new" && (
-                <button onClick={() => void discover(editing)}>Discover</button>
-              )}
+              <button
+                type="button"
+                disabled={working || (editing === "new" && !valid)}
+                title={editing === "new" ? "Saves this profile, then lists its models" : undefined}
+                onClick={() => void discoverFromForm()}
+              >
+                Discover
+              </button>
             </span>
             <datalist id="provider-model-options">
               {models.map((item) => (
@@ -469,28 +513,20 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             </datalist>
           </label>
 
-          <label className="setting-row">
-            <span>Context window</span>
-            <input
-              type="number"
-              min={1024}
-              max={10_000_000}
-              step={1}
-              value={contextWindow}
-              onChange={(event) => setContextWindow(Number(event.target.value))}
-            />
-          </label>
-          <label className="setting-row">
-            <span>Maximum output tokens</span>
-            <input
-              type="number"
-              min={1}
-              max={1_000_000}
-              step={1}
-              value={maxOutputTokens}
-              onChange={(event) => setMaxOutputTokens(Number(event.target.value))}
-            />
-          </label>
+          <NumberRow
+            label="Context window (tokens)"
+            value={contextWindow}
+            min={1024}
+            max={10_000_000}
+            onChange={setContextWindow}
+          />
+          <NumberRow
+            label="Maximum output tokens"
+            value={maxOutputTokens}
+            min={1}
+            max={1_000_000}
+            onChange={setMaxOutputTokens}
+          />
           <ModelControls
             capabilities={capabilities}
             onCapabilities={setCapabilities}
@@ -510,13 +546,20 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   placeholder="qwen3:8b"
                 />
                 <button
-                  disabled={!pullModel.trim() || pullOperation?.status === "running"}
+                  type="button"
+                  disabled={!pullModel.trim() || pulling}
                   onClick={() => void startPull(editing)}
                 >
                   Pull
                 </button>
-                {pullOperation && ["queued", "running"].includes(pullOperation.status) && (
-                  <button onClick={() => void cancelPull()}>Cancel</button>
+                {pulling && (
+                  <button
+                    type="button"
+                    aria-label="Cancel the download"
+                    onClick={() => void cancelPull()}
+                  >
+                    Cancel
+                  </button>
                 )}
               </span>
             </label>
@@ -528,6 +571,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
               <input
                 type="password"
                 autoComplete="new-password"
+                placeholder={storedKey ? "Stored. Type a new key to replace it." : undefined}
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
               />
@@ -545,6 +589,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
 
           <div className="button-row">
             <button
+              type="button"
               className="quiet-action"
               onClick={() => {
                 setEditing(null);
@@ -553,13 +598,29 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             >
               Cancel
             </button>
-            <button className="primary-action" disabled={!valid} onClick={() => void save()}>
+            <button
+              type="button"
+              className="secondary-action"
+              disabled={!valid || working}
+              onClick={() => void save(false)}
+            >
               Save provider
+            </button>
+            <button
+              type="submit"
+              className="primary-action"
+              disabled={!valid || !model.trim() || working}
+            >
+              Save and test
             </button>
           </div>
 
-          {status[editing] && <p className="inline-status error">{status[editing]}</p>}
-        </article>
+          {status[editing]?.text && (
+            <p className={`inline-status ${status[editing].bad ? "error" : ""}`} role="status">
+              {status[editing].text}
+            </p>
+          )}
+        </form>
       )}
       {!editing && (
         <button className="add-card" onClick={beginAdd}>

@@ -67,7 +67,8 @@ export function LocalModelSection({ draft, setDraft }: DraftProps) {
       />
       <p className="settings-hint">
         Thinking makes a local model reason before it answers, which on a CPU is most of the wait.
-        With this off, the Think button beside the message box turns it on for one task or session.
+        With this off, Thinking in the ＋ menu of the message box turns it on for one task or
+        session.
       </p>
     </div>
   );

@@ -325,6 +325,47 @@ describe("GraphPanel", () => {
     );
   });
 
+  // Every file the agent wrote covered the map with its loading sketch.
+  it("keeps the map on screen while it refreshes, and if that fails", async () => {
+    vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
+    render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /^Files \(/ });
+    expect(screen.queryByText("Loading the map…")).toBeNull();
+    let fail!: (error: Error) => void;
+    vi.mocked(backend.codeGraphView).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    const calls = vi.mocked(backend.codeGraphView).mock.calls.length;
+
+    act(() => useCodeGraphLive.getState().updated(["app/core.py"], 7));
+    await waitFor(
+      () => expect(vi.mocked(backend.codeGraphView).mock.calls.length).toBeGreaterThan(calls),
+      { timeout: 3_000 },
+    );
+    expect(screen.queryByText("Loading the map…")).toBeNull();
+
+    await act(async () => fail(new Error("graph is rebuilding")));
+    expect(screen.queryByText("graph is rebuilding")).toBeNull();
+    expect(screen.getByRole("list", { name: /^Files \(/ })).toBeInTheDocument();
+  });
+
+  it("never shows one node's details under another's name", async () => {
+    vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
+    render(<GraphPanel workspaceId="ws-1" />);
+    const list = await screen.findByRole("list", { name: /^Files \(/ });
+    fireEvent.click(within(list).getAllByRole("button")[0]);
+    const first = await screen.findByRole("region", { name: "Details for core.py" });
+    // The next node's details never arrive.
+    vi.mocked(backend.codeGraphNode).mockReturnValue(new Promise(() => undefined));
+
+    fireEvent.click(await within(first).findByRole("button", { name: "main.py" }));
+
+    const second = await screen.findByRole("region", { name: "Details for main.py" });
+    expect(within(second).queryByText("test_core.py")).toBeNull();
+  });
+
   it("rebuilds on request", async () => {
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     vi.mocked(backend.rebuildCodeGraph).mockResolvedValue({ ...ready, state: "building" });

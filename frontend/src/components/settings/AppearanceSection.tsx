@@ -1,5 +1,10 @@
 import { Check } from "lucide-react";
-import { configuredShortcut, SHORTCUT_DEFINITIONS, type ShortcutAction } from "../../lib/shortcuts";
+import {
+  configuredShortcut,
+  shortcutError,
+  SHORTCUT_DEFINITIONS,
+  type ShortcutAction,
+} from "../../lib/shortcuts";
 import { THEME_ACCENTS, THEME_FAMILIES, useTheme } from "../../store/theme";
 import type { AppSettings } from "../../api/types";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
@@ -113,11 +118,12 @@ export function AppearanceSection({
             label="Theme"
             value={draft.appearance.theme}
             options={["system", "light", "dark"]}
+            labels={{ system: "Same as the computer", light: "Light", dark: "Dark" }}
             onChange={(theme) => patch({ theme: theme as AppSettings["appearance"]["theme"] })}
           />
           <ThemePalettePicker draft={draft} setDraft={setDraft} />
           <NumberRow
-            label="Interface scale"
+            label="Interface scale (1 is normal)"
             value={draft.appearance.font_scale}
             min={0.75}
             max={2}
@@ -138,7 +144,12 @@ export function AppearanceSection({
               <strong>Keyboard shortcuts</strong>
               <p>Use Mod for Ctrl on Windows/Linux and Command on macOS.</p>
             </div>
-            <button type="button" onClick={() => setDraft({ ...draft, keyboard_shortcuts: {} })}>
+            <button
+              type="button"
+              className="quiet-action"
+              disabled={!Object.keys(draft.keyboard_shortcuts).length}
+              onClick={() => setDraft({ ...draft, keyboard_shortcuts: {} })}
+            >
               Reset defaults
             </button>
           </div>
@@ -148,6 +159,11 @@ export function AppearanceSection({
               label={item.label}
               value={configuredShortcut(draft.keyboard_shortcuts, item.action)}
               onChange={(value) => setShortcut(item.action, value)}
+              // Held until it is a combination nothing else uses: every key
+              // press on the way to one is not.
+              check={(value) =>
+                shortcutError({ ...draft.keyboard_shortcuts, [item.action]: value })
+              }
               mono
             />
           ))}

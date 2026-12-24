@@ -20,17 +20,23 @@
  * of the whole shell rather than a sharp regression pin on the handler.
  */
 import { act, fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryNavigationProvider, useLocation } from "../app/navigation";
-import { backend } from "../api/client";
+import { ApiError, backend } from "../api/client";
 import type { AppSettings, Bootstrap } from "../api/types";
+import { lastModeSession, rememberModeSession, type AppMode } from "../lib/modeMemory";
 import { useApp } from "../store/app";
+import { useConversationModel } from "../store/conversationModel";
 import { useSession } from "../store/session";
+import { useToasts } from "../store/toasts";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { Workbench } from "./Workbench";
 
 vi.mock("./ArtifactPanel", () => ({ ArtifactPanel: () => <div /> }));
-vi.mock("./Conversation", () => ({ Conversation: () => <div /> }));
+vi.mock("./Conversation", () => ({
+  Conversation: ({ approval }: { approval?: ReactNode }) => <div>{approval}</div>,
+}));
 vi.mock("./RuntimePanel", () => ({ RuntimePanel: () => <div /> }));
 // Not a display stub: the sidebar is where the workbench's own wiring is
 // observable, so the stub exposes the props it is handed.
@@ -64,9 +70,44 @@ vi.mock("./SessionSidebar", () => ({
     </div>
   ),
 }));
-vi.mock("./TopBar", () => ({ TopBar: () => <div />, PermissionPicker: () => <div /> }));
+vi.mock("./TopBar", () => ({
+  TopBar: () => <div />,
+  PermissionPicker: ({
+    permission,
+    onChange,
+    disabled,
+  }: {
+    permission: string;
+    onChange: (mode: string) => void;
+    disabled?: boolean;
+  }) => (
+    <button disabled={disabled} onClick={() => onChange("strict")}>
+      stub permission {permission}
+    </button>
+  ),
+}));
 vi.mock("./CommandPalette", () => ({
-  CommandPalette: ({ open }: { open: boolean }) => (open ? <div data-testid="palette" /> : null),
+  CommandPalette: ({
+    open,
+    panels,
+    onToggleRuntime,
+    onSelectWorkspace,
+    selectedWorkspaceId,
+  }: {
+    open: boolean;
+    panels?: readonly string[];
+    onToggleRuntime?: () => void;
+    onSelectWorkspace: (id: string) => void;
+    selectedWorkspaceId: string | null;
+  }) =>
+    open ? (
+      <div data-testid="palette">
+        <span data-testid="palette-panels">{panels?.join(" ")}</span>
+        <span data-testid="palette-terminal">{String(Boolean(onToggleRuntime))}</span>
+        <span data-testid="palette-folder">{selectedWorkspaceId ?? "none"}</span>
+        <button onClick={() => onSelectWorkspace("w2")}>stub folder</button>
+      </div>
+    ) : null,
 }));
 
 const settings = {
@@ -207,6 +248,28 @@ describe("Workbench keyboard shortcuts", () => {
     renderWorkbench();
     fireEvent.keyDown(window, { key: "n", ctrlKey: true });
     expect(startConversation).toHaveBeenCalledWith("coding");
+  });
+
+  it("stops the run on Esc from the message box, never from another field", () => {
+    renderWorkbench();
+    const stop = vi.fn();
+    act(() => useSession.setState({ busy: true, stop }));
+    const page = document.body.appendChild(document.createElement("div"));
+    page.innerHTML =
+      '<input id="rename" /><div contenteditable="true" id="editor"></div>' +
+      '<div class="composer"><textarea id="message"></textarea></div>';
+    const press = (id: string) => fireEvent.keyDown(page.querySelector(id)!, { key: "Escape" });
+
+    // Cancelling a file's rename, or leaving a search, ended the agent's run.
+    press("#rename");
+    press("#editor");
+    expect(stop).not.toHaveBeenCalled();
+
+    press("#message");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(stop).toHaveBeenCalledTimes(2);
+    page.remove();
+    act(() => useSession.setState({ busy: false }));
   });
 
   it("still opens the command palette on Ctrl K", () => {
@@ -485,5 +548,166 @@ describe("Workbench side panel", () => {
     );
 
     expect(useApp.getState().artifactOpen).toBe(false);
+  });
+});
+
+/** Where the workbench is, and which task it was asked for, as App.tsx would. */
+function Routed({ value = bootstrap }: { value?: Bootstrap }) {
+  const location = useLocation();
+  const [, mode, id] = location.pathname.split("/");
+  return (
+    <>
+      <output data-testid="path">{`${location.pathname}${location.search}`}</output>
+      <Workbench
+        bootstrap={value}
+        mode={mode as AppMode}
+        requestedSessionId={id === "new" ? null : id}
+        draft={id === "new"}
+        onOpenSettings={onOpenSettings}
+        settingsSection={null}
+      />
+    </>
+  );
+}
+
+function renderRouted(path: string, value?: Bootstrap) {
+  return renderBare(
+    <MemoryNavigationProvider initialPath={path}>
+      <ConfirmProvider>
+        <Routed value={value} />
+      </ConfirmProvider>
+    </MemoryNavigationProvider>,
+  );
+}
+
+describe("Workbench: which task an address opens", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    startConversation.mockReset();
+    onOpenSettings.mockReset();
+    useToasts.setState({ toasts: [] });
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useConversationModel.setState({ pendingPermission: null });
+    useSession.setState({
+      connect: vi.fn(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      mode: "work",
+      sessionId: null,
+      connected: false,
+      busy: false,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    vi.spyOn(backend, "session").mockResolvedValue({ id: "x" } as never);
+  });
+
+  it("says a deleted task is gone, forgets it, and opens a new one", async () => {
+    // It opened an empty new task under the old address, without a word.
+    rememberModeSession("work", "gone");
+    vi.spyOn(backend, "session").mockRejectedValue(
+      new ApiError("No such session", 404, "session_not_found", null, null),
+    );
+    renderRouted("/work/gone");
+
+    await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent(/^\/work\/new$/));
+    expect(useToasts.getState().toasts.map((item) => item.title)).toEqual([
+      "That task is no longer here",
+    ]);
+    expect(lastModeSession("work")).toBeNull();
+  });
+
+  it("stays put when the task could not be read for another reason", async () => {
+    rememberModeSession("work", "here");
+    vi.spyOn(backend, "session").mockRejectedValue(new ApiError("Busy", 503, null, null, null));
+    renderRouted("/work/here");
+
+    await waitFor(() => expect(backend.session).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.getByTestId("path")).toHaveTextContent("/work/here");
+    expect(lastModeSession("work")).toBe("here");
+  });
+
+  it("opens a Work task in Work, whatever the address says", async () => {
+    vi.spyOn(backend, "session").mockResolvedValue({ id: "t1", mode: "chat" } as never);
+    useSession.setState({ sessionId: "t1" });
+    renderRouted("/coding/t1");
+
+    await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent(/^\/work\/t1$/));
+    // Remembered as Code's, Ctrl+2 would come back here instead of to Code.
+    expect(lastModeSession("coding")).toBeNull();
+    expect(lastModeSession("work")).toBe("t1");
+  });
+
+  it("sets how the agent may act before the first message", async () => {
+    const updateSession = vi.spyOn(backend, "updateSession");
+    useSession.setState({ mode: "coding" });
+    renderRouted("/coding/new");
+
+    fireEvent.click(screen.getByText("stub permission supervised"));
+
+    expect(await screen.findByText("stub permission strict")).toBeInTheDocument();
+    expect(useConversationModel.getState().pendingPermission).toBe("strict");
+    expect(updateSession).not.toHaveBeenCalled();
+  });
+
+  it("does not change how the agent may act while it works", () => {
+    useSession.setState({ mode: "coding", busy: true });
+    renderRouted("/coding/new");
+
+    expect(screen.getByText("stub permission supervised")).toBeDisabled();
+  });
+
+  it("tells the palette what the side panel has here", () => {
+    const folder = { id: "w1", name: "repo", path: "C:/repo" };
+    const value = {
+      ...bootstrap,
+      settings: { ...settings, selected_workspace_id: "w1" },
+      workspaces: [folder],
+    } as unknown as Bootstrap;
+    const { unmount } = renderRouted("/work/new", value);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByTestId("palette-panels")).toHaveTextContent(/^plan output library$/);
+    expect(screen.getByTestId("palette-terminal")).toHaveTextContent("false");
+    // No folder is open in Work, so choosing the default one opens Code there.
+    expect(screen.getByTestId("palette-folder")).toHaveTextContent("none");
+    unmount();
+
+    useSession.setState({ mode: "coding" });
+    renderRouted("/coding/new", value);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByTestId("palette-panels")).toHaveTextContent(
+      /^plan output library files graph$/,
+    );
+    expect(screen.getByTestId("palette-terminal")).toHaveTextContent("true");
+    expect(screen.getByTestId("palette-folder")).toHaveTextContent("w1");
+  });
+
+  it("opens a Code session in a folder chosen from Work, and moves nothing", async () => {
+    useApp.setState({ bootstrap, refresh: vi.fn(async () => undefined) });
+    vi.spyOn(backend, "settings").mockResolvedValue({
+      ...settings,
+      default_permission_mode: "auto_edit",
+    });
+    const saveSettings = vi.spyOn(backend, "saveSettings").mockResolvedValue(settings);
+    const updateSession = vi.spyOn(backend, "updateSession").mockResolvedValue({} as never);
+    vi.spyOn(backend, "session").mockResolvedValue({ id: "t1", mode: "work" } as never);
+    useSession.setState({ sessionId: "t1" });
+    renderRouted("/work/t1");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.click(screen.getByText("stub folder"));
+
+    await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent(/^\/coding\/new$/));
+    expect(saveSettings).toHaveBeenCalledWith(
+      // Changed elsewhere since this copy was read, and kept.
+      expect.objectContaining({
+        selected_workspace_id: "w2",
+        default_permission_mode: "auto_edit",
+      }),
+    );
+    expect(updateSession).not.toHaveBeenCalled();
   });
 });

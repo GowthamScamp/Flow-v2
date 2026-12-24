@@ -111,12 +111,12 @@ describe("PermissionPicker", () => {
     expect(screen.getByLabelText("How the agent may act")).toHaveValue("full");
   });
 
-  it("shows a new session's starting mode read only, and says when it can change", () => {
+  it("is read only while a run goes on, and says when it can change", () => {
     render(<PermissionPicker permission="supervised" onChange={vi.fn()} disabled />);
     const picker = screen.getByLabelText("How the agent may act");
 
     expect(picker).toBeDisabled();
     expect(picker).toHaveValue("supervised");
-    expect(picker).toHaveAttribute("title", expect.stringContaining("after the first message"));
+    expect(picker).toHaveAttribute("title", expect.stringContaining("when this run ends"));
   });
 });

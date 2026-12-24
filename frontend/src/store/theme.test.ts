@@ -35,14 +35,15 @@ describe("theme families", () => {
   });
 
   it("offers exactly the families the stylesheet defines", () => {
-    expect(THEME_FAMILIES.map((item) => item.id)).toEqual([
-      "flow",
-      "classic",
-      "aurora",
-      "forest",
-      "sand",
-      "mono",
-    ]);
+    const families = THEME_FAMILIES.map((item) => item.id);
+    expect(families).toEqual(["flow", "classic", "aurora", "forest", "sand", "mono"]);
+    // Read from the stylesheet itself: a family offered without a block there
+    // looks like the one before it, and one with a block but no entry is lost.
+    const css = readFileSync(join(process.cwd(), "src", "styles", "themes.css"), "utf8");
+    const declared = [...css.matchAll(/^\[data-theme-family="(\w+)"\] \{/gm)].map(
+      (match) => match[1],
+    );
+    expect([...declared].sort()).toEqual([...families].sort());
   });
 });
 

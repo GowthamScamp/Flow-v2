@@ -126,6 +126,27 @@ export function UsageSection({ draft, setDraft }: DraftProps) {
 
 const RESEARCH_MODE: Record<string, string> = { standard: "Standard", deep: "Deep" };
 
+/** A run's stages (backend/app/research/presets.py), as what they do. */
+const STAGE: Record<string, string> = {
+  route: "Understanding the question",
+  plan: "Planning",
+  search: "Searching",
+  gate: "Choosing sources",
+  triage: "Choosing sources",
+  lanes: "Reading sources",
+  read: "Reading sources",
+  evidence: "Reading sources",
+  reflect: "Finding gaps",
+  wave2: "Searching again",
+  write: "Writing",
+  verify: "Checking citations",
+  deliver: "Finishing",
+};
+
+function stages(names: readonly string[]): string {
+  return [...new Set(names.map((name) => STAGE[name] ?? name))].join(", ") || "—";
+}
+
 function seconds(value: number): string {
   return `${Math.round(value)} s`;
 }
@@ -208,7 +229,7 @@ function ResearchRuns() {
                   </td>
                   <td>{run.sources}</td>
                   <td>{run.credits}</td>
-                  <td>{run.deadlines.length ? run.deadlines.join(", ") : "—"}</td>
+                  <td>{stages(run.deadlines)}</td>
                 </tr>
               ))}
             </tbody>

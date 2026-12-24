@@ -1,7 +1,12 @@
 # frontend/src/components/settings
 
-The sections of Settings. `../SettingsView.tsx` lays them out, and `../settingsSections.ts`
-lists their routes.
+The sections of Settings. `../SettingsView.tsx` lays them out and saves them, and
+`../settingsSections.ts` lists their routes.
+
+Every section edits the one draft `SettingsView` holds, and each change saves by itself. The
+settings are saved whole, so an edit is always replayed onto the newest copy
+(`../../lib/mergeSettings.ts`) rather than sent from an old one. A value the backend would refuse is
+held in its row and says why, so it cannot stop the other settings from saving.
 
 | File                                       | Section                                                                 |
 | ------------------------------------------ | ----------------------------------------------------------------------- |
@@ -18,4 +23,4 @@ lists their routes.
 | `DesktopSection.tsx`                       | Desktop behaviour and diagnostics                                       |
 | `AuditSection.tsx`                         | The audit log, one readable line per record                             |
 | `AboutSection.tsx`                         | Version, copyright, the licence agreement and third-party notices       |
-| `rows.tsx`                                 | The shared row controls every section uses                              |
+| `rows.tsx`                                 | The shared row controls: they hold back what cannot be saved            |

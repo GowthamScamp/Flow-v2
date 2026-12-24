@@ -20,6 +20,8 @@ export const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
  */
 const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 15_000;
+/** While Flow is minimised and something runs: often enough to say it needs you. */
+const HIDDEN_POLL_MS = 10_000;
 
 interface RunsState {
   runs: RunRecord[];
@@ -32,7 +34,8 @@ interface RunsState {
   patchRun: (runId: string, patch: Partial<RunRecord>) => void;
 }
 
-type TransitionListener = (run: RunRecord, previousStatus: string) => void;
+/** `previousStatus` is null for a run that began since the last look. */
+type TransitionListener = (run: RunRecord, previousStatus: string | null) => void;
 
 let subscribers = 0;
 let fastSubscribers = 0;
@@ -69,7 +72,10 @@ async function tick(): Promise<void> {
         const was = before.get(run.id);
         if (was === run.status) continue;
         changed = true;
-        if (was) for (const listener of transitionListeners) listener(run, was);
+        // A run already finished when first seen is history (an import, an
+        // undone delete), not news. One already waiting on you is news.
+        if (was === undefined && run.status !== "awaiting_approval") continue;
+        for (const listener of transitionListeners) listener(run, was ?? null);
       }
     }
     previous = new Map(rows.map((run) => [run.id, run.status]));
@@ -90,22 +96,30 @@ async function tick(): Promise<void> {
   if (subscribers > 0) schedule(nextDelay());
 }
 
+function anyActive(): boolean {
+  return useRuns.getState().runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status));
+}
+
 function nextDelay(): number {
-  const busy = useRuns.getState().runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status));
-  return busy || fastSubscribers > 0 ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+  return anyActive() || fastSubscribers > 0 ? ACTIVE_POLL_MS : IDLE_POLL_MS;
 }
 
 function schedule(delay: number): void {
   window.clearTimeout(timer);
-  // A hidden window has no badge to keep fresh and no notification anyone can
-  // read, so polling stops entirely until it is visible again.
-  if (subscribers === 0 || document.hidden) return;
+  if (subscribers === 0) return;
+  if (document.hidden) {
+    // A hidden window has no badge to keep fresh, so polling stops until it is
+    // visible again -- unless something is running and the desktop app can
+    // still say, from the background, that it needs you or is done.
+    if (!window.flowDesktop || !anyActive()) return;
+    delay = Math.max(delay, HIDDEN_POLL_MS);
+  }
   timer = window.setTimeout(() => void tick(), delay);
 }
 
+/** Hidden or visible again: `schedule` decides what each means. */
 function onVisibility(): void {
-  if (document.hidden) window.clearTimeout(timer);
-  else schedule(0);
+  schedule(0);
 }
 
 /** Keeps the shared poller running while mounted. `fast` asks for the quick cadence. */

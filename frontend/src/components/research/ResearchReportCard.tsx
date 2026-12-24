@@ -81,7 +81,11 @@ export function ResearchReportCard({ answerId }: { answerId: string }) {
         <span className="report-card-meta">{reportSummary(report)}</span>
       </div>
       <div className="report-card-actions">
-        <button type="button" className="report-card-open" onClick={() => openReport(report.id)}>
+        <button
+          type="button"
+          className="secondary-action report-card-open"
+          onClick={() => openReport(report.id)}
+        >
           Open
         </button>
         <div className="report-card-downloads" role="group" aria-label="Download the report">

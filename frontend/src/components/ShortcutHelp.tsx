@@ -11,6 +11,8 @@ function fixedShortcuts(): { label: string; keys: string }[] {
     { label: "Keyboard shortcuts (this list)", keys: `${mod} /` },
     { label: "Send the message", keys: "Enter" },
     { label: "New line in the message", keys: "Shift Enter" },
+    { label: "Queue the message to run next, while a reply is in progress", keys: "Alt Enter" },
+    { label: "Switch to Work, or to Code", keys: `${mod} 1, ${mod} 2` },
     { label: "Stop the reply in progress", keys: "Esc" },
     { label: "Edit your last message (empty composer)", keys: "↑" },
     { label: "Copy the last response", keys: `${mod} Shift C` },

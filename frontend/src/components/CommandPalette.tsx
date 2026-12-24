@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Command } from "cmdk";
+import { Command, defaultFilter } from "cmdk";
 import {
   Braces,
   Briefcase,
@@ -18,6 +18,7 @@ import {
   Microscope,
   Network,
   PanelRight,
+  PenSquare,
   Search,
   Settings,
   ShieldCheck,
@@ -25,18 +26,43 @@ import {
   TerminalSquare,
   type LucideIcon,
 } from "lucide-react";
-import type { Bootstrap, SessionSummary } from "../api/types";
+import type { Bootstrap, SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { formatShortcut, type ShortcutAction } from "../lib/shortcuts";
 import { modeRoute, sessionRoute, type AppMode, type StartKind } from "../lib/modeMemory";
 import { modeBadgeClass } from "./ProjectList";
 import { useReturnFocus } from "../lib/returnFocus";
-import { plural } from "../lib/time";
+import { formatRelative, plural } from "../lib/time";
+import { SETTINGS_SECTIONS } from "./settingsSections";
 import type { ArtifactTab } from "../store/app";
 import { useActivityToggle } from "../store/activity";
 import { useSession } from "../store/session";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
+
+/** What each view of the side panel is called here, in the panel's own order. */
+const PANEL_ACTIONS: Record<ArtifactTab, { label: string; icon: LucideIcon }> = {
+  plan: { label: "Show the steps", icon: ListChecks },
+  output: { label: "Show what ran", icon: TerminalSquare },
+  report: { label: "Open the research report", icon: Microscope },
+  sources: { label: "Open research sources", icon: FlaskConical },
+  canvas: { label: "Open the canvas", icon: PenSquare },
+  library: { label: "Show what is in use", icon: Layers },
+  changes: { label: "Review changed files", icon: FileCode2 },
+  files: { label: "Browse project files", icon: Files },
+  graph: { label: "Open the code graph", icon: Network },
+};
+
+const PANEL_ORDER = Object.keys(PANEL_ACTIONS) as ArtifactTab[];
+
+/** Letters typed before every task is searched, not only the recent ones. */
+const SEARCH_FROM = 2;
+
+/**
+ * Splits what an item is matched on from what keeps it unique: two tasks can
+ * have the same title, and cmdk lights up every item that shares a value.
+ */
+const VALUE_ID = "\u2063";
 
 interface PaletteAction {
   id: string;
@@ -63,6 +89,8 @@ interface Props {
   onShowShortcuts?: () => void;
   /** Show a panel of the right rail (opening the rail first). */
   onArtifactTab?: (tab: ArtifactTab) => void;
+  /** The views the side panel has here; a command for any other did nothing. */
+  panels?: readonly ArtifactTab[];
   /** Every task (or session) in this mode, with search and bulk delete. */
   onOpenTaskList?: () => void;
   /** Open the code map over the whole window (coding with a workspace). */
@@ -73,8 +101,9 @@ interface Props {
 }
 
 /**
- * The fast path to everything, on every screen: past conversations by name,
- * modes, workspaces, settings sections and, inside a conversation, its panels.
+ * The fast path to everything, on every screen: any past task or session by
+ * its title or what was said in it, modes, folders, every settings section and
+ * the panels this screen has.
  */
 export function CommandPalette({
   open,
@@ -88,6 +117,7 @@ export function CommandPalette({
   currentMode = "work",
   onShowShortcuts,
   onArtifactTab,
+  panels = NO_PANELS,
   onOpenTaskList,
   onOpenCodeMap,
   onToggleSidebar,
@@ -95,6 +125,9 @@ export function CommandPalette({
   onToggleRuntime,
 }: Props) {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [query, setQuery] = useState("");
+  /** What the server found, and for which text; null until it has answered. */
+  const [found, setFound] = useState<{ query: string; hits: SearchResult[] } | null>(null);
   const returnFocus = useReturnFocus();
   const sessionId = useSession((state) => state.sessionId);
 
@@ -115,6 +148,40 @@ export function CommandPalette({
       cancelled = true;
     };
   }, [open]);
+
+  // Each opening starts from an empty search.
+  useEffect(() => {
+    if (open) return;
+    setQuery("");
+    setFound(null);
+  }, [open]);
+
+  // Typing searches every task, by title and by what was said in it: the
+  // recent ones above are only the newest, so an older one could not be found.
+  const text = query.trim();
+  const searching = open && text.length >= SEARCH_FROM;
+  useEffect(() => {
+    if (!searching) {
+      setFound(null);
+      return;
+    }
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void backend
+        .searchConversations(text)
+        .then((hits) => {
+          if (current) setFound({ query: text, hits });
+        })
+        .catch(() => {
+          // The recent tasks stay, matched by title.
+          if (current) setFound(null);
+        });
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [searching, text]);
 
   // Research is a Work task that searches and cites; it starts from here too.
   const starts: { kind: StartKind; label: string; keywords: string[]; icon: LucideIcon }[] = [
@@ -150,40 +217,17 @@ export function CommandPalette({
     },
   ];
 
-  if (onArtifactTab) {
+  if (onArtifactTab && panels.length) {
     groups.push({
       heading: "Side panel",
-      actions: (
-        [
-          ["plan", "Show the steps", ListChecks],
-          ["output", "Show what ran", TerminalSquare],
-          ["library", "Show what is in use", Layers],
-          ["files", "Browse project files", Files],
-          ["changes", "Review changed files", FileCode2],
-          ["graph", "Open the code graph", Network],
-          ["sources", "Open research sources", FlaskConical],
-          ["report", "Open the research report", Microscope],
-        ] as [ArtifactTab, string, LucideIcon][]
-      ).map(([tab, label, icon]) => ({
+      actions: PANEL_ORDER.filter((tab) => panels.includes(tab)).map((tab) => ({
         id: `artifact-${tab}`,
-        label,
-        icon,
+        ...PANEL_ACTIONS[tab],
         run: () => onArtifactTab(tab),
       })),
     });
   }
 
-  const sections: [string, string][] = [
-    ["providers", "Providers & models"],
-    ["workspaces", "Workspaces"],
-    ["permissions", "Permissions & sandbox"],
-    ["research", "Search & research"],
-    ["agent", "Agent limits and pricing"],
-    ["appearance", "Appearance"],
-    ["shortcuts", "Keyboard shortcuts settings"],
-    ["privacy", "Privacy & retention"],
-    ["diagnostics", "Diagnostics"],
-  ];
   groups.push({
     heading: "Go to",
     actions: [
@@ -206,12 +250,13 @@ export function CommandPalette({
         run: () => onNavigate(modeRoute("work")),
       },
       { id: "go-code", label: "Code", icon: Braces, run: () => onNavigate(modeRoute("coding")) },
-      ...sections.map(([section, label]) => ({
-        id: `settings-${section}`,
-        label: `Settings: ${label}`,
-        keywords: ["settings", "preferences", section],
+      // Every section Settings has; the audit log keeps the entry of its own below.
+      ...SETTINGS_SECTIONS.filter((section) => section.id !== "audit").map((section) => ({
+        id: `settings-${section.id}`,
+        label: `Settings: ${section.label}`,
+        keywords: ["settings", "preferences", section.id, section.description],
         icon: Settings,
-        run: () => onNavigate(`/settings/${section}`),
+        run: () => onNavigate(`/settings/${section.id}`),
       })),
       {
         id: "audit",
@@ -285,12 +330,13 @@ export function CommandPalette({
 
   if (workspaces.length) {
     groups.splice(2, 0, {
-      heading: "Workspaces",
+      // Only Code works in one: from Work, choosing it opens a Code session there.
+      heading: "Code folders",
       actions: workspaces.map((item) => ({
         id: `workspace-${item.id}`,
         label: item.name,
         detail: item.path,
-        keywords: ["folder", "project", item.path],
+        keywords: ["folder", "workspace", "project", item.path],
         icon: FolderKanban,
         run: () => {
           if (item.id !== selectedWorkspaceId) onSelectWorkspace(item.id);
@@ -303,13 +349,30 @@ export function CommandPalette({
     .filter(
       (row) =>
         row.id !== sessionId &&
-        !row.requires_rebind &&
         // Anything the workbench can actually route to. Listing only coding
         // and research hid every Work task from the palette.
         row.mode !== "skeleton",
     )
     .slice(0, 8);
-  if (recent.length) {
+  if (found) {
+    const hits = found.hits.filter((hit) => hit.mode !== "skeleton");
+    if (hits.length) {
+      groups.splice(1, 0, {
+        heading: "Tasks and sessions",
+        actions: hits.map((hit) => ({
+          // Named by its search too: cmdk scores an item once, when it mounts.
+          id: `found-${found.query}-${hit.session_id}`,
+          label: hit.title,
+          detail: `${modeName(hit.mode)} · ${formatRelative(hit.updated_at)}`,
+          // The words may be in a message, not the title. The server has
+          // already matched them, so the palette's own filter must agree.
+          keywords: [found.query],
+          icon: MessageSquare,
+          run: () => onNavigate(sessionRoute(hit.mode, hit.session_id)),
+        })),
+      });
+    }
+  } else if (recent.length) {
     groups.splice(1, 0, {
       heading: "Recent",
       actions: recent.map((row) => ({
@@ -335,10 +398,14 @@ export function CommandPalette({
         <Dialog.Overlay className="palette-backdrop" />
         <Dialog.Content className="command-palette" aria-describedby={undefined} {...returnFocus}>
           <Dialog.Title className="sr-only">Flow command palette</Dialog.Title>
-          <Command label="Flow commands" loop>
+          <Command label="Flow commands" loop filter={matchItem}>
             <div className="palette-search">
               <Search aria-hidden size={16} />
-              <Command.Input placeholder="Search tasks, workspaces, and commands…" />
+              <Command.Input
+                value={query}
+                onValueChange={setQuery}
+                placeholder="Search tasks, folders, and commands…"
+              />
               <kbd>Esc</kbd>
             </div>
             <Command.List>
@@ -351,7 +418,7 @@ export function CommandPalette({
                       <Command.Item
                         key={action.id}
                         keywords={action.keywords}
-                        value={`${action.label} ${action.detail ?? ""} ${action.keywords?.join(" ") ?? ""}`}
+                        value={`${action.label} ${action.detail ?? ""} ${action.keywords?.join(" ") ?? ""}${VALUE_ID}${action.id}`}
                         onSelect={() => run(action)}
                       >
                         <Icon aria-hidden size={15} strokeWidth={1.8} />
@@ -371,6 +438,13 @@ export function CommandPalette({
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+const NO_PANELS: readonly ArtifactTab[] = [];
+
+/** cmdk's own matching, on everything but the part that keeps items apart. */
+function matchItem(value: string, search: string, keywords?: string[]): number {
+  return defaultFilter(value.split(VALUE_ID)[0], search, keywords);
 }
 
 /** What a task's row calls its mode: Code, Work, or Research for a Work task that researches. */

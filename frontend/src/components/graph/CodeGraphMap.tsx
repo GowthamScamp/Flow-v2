@@ -323,7 +323,10 @@ export function CodeGraphMap({
   const [hovered, setHovered] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<EdgeRef | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<EdgeRef | null>(null);
-  const [details, setDetails] = useState<CodeGraphDetails | null>(null);
+  // With the node they are about: until the next node's arrive, the last one's
+  // would be shown under its name.
+  const [found, setFound] = useState<{ id: string; details: CodeGraphDetails } | null>(null);
+  const details = found && found.id === selected ? found.details : null;
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -419,9 +422,15 @@ export function CodeGraphMap({
   // -- data -----------------------------------------------------------------
 
   const hideKey = hide.join(",");
+  const viewKey = [workspaceId, step.level, step.focus ?? "", hideKey].join("\u0000");
+  /** The view on screen. The same one again is a refresh, not a move. */
+  const shownKey = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    // A refresh after an edit happens in place: covering the map with its
+    // loading sketch made it blink on every file the agent wrote.
+    const refreshing = shownKey.current === viewKey;
+    if (!refreshing) setLoading(true);
     setError(null);
     backend
       .codeGraphView(workspaceId, {
@@ -449,10 +458,12 @@ export function CodeGraphMap({
           });
           return;
         }
+        shownKey.current = viewKey;
         setView(next);
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(errorText(cause));
+        // The map drawn a moment ago still helps; the next change tries again.
+        if (!cancelled && !refreshing) setError(errorText(cause));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -460,7 +471,7 @@ export function CodeGraphMap({
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, step.level, step.focus, hideKey, refreshKey]);
+  }, [workspaceId, step.level, step.focus, hideKey, viewKey, refreshKey]);
 
   // The graph changed on disk: refresh in place, keeping positions and selection.
   const firstVersion = useRef(liveVersion);
@@ -965,7 +976,7 @@ export function CodeGraphMap({
 
   useEffect(() => {
     if (!selected || selected.startsWith("community:")) {
-      setDetails(null);
+      setFound(null);
       setDetailsError(null);
       return;
     }
@@ -974,17 +985,18 @@ export function CodeGraphMap({
     backend
       .codeGraphNode(workspaceId, selected)
       .then((next) => {
-        if (!cancelled) setDetails(next);
+        if (!cancelled) setFound({ id: selected, details: next });
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
-        setDetails(null);
+        setFound(null);
         setDetailsError(errorText(cause));
       });
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, selected]);
+    // `refreshKey`: what uses a symbol changes when the code does.
+  }, [workspaceId, selected, refreshKey]);
 
   const jumpTo = useCallback(
     (target: GraphNodeRef) => {
@@ -1197,7 +1209,7 @@ export function CodeGraphMap({
 
   /**
    * Keys on a node in the list: arrows walk the list (each focused node is lit
-   * on the map), Enter opens it, + / - / 0 zoom and fit, / searches.
+   * on the map), Enter shows its details, + / - / 0 zoom and fit, / searches.
    */
   const onNodeKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const camera = sigmaRef.current?.getCamera();
@@ -1646,8 +1658,8 @@ export function CodeGraphMap({
               <li>Click a line between two dots to see exactly how they connect.</li>
               <li>Drag to move around, scroll or pinch to zoom.</li>
               <li>
-                In the list: arrow keys walk it and light each node on the map, Enter opens it, +
-                and − zoom, 0 fits, / searches.
+                In the list: arrow keys walk it and light each node on the map, Enter shows its
+                details, + and − zoom, 0 fits, / searches.
               </li>
               <li>Alt+Left and Alt+Right go back and forward through what you opened.</li>
             </ul>

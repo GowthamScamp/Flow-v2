@@ -19,6 +19,7 @@ export function SessionEntry({
   subtitle,
   onOpen,
   onChanged,
+  onDeleted,
   selected,
   onToggleSelected,
 }: {
@@ -26,11 +27,12 @@ export function SessionEntry({
   subtitle: React.ReactNode;
   onOpen: () => void;
   onChanged: () => void | Promise<void>;
+  onDeleted?: (ids: string[]) => void;
   /** Omit both to render a list with no selection column at all. */
   selected?: boolean;
   onToggleSelected?: () => void;
 }) {
-  const { rename, remove, error } = useSessionActions(onChanged);
+  const { rename, remove, error } = useSessionActions(onChanged, onDeleted);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const focusRename = useFocusOnMount<HTMLInputElement>();
@@ -57,6 +59,12 @@ export function SessionEntry({
             maxLength={200}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => {
+              // Left alone, Escape would stop the run behind this page.
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              setEditing(false);
+            }}
             aria-label="Title"
           />
           <button type="submit" disabled={!title.trim()} aria-label="Save title">
@@ -81,16 +89,7 @@ export function SessionEntry({
           aria-label={`Select ${session.title}`}
         />
       )}
-      <button
-        className="session-entry-open"
-        onClick={onOpen}
-        disabled={session.requires_rebind}
-        title={
-          session.requires_rebind
-            ? "This legacy session must be rebound to a provider and workspace."
-            : session.title
-        }
-      >
+      <button className="session-entry-open" onClick={onOpen} title={session.title}>
         <span className="session-entry-text">
           <strong>{session.title}</strong>
           <small>{subtitle}</small>

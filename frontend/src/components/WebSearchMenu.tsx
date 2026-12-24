@@ -1,5 +1,4 @@
 import { Globe, GlobeLock } from "lucide-react";
-import { backend } from "../api/client";
 import { webSearchChoices, webSearchMode, type WebSearchMode } from "../lib/webSearch";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
@@ -18,18 +17,17 @@ export function useWebSearchChoice(): {
   choose: (next: WebSearchMode) => Promise<void>;
 } {
   const settings = useApp((state) => state.bootstrap?.settings);
-  const refresh = useApp((state) => state.refresh);
+  const changeSettings = useApp((state) => state.changeSettings);
   const mode = useSession((state) => state.mode);
   const value = webSearchMode(settings?.research.web_search);
 
   async function choose(next: WebSearchMode) {
     if (!settings || next === value) return;
     try {
-      await backend.saveSettings({
-        ...settings,
-        research: { ...settings.research, web_search: next },
-      });
-      await refresh();
+      await changeSettings((current) => ({
+        ...current,
+        research: { ...current.research, web_search: next },
+      }));
     } catch (cause) {
       toast({
         level: "error",

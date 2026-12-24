@@ -14,7 +14,17 @@ interface FlowDesktopBridge {
   getDiagnostics: () => Promise<FlowDesktopDiagnostics>;
   exportDiagnostics: () => Promise<{ saved: boolean }>;
   applyDesktopSettings: (value: FlowDesktopPreferences) => Promise<FlowDesktopPreferences>;
-  notify: (title: string, body: string) => Promise<boolean>;
+  /**
+   * A system notification. Clicking it brings Flow forward and opens `route`,
+   * a task's own route; `attention` also flashes the taskbar button.
+   */
+  notify: (
+    title: string,
+    body: string,
+    options?: { route?: string; attention?: boolean },
+  ) => Promise<boolean>;
+  /** Called with a task's route when its notification is clicked; returns the way to stop. */
+  onOpenRoute?: (callback: (route: string) => void) => () => void;
   /** Report the resolved --ground so the shell can match it before first paint. */
   reportGround?: (color: string) => void;
   /** The app-drawn title strip's height in px, or 0 where the system bar stays (ADR-056). */

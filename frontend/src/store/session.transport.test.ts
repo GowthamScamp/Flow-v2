@@ -2,13 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   authToken: vi.fn(async () => null as string | null),
-  sessions: vi.fn(async () => [
-    {
-      id: "session-1",
-      mode: "coding",
-      requires_rebind: false,
-    },
-  ]),
+  session: vi.fn(),
+  transcript: vi.fn(),
+  runs: vi.fn(),
   createSession: vi.fn(async () => ({ id: "new-session" })),
   artifacts: vi.fn(async () => []),
 }));
@@ -16,13 +12,18 @@ const api = vi.hoisted(() => ({
 vi.mock("../api/client", () => ({
   authToken: api.authToken,
   backend: {
-    sessions: api.sessions,
+    session: api.session,
+    transcript: api.transcript,
+    runs: api.runs,
     createSession: api.createSession,
     artifacts: api.artifacts,
   },
 }));
 
+import { useApp } from "./app";
 import { useConversationModel } from "./conversationModel";
+import { useFollowups } from "./followups";
+import { useResearchRun } from "./researchRun";
 import { useSession } from "./session";
 
 class FakeWebSocket {
@@ -95,6 +96,11 @@ function ready(sequence = 1) {
   );
 }
 
+/** A stored task, as the server gives its row. */
+function row(id: string, extra: Record<string, unknown> = {}) {
+  return { id, mode: "coding", title: `Task ${id}`, requires_rebind: false, ...extra };
+}
+
 async function waitForSockets(count: number): Promise<void> {
   await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(count));
 }
@@ -103,13 +109,12 @@ describe("session transport coordination", () => {
   beforeEach(() => {
     vi.stubGlobal("WebSocket", FakeWebSocket);
     FakeWebSocket.instances = [];
-    api.sessions.mockResolvedValue([
-      {
-        id: "session-1",
-        mode: "coding",
-        requires_rebind: false,
-      },
-    ]);
+    api.session.mockReset().mockImplementation(async (id: string) => row(id));
+    api.transcript.mockReset().mockImplementation(async (id: string) => ({
+      ...row(id),
+      history: [],
+    }));
+    api.runs.mockReset().mockResolvedValue([]);
     api.createSession.mockResolvedValue({ id: "new-session" });
     useSession.getState().setTransportEnabled(false);
     useSession.setState({
@@ -229,6 +234,52 @@ describe("session transport coordination", () => {
     });
   });
 
+  it("reads the settings again once an Always allow has been stored", async () => {
+    const refresh = vi.fn(async () => undefined);
+    const before = useApp.getState().refresh;
+    useApp.setState({ refresh });
+    try {
+      useSession.getState().connect("coding", "session-1");
+      useSession.getState().setTransportEnabled(true);
+      await waitForSockets(1);
+      const socket = FakeWebSocket.instances[0];
+      socket.open();
+      socket.message(ready());
+      const ask = (id: string, sequence: number) =>
+        envelope(
+          "approval_required",
+          {
+            id,
+            kind: "command",
+            summary: "Run it?",
+            detail: "npm test",
+            allow_prefix: "npm test",
+          },
+          sequence,
+        );
+      const done = (sequence: number) =>
+        envelope(
+          "tool_completed",
+          { tool_call_id: `c${sequence}`, name: "run_command", ok: true, summary: "ok" },
+          sequence,
+        );
+      socket.message(ask("once", 1));
+      useSession.getState().answerApproval(true);
+      socket.message(done(2));
+      expect(refresh).not.toHaveBeenCalled();
+
+      socket.message(ask("always", 3));
+      useSession.getState().answerApproval(true, undefined, undefined, { alwaysAllow: true });
+      // Sent, but the server may not have stored it yet.
+      expect(refresh).not.toHaveBeenCalled();
+      socket.message(done(4));
+      socket.message(done(5));
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      useApp.setState({ refresh: before });
+    }
+  });
+
   it("drops a preview id that is not an attachment id", async () => {
     useSession.getState().connect("work", "session-1");
     useSession.getState().setTransportEnabled(true);
@@ -269,13 +320,7 @@ describe("session transport coordination", () => {
       timeline: [{ kind: "user", id: "old", text: "old session" }],
     });
 
-    api.sessions.mockResolvedValue([
-      {
-        id: "session-2",
-        mode: "research",
-        requires_rebind: false,
-      },
-    ]);
+    api.session.mockResolvedValue(row("session-2", { mode: "research" }));
     useSession.getState().connect("research", "session-2");
 
     expect(first.readyState).toBe(FakeWebSocket.CLOSED);
@@ -402,5 +447,478 @@ describe("session transport coordination", () => {
       { type: "prompt", text: "Quick one", web_search: "ask", thinking: false },
       { type: "prompt", text: "A cloud model", web_search: "ask" },
     ]);
+  });
+});
+
+/** A user or assistant message as `ready` and the transcript carry it. */
+function stored(role: "user" | "assistant" | "tool", content: string, extra = {}) {
+  return { role, content, name: null, tool_call_id: null, tool_calls: [], ...extra };
+}
+
+/** `ready` for a task that already has messages. */
+function readyWith(history: unknown[], extra: Record<string, unknown> = {}) {
+  const frame = ready();
+  return { ...frame, payload: { ...frame.payload, history, ...extra } };
+}
+
+function shown(): string[] {
+  return useSession
+    .getState()
+    .timeline.map((item) => ("text" in item ? `${item.kind}: ${item.text}` : item.kind));
+}
+
+function shownKinds(): string[] {
+  return useSession.getState().timeline.map((item) => item.kind);
+}
+
+/** Streamed text is applied once a frame. */
+async function nextFrame(): Promise<void> {
+  await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+}
+
+/** Open a task and hand back its socket, ready. */
+async function openTask(id: string, history: unknown[] = []): Promise<FakeWebSocket> {
+  const before = FakeWebSocket.instances.length;
+  useSession.getState().connect("coding", id);
+  await waitForSockets(before + 1);
+  const socket = FakeWebSocket.instances[before];
+  socket.open();
+  socket.message({ ...readyWith(history), session_id: id });
+  return socket;
+}
+
+/** What the server replays of a run that is still going. */
+function runSoFar(id: string, question: string) {
+  return [
+    envelope("prompt_started", { text: question }, 1, "run-9"),
+    envelope("run_snapshot", { state: "planning", snapshot: {} }, 2, "run-9"),
+    envelope("message_delta", { delta: "Half an answer" }, 3, "run-9"),
+  ].map((frame) => ({ ...frame, session_id: id }));
+}
+
+describe("moving between tasks while one works", () => {
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    localStorage.clear();
+    useFollowups.setState({ queues: {}, paused: {} });
+    api.session.mockReset().mockImplementation(async (id: string) => row(id));
+    api.runs.mockReset().mockResolvedValue([]);
+    api.transcript.mockReset().mockImplementation(async (id: string) => ({
+      ...row(id),
+      history: [],
+    }));
+    useSession.getState().setTransportEnabled(false);
+    useSession.setState({ mode: "coding", sessionId: null, timeline: [], busy: false });
+    useSession.getState().setTransportEnabled(true);
+  });
+
+  afterEach(() => {
+    useSession.getState().setTransportEnabled(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("shows nothing of the working task in the other one", async () => {
+    const working = await openTask("a");
+    for (const frame of runSoFar("a", "Long job")) working.message(frame);
+    working.message(
+      envelope(
+        "approval_required",
+        { id: "ask-1", kind: "command", summary: "Run it?", detail: "npm test" },
+        4,
+        "run-9",
+      ),
+    );
+    useSession.setState({
+      autoApproveWrites: true,
+      rewinding: { seq: 1, text: "from the first task", attachments: [] },
+    });
+    expect(useSession.getState().busy).toBe(true);
+
+    await openTask("b", [stored("user", "Another question")]);
+
+    const state = useSession.getState();
+    expect(shown()).toEqual(["user: Another question"]);
+    expect(state.busy).toBe(false);
+    expect(state.approval).toBeNull();
+    expect(state.autoApproveWrites).toBe(false);
+    expect(state.rewinding).toBeNull();
+  });
+
+  it("leaves the task on screen alone when a file's own task is created late", async () => {
+    // Attaching to a new task creates it first; another one was opened meanwhile.
+    let created: (value: { id: string }) => void = () => undefined;
+    api.createSession.mockImplementationOnce(
+      () => new Promise((resolve) => (created = resolve)) as never,
+    );
+    useSession.getState().startConversation("coding");
+    const creating = useSession.getState().ensureSession();
+    await openTask("b", [stored("user", "Another question")]);
+
+    created({ id: "for-the-file" });
+
+    // The file still gets its task; the window does not move to it.
+    expect(await creating).toBe("for-the-file");
+    expect(useSession.getState().sessionId).toBe("b");
+  });
+
+  it("comes back to a task that is still working, with what it has done so far", async () => {
+    const first = await openTask("a", [stored("user", "Before"), stored("assistant", "Done.")]);
+    for (const frame of runSoFar("a", "Long job")) first.message(frame);
+    await openTask("b");
+
+    const again = await openTask("a", [stored("user", "Before"), stored("assistant", "Done.")]);
+    for (const frame of runSoFar("a", "Long job")) again.message(frame);
+    await nextFrame();
+
+    expect(useSession.getState().busy).toBe(true);
+    expect(shown()).toEqual([
+      "user: Before",
+      "assistant: Done.",
+      "user: Long job",
+      "assistant: Half an answer",
+    ]);
+  });
+
+  it("does not ask again what was already answered, but does ask what is still open", async () => {
+    const socket = await openTask("a");
+    for (const frame of runSoFar("a", "Long job")) socket.message(frame);
+    const ask = (id: string, call: string, sequence: number) =>
+      envelope(
+        "approval_required",
+        { id, kind: "command", summary: id, detail: "", tool_call_id: call },
+        sequence,
+        "run-9",
+      );
+    socket.message(ask("answered", "call-1", 4));
+    socket.message(
+      envelope(
+        "tool_completed",
+        { tool_call_id: "call-1", name: "run_command", ok: true, summary: "fine" },
+        5,
+        "run-9",
+      ),
+    );
+    expect(useSession.getState().approval).toBeNull();
+
+    socket.message(ask("open", "call-2", 6));
+    expect(useSession.getState().approval?.id).toBe("open");
+    // Answered from another window, or before this one came back.
+    socket.message(envelope("approval_resolved", { id: "open" }, 7, "run-9"));
+    expect(useSession.getState().approval).toBeNull();
+  });
+
+  it("keeps the question and the half answer when the connection drops", async () => {
+    // The stored messages end before the run in progress. Redrawing from them
+    // on reconnect took the question away, and the half of its answer that had
+    // already come.
+    const socket = await openTask("a", [stored("user", "Before")]);
+    for (const frame of runSoFar("a", "Long job")) socket.message(frame);
+    await nextFrame();
+    socket.close();
+    useSession.getState().reconnectNow();
+    await waitForSockets(2);
+    const second = FakeWebSocket.instances[1];
+    second.open();
+    second.message({ ...readyWith([stored("user", "Before")]), session_id: "a" });
+    second.message(envelope("message_delta", { delta: ", and the rest" }, 4, "run-9"));
+    await nextFrame();
+
+    expect(shown()).toEqual([
+      "user: Before",
+      "user: Long job",
+      "assistant: Half an answer, and the rest",
+    ]);
+  });
+
+  it("does not show a first question twice when its run is replayed", async () => {
+    const socket = await openTask("a");
+    for (const frame of runSoFar("a", "Long job")) socket.message(frame);
+    await nextFrame();
+    // A check of the model failed for a moment, then passed.
+    useSession.getState().setTransportEnabled(false);
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(2);
+    const second = FakeWebSocket.instances[1];
+    second.open();
+    second.message({ ...readyWith([]), session_id: "a" });
+    for (const frame of runSoFar("a", "Long job")) second.message(frame);
+    await nextFrame();
+
+    expect(shown()).toEqual(["user: Long job", "assistant: Half an answer"]);
+  });
+
+  it("gives a question watched from its middle its Edit and Regenerate back", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const socket = await openTask("a");
+      for (const frame of runSoFar("a", "Long job")) socket.message(frame);
+      api.transcript.mockResolvedValue({
+        ...row("a"),
+        history: [stored("user", "Long job", { seq: 4 }), stored("assistant", "All of it")],
+      });
+      socket.message(envelope("run_completed", { status: "completed" }, 5, "run-9"));
+      await vi.advanceTimersByTimeAsync(1_100);
+
+      expect(useSession.getState().timeline[0]).toMatchObject({ text: "Long job", seq: 4 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts a research run's view over when it is replayed, on its own task", async () => {
+    const update = (kind: string, data: Record<string, unknown>, sequence: number) =>
+      envelope("research_update", { kind, ...data }, sequence, "run-9");
+    const events = [
+      update("run", { mode: "deep", format: "detailed", budget_s: 300 }, 4),
+      update("stage", { stage: "search", label: "Searching", elapsed_s: 1 }, 5),
+      update("steer", { text: "focus on ice" }, 6),
+    ];
+    const socket = await openTask("a");
+    for (const frame of events) socket.message(frame);
+    await openTask("b");
+    const again = await openTask("a");
+    for (const frame of events) again.message(frame);
+
+    const { run } = useResearchRun.getState();
+    expect(run.sessionId).toBe("a");
+    expect(run.stages).toHaveLength(1);
+    expect(run.steering).toEqual(["focus on ice"]);
+  });
+
+  describe("messages queued behind a run", () => {
+    const finished = (sessionId: string, status = "completed") => ({
+      id: "run-9",
+      session_id: sessionId,
+      status,
+      started_at: 5,
+    });
+
+    async function leaveWorkingWithQueue(): Promise<void> {
+      const socket = await openTask("a");
+      for (const frame of runSoFar("a", "Long job")) socket.message(frame);
+      useFollowups.getState().enqueue("a", "then this");
+      await openTask("b");
+    }
+
+    it("go on by themselves when the task finished while another was open", async () => {
+      await leaveWorkingWithQueue();
+      api.runs.mockResolvedValue([finished("a")]);
+
+      const socket = await openTask("a", [stored("user", "Long job")]);
+
+      await vi.waitFor(() =>
+        expect(socket.sent.map((frame) => JSON.parse(frame))).toEqual([
+          expect.objectContaining({ type: "prompt", text: "then this" }),
+        ]),
+      );
+      expect(useFollowups.getState().queues.a).toEqual([]);
+    });
+
+    it("wait for the run's end when it is still going", async () => {
+      await leaveWorkingWithQueue();
+      api.runs.mockResolvedValue([finished("a", "executing")]);
+
+      const socket = await openTask("a");
+      await vi.waitFor(() => expect(api.runs).toHaveBeenCalled());
+      await Promise.resolve();
+
+      expect(socket.sent).toEqual([]);
+      expect(useFollowups.getState().paused.a).toBeFalsy();
+      expect(useFollowups.getState().queues.a).toHaveLength(1);
+    });
+
+    it.each([
+      ["the run failed", "failed", true],
+      // A message queued days ago must not go off because its task was opened.
+      ["the window did not leave it working", "completed", false],
+    ])("wait for the user when %s", async (_why, status, left) => {
+      if (left) await leaveWorkingWithQueue();
+      else useFollowups.getState().enqueue("a", "then this");
+      api.runs.mockResolvedValue([finished("a", status)]);
+
+      const socket = await openTask("a");
+
+      await vi.waitFor(() => expect(useFollowups.getState().paused.a).toBe(true));
+      expect(socket.sent).toEqual([]);
+    });
+  });
+});
+
+describe("a saved task without a connection", () => {
+  const history = [
+    stored("user", "What did we decide?", { seq: 0 }),
+    stored("assistant", "To ship on Friday."),
+  ];
+
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    api.session.mockReset().mockImplementation(async (id: string) => row(id));
+    api.transcript.mockReset().mockResolvedValue({ ...row("a", { mode: "chat" }), history });
+    useSession.getState().setTransportEnabled(false);
+    useSession.setState({ mode: "work", sessionId: null, timeline: [] });
+  });
+
+  afterEach(() => {
+    useSession.getState().setTransportEnabled(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("can be read while no model is ready", async () => {
+    useSession.getState().connect("work", "a");
+
+    await vi.waitFor(() => expect(useSession.getState().historyLoaded).toBe(true));
+    expect(shown()).toEqual(["user: What did we decide?", "assistant: To ship on Friday."]);
+    expect(useSession.getState()).toMatchObject({ connected: false, sessionTitle: "Task a" });
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it("can be read when its own model was removed", async () => {
+    api.session.mockResolvedValue(row("a", { requires_rebind: true }));
+    useSession.getState().setTransportEnabled(true);
+    useSession.getState().connect("work", "a");
+
+    await vi.waitFor(() => expect(useSession.getState().historyLoaded).toBe(true));
+    expect(shown()).toHaveLength(2);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it("gives way to the connection when a model is ready after all", async () => {
+    // Opening a task and learning that a model is ready are two steps of one render.
+    useSession.getState().connect("work", "a");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+
+    expect(api.transcript).not.toHaveBeenCalled();
+  });
+
+  it("does not blank another task that was opened meanwhile", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    api.transcript.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    useSession.getState().connect("work", "a");
+    await vi.waitFor(() => expect(api.transcript).toHaveBeenCalledTimes(1));
+    api.transcript.mockResolvedValue({ ...row("b"), history: [stored("user", "Task b")] });
+    useSession.getState().connect("work", "b");
+    await vi.waitFor(() => expect(shown()).toEqual(["user: Task b"]));
+    answer({ ...row("a"), history });
+    await Promise.resolve();
+
+    expect(shown()).toEqual(["user: Task b"]);
+  });
+
+  it("marks a step that failed as failed", async () => {
+    const calls = [
+      { id: "c1", name: "read_file", arguments: "{}" },
+      { id: "c2", name: "read_file", arguments: "{}" },
+      { id: "c3", name: "write_file", arguments: "{}" },
+    ];
+    api.transcript.mockResolvedValue({
+      ...row("a"),
+      history: [
+        stored("assistant", "", { tool_calls: calls }),
+        stored("tool", "ERROR: no such file", { tool_call_id: "c1" }),
+        stored("tool", "1: hello", { tool_call_id: "c2" }),
+        // The server's own word for it, where the text does not say.
+        stored("tool", "Rejected by you.", { tool_call_id: "c3", ok: false }),
+      ],
+    });
+    useSession.getState().connect("work", "a");
+    await vi.waitFor(() => expect(useSession.getState().timeline).toHaveLength(3));
+
+    expect(useSession.getState().timeline).toMatchObject([
+      { status: "error" },
+      { status: "ok" },
+      { status: "error" },
+    ]);
+  });
+});
+
+describe("a task that could not be opened", () => {
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    api.session.mockReset().mockImplementation(async (id: string) => row(id));
+    useSession.getState().setTransportEnabled(false);
+    useSession.setState({ mode: "coding", sessionId: null, timeline: [] });
+    useSession.getState().setTransportEnabled(true);
+  });
+
+  afterEach(() => {
+    useSession.getState().setTransportEnabled(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("says so, and Retry opens it", async () => {
+    // The lookup failed before there was a socket, so Retry had nothing to
+    // retry, under a banner saying it was still connecting.
+    api.session.mockRejectedValueOnce(new Error("The database is busy."));
+    useSession.getState().connect("coding", "a");
+    await vi.waitFor(() => expect(shownKinds()).toEqual(["error"]));
+    expect(useSession.getState().connectionHalted).toBe(true);
+
+    useSession.getState().reconnectNow();
+    await waitForSockets(1);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({ ...readyWith([stored("user", "Hello")]), session_id: "a" });
+
+    expect(shown()).toEqual(["user: Hello"]);
+    expect(useSession.getState()).toMatchObject({ connected: true, connectionHalted: false });
+  });
+
+  it("offers to resume its cut-off research, whatever run another task showed", async () => {
+    useResearchRun.getState().startRun("another");
+    useResearchRun.getState().apply("run", { mode: "deep" });
+    useSession.getState().connect("coding", "a");
+    await waitForSockets(1);
+    FakeWebSocket.instances[0].open();
+    const resumable = { run_id: "r1", stage: "search", question: "Why?", updated_at: 1 };
+    FakeWebSocket.instances[0].message({
+      ...readyWith([], {
+        research: {
+          basis: "model_knowledge",
+          web_search_available: false,
+          search_profile_id: null,
+          warning: null,
+          resumable,
+        },
+      }),
+      session_id: "a",
+    });
+
+    expect(useResearchRun.getState().resumable).toEqual(resumable);
+    // ResearchResume stands back while a run is on screen.
+    expect(useResearchRun.getState().run.mode).toBeNull();
+  });
+});
+
+describe("the approval mode picked before the first message", () => {
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    api.createSession.mockReset().mockResolvedValue({ id: "new-session" });
+    useSession.getState().setTransportEnabled(false);
+    useConversationModel.setState({ pendingPermission: "strict" });
+  });
+
+  afterEach(() => {
+    useConversationModel.setState({ pendingPermission: null });
+    useSession.getState().setTransportEnabled(false);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["coding" as const, { permission_mode: "strict" }],
+    // Work has no such choice; one left from a Code draft must not go along.
+    ["work" as const, {}],
+  ])("goes with a new %s item: %o", async (mode, sent) => {
+    useSession.getState().startConversation(mode);
+    useSession.getState().setTransportEnabled(true);
+
+    await useSession.getState().ensureSession();
+
+    const [body] = api.createSession.mock.calls[0] as unknown as [Record<string, unknown>];
+    expect(body.permission_mode).toBe("permission_mode" in sent ? sent.permission_mode : undefined);
   });
 });

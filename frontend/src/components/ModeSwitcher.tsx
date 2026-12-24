@@ -23,14 +23,13 @@ export function modeShortcutTarget(event: KeyboardEvent): AppMode | null {
  *
  * Choosing a mode returns to the task that mode last showed (and its scroll
  * position), so moving Work → Code → Work never loses your place. Runs keep
- * going on the backend while you are elsewhere. `current` is null on the
- * landing, which belongs to neither.
+ * going on the backend while you are elsewhere.
  */
 export function ModeSwitcher({
   current,
   variant = "bar",
 }: {
-  current: AppMode | null;
+  current: AppMode;
   variant?: "bar" | "sidebar";
 }) {
   const navigate = useNavigate();

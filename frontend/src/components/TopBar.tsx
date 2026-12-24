@@ -131,9 +131,8 @@ function SandboxBadge({ onManage }: { onManage: () => void }) {
 /**
  * How the agent may act in this Code session (ADR-051): a native select, in
  * the composer beside the model, because it decides what happens when you
- * press Send. Changing it reconnects the session, so it applies between runs.
- * Before the first message there is no session to change: it shows the mode
- * the session will start in, read only.
+ * press Send. Before the first message it sets the mode the session starts in.
+ * Changing it reconnects the session, so while a run goes on it is read only.
  */
 export function PermissionPicker({
   permission,
@@ -153,7 +152,7 @@ export function PermissionPicker({
         disabled={disabled}
         title={
           disabled
-            ? `${description ?? ""} The session starts in this mode; change it after the first message.`.trim()
+            ? `${description ?? ""} Change it when this run ends, or stop the run first.`.trim()
             : description
         }
         onChange={(event) => onChange(event.target.value as PermissionMode)}

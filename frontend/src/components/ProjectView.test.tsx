@@ -4,6 +4,7 @@ import { backend } from "../api/client";
 import type { ProjectSummary, SessionSummary } from "../api/types";
 import { useProjects } from "../store/projects";
 import { useSession } from "../store/session";
+import { useToasts } from "../store/toasts";
 import { ProjectView } from "./ProjectView";
 
 const navigate = vi.fn();
@@ -18,6 +19,7 @@ vi.mock("../api/client", () => ({
     updateSession: vi.fn(),
     updateProject: vi.fn(),
     deleteProject: vi.fn(),
+    uploadAttachment: vi.fn(),
   },
 }));
 
@@ -49,6 +51,7 @@ function session(id: string, mode: SessionSummary["mode"], title: string): Sessi
 describe("ProjectView", () => {
   beforeEach(() => {
     navigate.mockReset();
+    vi.mocked(backend.updateProject).mockReset();
     vi.mocked(backend.projects).mockResolvedValue([PROJECT]);
     vi.mocked(backend.projectSessions).mockResolvedValue([
       session("s1", "chat", "Event horizons"),
@@ -114,5 +117,48 @@ describe("ProjectView", () => {
     render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
 
     expect(screen.getByText("This project no longer exists")).toBeInTheDocument();
+  });
+
+  it("keeps instructions typed just before leaving by the keyboard", async () => {
+    // Ctrl+1 takes the page away while the field still has focus: no blur, no save.
+    vi.mocked(backend.updateProject).mockResolvedValue(PROJECT);
+    const { unmount } = render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), {
+      target: { value: "Cite primary sources. Use SI units." },
+    });
+    expect(backend.updateProject).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(backend.updateProject).toHaveBeenCalledWith("p1", {
+      instructions: "Cite primary sources. Use SI units.",
+    });
+  });
+
+  it("adds the files it can when one is refused, and names the other", async () => {
+    vi.mocked(backend.uploadAttachment)
+      .mockRejectedValueOnce(new Error("Not a kind of file Flow reads."))
+      .mockResolvedValueOnce({
+        id: "f2",
+        filename: "notes.txt",
+        media_type: "text/plain",
+        kind: "text",
+        byte_size: 4,
+      });
+    useToasts.setState({ toasts: [] });
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+    await screen.findByText("Event horizons");
+    const file = (name: string) =>
+      Object.assign(new File(["text"], name), { arrayBuffer: async () => new ArrayBuffer(4) });
+
+    fireEvent.change(screen.getByLabelText("Add files to this project"), {
+      target: { files: [file("setup.exe"), file("notes.txt")] },
+    });
+
+    expect(await screen.findByText("notes.txt")).toBeInTheDocument();
+    expect(useToasts.getState().toasts[0]).toMatchObject({
+      title: "Could not add a file",
+      message: "setup.exe: Not a kind of file Flow reads.",
+    });
   });
 });

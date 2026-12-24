@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { toast } from "../store/toasts";
+import { forgetTaskDrafts } from "../store/unsavedDrafts";
 import { useConfirm } from "./ConfirmDialog";
 import { appModeOf, ITEM_NOUN } from "../lib/modeMemory";
 
@@ -26,8 +27,12 @@ function itemsNoun(sessions: readonly SessionSummary[]): string {
  *
  * `onChanged` reloads whatever list the caller renders. It is awaited, so a
  * caller can rely on the list being current when the promise resolves.
+ * `onDeleted` hears which ones went, for a screen that may be showing one.
  */
-export function useSessionActions(onChanged: () => void | Promise<void>) {
+export function useSessionActions(
+  onChanged: () => void | Promise<void>,
+  onDeleted?: (ids: string[]) => void,
+) {
   const confirm = useConfirm();
   const [error, setError] = useState("");
 
@@ -79,7 +84,9 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
   async function remove(session: SessionSummary): Promise<boolean> {
     try {
       await backend.deleteSession(session.id, { undoable: true });
+      forgetTaskDrafts(session.id);
       setError("");
+      onDeleted?.([session.id]);
       await onChanged();
       offerUndo([session]);
       return true;
@@ -132,8 +139,10 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
     setError(
       failed ? `${failed} of ${sessions.length} could not be deleted. The rest were removed.` : "",
     );
-    await onChanged();
     const deleted = sessions.filter((_session, index) => results[index].status === "fulfilled");
+    for (const session of deleted) forgetTaskDrafts(session.id);
+    if (deleted.length) onDeleted?.(deleted.map((item) => item.id));
+    await onChanged();
     if (deleted.length) offerUndo(deleted);
     return sessions.length - failed;
   }

@@ -1,7 +1,9 @@
-import { PERMISSION_MODES } from "../lib/permissionModes";
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { backend } from "../api/client";
 import type { Bootstrap, PermissionMode, ProviderKind } from "../api/types";
+import { folderName, sameFolder } from "../lib/folderPath";
+import { PERMISSION_MODES } from "../lib/permissionModes";
+import { providerHint } from "../lib/providerHints";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { FlowLogo } from "./brand/FlowLogo";
 import { LicenseText } from "./LicenseText";
@@ -29,10 +31,31 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   const [workspaceId, setWorkspaceId] = useState<string | null>(
     bootstrap.settings.selected_workspace_id ?? bootstrap.workspaces[0]?.id ?? null,
   );
-  const [permission, setPermission] = useState<PermissionMode>("supervised");
-  const [message, setMessage] = useState("");
+  const [permission, setPermission] = useState<PermissionMode>(() => {
+    // Full auto is not offered here, so it is not carried in unseen either.
+    const saved = bootstrap.settings.default_permission_mode;
+    return PERMISSION_MODES.some((item) => item.id === saved) ? saved : "supervised";
+  });
+  const [message, setMessageState] = useState<{ text: string; bad: boolean } | null>(null);
+  const setMessage = (text: string, bad = false) => setMessageState(text ? { text, bad } : null);
+  const pickFolder = window.flowDesktop?.selectWorkspace;
   const [working, setWorking] = useState(false);
   const workspacePathId = useId();
+  const workspaceChoiceId = useId();
+  // Each step replaces the last, so the focus moves to its heading: the button
+  // that was pressed is gone, and a screen reader would be left on nothing.
+  const [moved, setMoved] = useState(false);
+  const heading = useCallback(
+    (node: HTMLHeadingElement | null) => {
+      if (moved) node?.focus();
+    },
+    [moved],
+  );
+  function goTo(next: number) {
+    setMessage("");
+    setMoved(true);
+    setStep(next);
+  }
   // What the saved provider looks like, so the form can tell whether it holds
   // anything unsaved. The first step used to offer "Continue" beside "Save
   // provider", and Continue -- the prominent button -- quietly discarded a
@@ -76,10 +99,10 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
       setProviderId(saved.id);
       setApiKey("");
       setSavedForm(formSignature(kind, name, baseUrl, model, ""));
-      setMessage("Provider saved.");
+      setMessage("Saved.");
       return saved.id;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error), true);
       return null;
     } finally {
       setWorking(false);
@@ -95,9 +118,10 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     setMessage("Testing connection…");
     try {
       const result = await backend.testProvider(id);
-      setMessage(result.message);
+      const hint = result.ok ? "" : providerHint(result.code);
+      setMessage(hint ? `${result.message} ${hint}` : result.message, !result.ok);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error), true);
     } finally {
       setWorking(false);
     }
@@ -107,13 +131,21 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     const id = unsaved ? await saveProvider() : providerId;
     if (!id) return;
     setWorking(true);
-    setMessage("Discovering models…");
+    setMessage("Looking for models…");
     try {
       const found = await backend.models(id);
       setModels(found.map((item) => item.id));
-      setMessage(found.length ? `Discovered ${found.length} model(s).` : "No models returned.");
+      // Nothing chosen yet: start from one that is there.
+      if (!model.trim() && found[0]) setModel(found[0].id);
+      setMessage(
+        found.length
+          ? `Found ${found.length} model${found.length === 1 ? "" : "s"}. Choose one in Model.`
+          : kind === "ollama"
+            ? "Ollama has no models yet. Finish setup, then pull one in Settings → Providers & models."
+            : "No models were returned.",
+      );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error), true);
     } finally {
       setWorking(false);
     }
@@ -121,38 +153,44 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
 
   async function saveAndContinue() {
     if (unsaved && !(await saveProvider())) return;
-    setMessage("");
-    setStep(1);
+    goTo(1);
   }
 
   async function browseWorkspace() {
-    const selected = await window.flowDesktop?.selectWorkspace?.();
+    const selected = await pickFolder?.();
     if (!selected) return;
     setWorkspacePath(selected);
-    const parts = selected.split(/[\\/]/).filter(Boolean);
-    setWorkspaceName(parts[parts.length - 1] || "My project");
+    setWorkspaceName(folderName(selected) || "My project");
   }
 
   async function saveWorkspace() {
-    if (workspaceId || !workspacePath.trim()) {
-      setStep(2);
+    const path = workspacePath.trim();
+    if (workspaceId || !path) {
+      goTo(2);
+      return;
+    }
+    const known = bootstrap.workspaces.find((item) =>
+      sameFolder(item.path, path, window.flowDesktop?.platform),
+    );
+    if (known) {
+      setWorkspaceId(known.id);
+      goTo(2);
       return;
     }
     setWorking(true);
     try {
       const created = await backend.createWorkspace({
-        name: workspaceName,
-        path: workspacePath,
+        name: workspaceName.trim() || folderName(path) || "My project",
+        path,
         permission_mode: permission,
         execution_profile: "no_exec",
         trusted: false,
         research_enabled: false,
       });
       setWorkspaceId(created.id);
-      setStep(2);
-      setMessage("");
+      goTo(2);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error), true);
     } finally {
       setWorking(false);
     }
@@ -174,7 +212,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
       });
       await onComplete();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error), true);
     } finally {
       setWorking(false);
     }
@@ -184,6 +222,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     bootstrap.providers.find((provider) => provider.id === providerId)?.api_key_configured,
   );
   const canSaveProvider = name.trim() && (!providerNeedsApiKey(kind) || keyStored || apiKey.trim());
+  const shownMessage = message && <Status text={message.text} bad={message.bad} />;
 
   return (
     <main className="onboarding-shell">
@@ -209,11 +248,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
 
         {step === 0 && (
           <div className="setup-step">
-            <p className="eyebrow">Step 1 · model provider</p>
-            <h1 id="onboarding-title">Connect a model when you are ready</h1>
+            <p className="eyebrow">Step 1 of 3 · Model</p>
+            <h1 id="onboarding-title" ref={heading} tabIndex={-1}>
+              Connect a model when you are ready
+            </h1>
             <p className="muted">
               Run a model on this computer with Ollama, or use OpenRouter with an API key. You can
-              skip this and configure it later in Settings.
+              skip this and set it up later in Settings.
             </p>
             <div className="choice-grid">
               {providerTemplates.map((item) => (
@@ -257,7 +298,12 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 secret
               />
             )}
-            {message && <Status text={message} />}
+            {kind === "ollama" && (
+              <p className="muted onboarding-note">
+                No Ollama yet? Install it from ollama.com. Flow starts it for you after that.
+              </p>
+            )}
+            {shownMessage}
             <div className="button-row">
               <button
                 className="quiet-action"
@@ -266,13 +312,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
               >
                 Discover models
               </button>
-              <button
-                className="quiet-action"
-                onClick={() => {
-                  setMessage("");
-                  setStep(1);
-                }}
-              >
+              <button className="quiet-action" disabled={working} onClick={() => goTo(1)}>
                 Configure later
               </button>
               <button
@@ -295,28 +335,35 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
 
         {step === 1 && (
           <div className="setup-step">
-            <p className="eyebrow">Step 2 · workspace</p>
-            <h1 id="onboarding-title">Open a project folder</h1>
+            <p className="eyebrow">Step 2 of 3 · Folder</p>
+            <h1 id="onboarding-title" ref={heading} tabIndex={-1}>
+              Open a project folder
+            </h1>
             <p className="muted">
-              A workspace is optional until you ask Flow to inspect or modify project files.
+              Only Code needs one, to read and change a project&apos;s files. You can open a folder
+              later.
             </p>
             {bootstrap.workspaces.length > 0 && (
-              <select
-                className="field-control"
-                value={workspaceId ?? ""}
-                onChange={(event) => setWorkspaceId(event.target.value || null)}
-              >
-                <option value="">No workspace yet</option>
-                {bootstrap.workspaces.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name} — {item.path}
-                  </option>
-                ))}
-              </select>
+              <div className="field-group">
+                <label htmlFor={workspaceChoiceId}>Project</label>
+                <select
+                  id={workspaceChoiceId}
+                  className="field-control"
+                  value={workspaceId ?? ""}
+                  onChange={(event) => setWorkspaceId(event.target.value || null)}
+                >
+                  <option value="">Another folder, or none yet</option>
+                  {bootstrap.workspaces.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name} · {item.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
             {!workspaceId && (
               <>
-                <Field label="Workspace name" value={workspaceName} onChange={setWorkspaceName} />
+                <Field label="Name" value={workspaceName} onChange={setWorkspaceName} />
                 <div className="field-group">
                   <label htmlFor={workspacePathId}>Folder</label>
                   <div className="path-picker">
@@ -324,21 +371,26 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                       id={workspacePathId}
                       value={workspacePath}
                       onChange={(event) => setWorkspacePath(event.target.value)}
-                      placeholder="Select a project folder"
+                      placeholder={
+                        pickFolder ? "Choose a project folder" : "The folder's full path"
+                      }
                     />
-                    <button type="button" onClick={() => void browseWorkspace()}>
-                      Browse…
-                    </button>
+                    {/* A browser has no folder picker to open. */}
+                    {pickFolder && (
+                      <button type="button" onClick={() => void browseWorkspace()}>
+                        Browse…
+                      </button>
+                    )}
                   </div>
                 </div>
               </>
             )}
-            {message && <Status text={message} />}
+            {shownMessage}
             <div className="button-row">
-              <button className="quiet-action" onClick={() => setStep(0)}>
+              <button className="quiet-action" disabled={working} onClick={() => goTo(0)}>
                 Back
               </button>
-              <button className="quiet-action" onClick={() => setStep(2)}>
+              <button className="quiet-action" disabled={working} onClick={() => goTo(2)}>
                 Configure later
               </button>
               <button
@@ -354,11 +406,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
 
         {step === 2 && (
           <div className="setup-step">
-            <p className="eyebrow">Step 3 · permissions</p>
-            <h1 id="onboarding-title">Choose how the coding agent may act</h1>
+            <p className="eyebrow">Step 3 of 3 · Permissions</p>
+            <h1 id="onboarding-title" ref={heading} tabIndex={-1}>
+              Choose how the coding agent may act
+            </h1>
             <p className="muted">
-              Ask keeps reads fast and asks before edits, commands, destructive actions, or network
-              access. You can change this for any task or session later.
+              Edit is a good start: Flow reads freely, and asks before it changes a file, runs a
+              command or goes online. You can change this for any session, beside its message box.
             </p>
             <div className="permission-list">
               {PERMISSION_MODES.map(({ id, label: title, description: copy }) => (
@@ -383,9 +437,9 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 </label>
               ))}
             </div>
-            {message && <Status text={message} />}
+            {shownMessage}
             <div className="button-row">
-              <button className="quiet-action" onClick={() => setStep(1)}>
+              <button className="quiet-action" disabled={working} onClick={() => goTo(1)}>
                 Back
               </button>
               <button className="primary-action" disabled={working} onClick={() => void finish()}>
@@ -459,10 +513,14 @@ function Field({
   );
 }
 
-function Status({ text }: { text: string }) {
+function Status({ text, bad }: { text: string; bad: boolean }) {
   return (
-    <div className="setup-status" role="status">
+    <div className={`setup-status ${bad ? "error" : ""}`} role={bad ? "alert" : "status"}>
       {text}
     </div>
   );
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }

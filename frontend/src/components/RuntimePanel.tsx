@@ -1,6 +1,9 @@
-import { CircleX, LoaderCircle, SquareTerminal, TerminalSquare, X } from "lucide-react";
+import { CircleX, LoaderCircle, Square, SquareTerminal, TerminalSquare, X } from "lucide-react";
 import { lazy, Suspense, useMemo, useState } from "react";
-import { isProblem, useSession, type ToolCard } from "../store/session";
+import { TOOL_STATE_LABEL } from "../lib/toolLine";
+import { isProblem, useSession, type TimelineItem, type ToolCard } from "../store/session";
+import { isRunning, useShells } from "../store/shells";
+import { useConfirm } from "./ConfirmDialog";
 import { handleTabKeyDown } from "./tabKeyboard";
 import { Skeleton } from "./ui/StateViews";
 
@@ -16,8 +19,36 @@ export function RuntimePanel({
   workspaceId?: string;
 }) {
   const timeline = useSession((state) => state.timeline);
-  const [tab, setTab] = useState<"terminal" | "shell" | "problems">("terminal");
-  const [shellOpen, setShellOpen] = useState(false);
+  const shell = useShells((state) => (workspaceId ? state.shells[workspaceId] : undefined));
+  // Reopened with a shell running, the panel opens on it: that is what was
+  // left. Unless the agent is running a command: the panel opens by itself to
+  // show that (Workbench), so that is what it shows.
+  const [chosen, setTab] = useState<"terminal" | "shell" | "problems">(() =>
+    isRunning(shell) && !timeline.some(isRunningCommand) ? "shell" : "terminal",
+  );
+  // Without a folder there is no Shell tab to be on.
+  const tab = chosen === "shell" && !workspaceId ? "terminal" : chosen;
+  // Which workspace's shell was asked for, not just that one was: another
+  // workspace's is its own, and must not start because this one did.
+  const [shellAskedIn, setShellAskedIn] = useState<string | null>(null);
+  const shellOpen = shell !== undefined || (workspaceId && shellAskedIn === workspaceId);
+  const confirm = useConfirm();
+
+  async function endShell() {
+    if (!workspaceId) return;
+    if (
+      !(await confirm({
+        title: "End this shell?",
+        body: "Anything still running in it stops, and its output is cleared.",
+        confirmLabel: "End the shell",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    setShellAskedIn(null);
+    (await import("./shellSessions")).endShell(workspaceId);
+  }
   const commandTools = useMemo(
     () =>
       timeline.filter(
@@ -59,6 +90,7 @@ export function RuntimePanel({
             >
               <SquareTerminal aria-hidden size={13} />
               Shell
+              {isRunning(shell) && <span>on</span>}
             </button>
           )}
           <button
@@ -76,9 +108,21 @@ export function RuntimePanel({
             {errors.length > 0 && <span className="alert">{errors.length}</span>}
           </button>
         </div>
-        <button onClick={onClose} aria-label="Close runtime panel">
-          <X aria-hidden size={14} />
-        </button>
+        <div className="runtime-panel-actions">
+          {tab === "shell" && isRunning(shell) && (
+            <button onClick={() => void endShell()}>
+              <Square aria-hidden size={11} />
+              End shell
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            aria-label="Close runtime panel"
+            title={isRunning(shell) ? "Close (your shell keeps running)" : "Close"}
+          >
+            <X aria-hidden size={14} />
+          </button>
+        </div>
       </header>
       <div
         className="runtime-panel-body"
@@ -91,13 +135,17 @@ export function RuntimePanel({
             commandTools.map((item) => (
               <article key={item.id}>
                 <header>
-                  <code>{item.name}</code>
+                  <code title={commandText(item)}>{commandText(item)}</code>
                   <span className={item.status}>
                     {item.status === "running" && <LoaderCircle aria-hidden size={11} />}
-                    {item.status}
+                    {TOOL_STATE_LABEL[item.status]}
                   </span>
                 </header>
-                <pre>{item.liveOutput || item.result || "Waiting for output…"}</pre>
+                <pre>
+                  {item.liveOutput ||
+                    item.result ||
+                    (item.status === "running" ? "Waiting for output…" : "No output.")}
+                </pre>
               </article>
             ))
           ) : (
@@ -116,10 +164,10 @@ export function RuntimePanel({
             <div className="runtime-empty">
               <strong>Your own shell, in this workspace</strong>
               <span>
-                A terminal for you, not the agent: it runs on this computer in the workspace folder,
-                without the backend's credentials in its environment.
+                A terminal for you, not the agent. It runs on this computer in the workspace folder,
+                without Flow's keys, and stays open until you end it.
               </span>
-              <button className="secondary-action" onClick={() => setShellOpen(true)}>
+              <button className="secondary-action" onClick={() => setShellAskedIn(workspaceId)}>
                 Open a shell
               </button>
             </div>
@@ -141,6 +189,21 @@ export function RuntimePanel({
       </div>
     </section>
   );
+}
+
+function isRunningCommand(item: TimelineItem): boolean {
+  return (
+    item.kind === "tool" &&
+    item.status === "running" &&
+    (item.name === "run_command" || item.name === "run_tests")
+  );
+}
+
+/** The command itself, where the call says which; else what it was. */
+function commandText(card: ToolCard): string {
+  const command = card.args.command;
+  if (typeof command === "string" && command.trim()) return command.replace(/\s+/g, " ").trim();
+  return card.name === "run_tests" ? "Run the tests" : "Run a command";
 }
 
 function RuntimeEmpty({ title, text }: { title: string; text: string }) {

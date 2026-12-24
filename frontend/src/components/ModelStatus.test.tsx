@@ -154,6 +154,15 @@ describe("ModelStatus", () => {
     expect(screen.queryByRole("button", { name: "Load now" })).toBeNull();
   });
 
+  it("says a model in Ollama's own cloud is not on this computer", async () => {
+    show({ ...LOCAL, id: "ollama-cloud", model: "glm-5:cloud" });
+    fireEvent.click(screen.getByRole("button", { name: "Model: Ollama · qwen3.5:2b" }));
+
+    expect(await screen.findByText("Ollama · cloud")).toBeInTheDocument();
+    expect(screen.getByText(/leaves this computer/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load now" })).toBeNull();
+  });
+
   it("reports memory and processor split the way Ollama does", () => {
     expect(formatBytes(2_741_963_323)).toBe("2.6 GB");
     expect(formatBytes(300 * 1024 ** 2)).toBe("300 MB");

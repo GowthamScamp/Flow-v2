@@ -193,7 +193,9 @@ export function GraphPanel({
             ? `${(status?.files ?? 0).toLocaleString()} files · ${(status?.symbols ?? 0).toLocaleString()} symbols · ${(status?.edges ?? 0).toLocaleString()} links`
             : status?.state === "error"
               ? "Build failed"
-              : "Building…"}
+              : status
+                ? "Building…"
+                : "Unavailable"}
         </span>
         <button
           type="button"

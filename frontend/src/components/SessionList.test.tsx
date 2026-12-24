@@ -19,6 +19,7 @@ import { useToasts } from "../store/toasts";
 import { SessionList } from "./SessionList";
 
 const resumeSession = vi.fn();
+let busy = false;
 let openSessionId: string | null = "s1";
 
 vi.mock("../store/session", () => ({
@@ -31,7 +32,7 @@ vi.mock("../store/session", () => ({
   ) =>
     selector({
       sessionId: openSessionId,
-      busy: false,
+      busy,
       resumeSession: (id: string | null) => resumeSession(id),
     }),
 }));
@@ -98,6 +99,7 @@ function renderList() {
 
 beforeEach(() => {
   openSessionId = "s1";
+  busy = false;
   onSessionDeleted.mockClear();
   resumeSession.mockClear();
 });
@@ -127,6 +129,17 @@ describe("SessionList", () => {
     await waitFor(() =>
       expect(backend.updateSession).toHaveBeenCalledWith("s1", { title: "Renamed" }),
     );
+  });
+
+  it("leaves a rename on Escape, which must not reach the run on screen", async () => {
+    renderList();
+    await screen.findByText("Open conversation");
+    fireEvent.click(screen.getByRole("button", { name: "Rename Open conversation" }));
+
+    // False when a handler took the key: the workbench stops a run on any other.
+    expect(fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Escape" })).toBe(false);
+
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
   });
 
   it("deletes at once and offers Undo instead of asking first", async () => {
@@ -171,6 +184,23 @@ describe("SessionList", () => {
     await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s2"));
   });
 
+  it("opens another task while this one works, and one whose model is gone", async () => {
+    // Every row was disabled for as long as a run went on, so a long task
+    // locked the user out of all the others.
+    busy = true;
+    vi.mocked(backend.sessions).mockResolvedValueOnce([
+      rows[0],
+      { ...rows[1], requires_rebind: true },
+    ] as never);
+    renderList();
+
+    const other = (await screen.findByText("Some other conversation")).closest("button");
+    expect(other).toBeEnabled();
+    fireEvent.click(other as HTMLElement);
+
+    expect(resumeSession).toHaveBeenCalledWith("s2");
+  });
+
   it("renders a long history one page at a time", async () => {
     // Thousands of rows mounted at once made the sidebar the slowest part of
     // startup for a long-lived install (Phase 8.1).
@@ -185,14 +215,16 @@ describe("SessionList", () => {
     }));
     vi.mocked(backend.sessions).mockResolvedValue(many as never);
     try {
-      renderList();
+      // Counted by selector: a query by role works out the name of every one of
+      // the 500-odd buttons, which is all the time this test ever took.
+      const { container } = renderList();
       await screen.findByText("Bulk conversation 0");
-      expect(screen.getAllByText(/^Bulk conversation \d+$/)).toHaveLength(100);
+      expect(container.querySelectorAll(".session-row")).toHaveLength(100);
 
-      fireEvent.click(screen.getByRole("button", { name: "Show 30 more of 30" }));
+      fireEvent.click(screen.getByText("Show 30 more of 30"));
 
-      expect(screen.getAllByText(/^Bulk conversation \d+$/)).toHaveLength(130);
-      expect(screen.queryByRole("button", { name: /more of/ })).not.toBeInTheDocument();
+      expect(container.querySelectorAll(".session-row")).toHaveLength(130);
+      expect(container.querySelector(".session-more")).toBeNull();
     } finally {
       vi.mocked(backend.sessions).mockImplementation(async () => rows as never);
     }

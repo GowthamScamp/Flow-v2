@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
+  ChevronRight,
   CircleX,
   FileCode2,
   Files,
@@ -17,8 +18,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Bootstrap } from "../api/types";
+import { sandboxTier } from "../lib/sandboxTier";
+import { TOOL_STATE_LABEL, toolVerb } from "../lib/toolLine";
 import { useApp, type ArtifactTab } from "../store/app";
-import { isProblem, useSession } from "../store/session";
+import { isProblem, useSession, type ToolCard } from "../store/session";
+import { requestFile } from "../store/workspaceFiles";
 import { CapabilityChips } from "./CapabilityChips";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
@@ -314,12 +318,10 @@ export function ArtifactPanel({
           <GraphPanel
             workspaceId={workspace.id}
             onOpenFile={(path, line) => {
-              // The map knows which file a node lives in; the editor is a
-              // different tab, so opening one means switching to it and telling
-              // it what to open. The event is how CodeWorkspace already learns
-              // about external file changes.
+              // The editor is in another tab, which is not mounted yet: the
+              // request waits in the store until it is.
+              requestFile(workspace.id, path, line);
               setTab("files");
-              window.dispatchEvent(new CustomEvent("flow:open-file", { detail: { path, line } }));
             }}
           />
         </div>
@@ -365,13 +367,21 @@ function InUseTab({
           {adapters && (
             <dl className="run-status-list run-status-adapters">
               <AdapterRow name="Model" value={adapters.llm} live={adapters.llm !== "mock"} />
-              <AdapterRow name="Search" value={adapters.search} live={adapters.search !== "mock"} />
               <AdapterRow
-                name="Sandbox"
-                value={adapters.sandbox}
-                live={adapters.sandbox !== "local"}
+                name="Search"
+                value={isOff(adapters.search) ? "Off" : adapters.search}
+                live={!isOff(adapters.search) && adapters.search !== "mock"}
               />
-              <AdapterRow name="Memory" value={adapters.memory} live={adapters.memory !== "none"} />
+              <AdapterRow
+                name="Commands"
+                value={sandboxTier(adapters.sandbox)?.label ?? adapters.sandbox}
+                live={sandboxTier(adapters.sandbox)?.tone === "isolated"}
+              />
+              <AdapterRow
+                name="Memory"
+                value={MEMORY_LABEL[adapters.memory] ?? adapters.memory}
+                live={adapters.memory === "qdrant" || adapters.memory === "qdrant-local"}
+              />
             </dl>
           )}
         </section>
@@ -414,6 +424,18 @@ function PlanTab() {
     </>
   );
 }
+
+/** What the backend calls something that is not there. */
+const isOff = (name: string) => name === "none" || name === "disabled";
+
+/** The vector store's names, in the words of Settings. */
+const MEMORY_LABEL: Record<string, string> = {
+  none: "Off",
+  disabled: "Off",
+  "qdrant-local": "On this computer",
+  qdrant: "Qdrant server",
+  "qdrant-degraded": "Not working",
+};
 
 function AdapterRow({ name, value, live }: { name: string; value: string; live: boolean }) {
   return (
@@ -458,17 +480,52 @@ function OutputTab() {
         </div>
       ))}
       {tools.map((item) => (
-        <section key={item.id}>
-          <header>
-            <code>{item.name}</code>
-            <ToolState status={item.status} />
-          </header>
-          <pre aria-live={item.status === "running" ? "polite" : "off"}>
-            {item.result ?? item.liveOutput ?? "Waiting for output…"}
-          </pre>
-        </section>
+        <ToolRun key={item.id} tool={item} />
       ))}
     </div>
+  );
+}
+
+/** What a call was about: the file, command, search or address it named. */
+function toolTarget(args: Record<string, unknown>): string {
+  for (const key of ["file_path", "path", "command", "query", "pattern", "url", "name"]) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return value.replace(/\s+/g, " ").trim();
+  }
+  return "";
+}
+
+/**
+ * One call and its output. Folded once it is done: with every output open, a
+ * task of any length was a wall of text in which no step could be found.
+ */
+function ToolRun({ tool }: { tool: ToolCard }) {
+  const needsReading = tool.status === "error" || Boolean(tool.liveOutput && !tool.result);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? needsReading;
+  const target = toolTarget(tool.args);
+  return (
+    <section>
+      <button
+        type="button"
+        className="panel-run-head"
+        aria-expanded={open}
+        title={`${tool.name}${target ? ` · ${target}` : ""}`}
+        onClick={() => setChosen(!open)}
+      >
+        <ChevronRight aria-hidden size={12} className="panel-run-chevron" />
+        <span>{toolVerb(tool.name)}</span>
+        {target && <code>{target}</code>}
+        <ToolState status={tool.status} />
+      </button>
+      {open && (
+        <pre aria-live={tool.status === "running" ? "polite" : "off"}>
+          {tool.result ??
+            tool.liveOutput ??
+            (tool.status === "running" ? "Waiting for output…" : "No output was recorded.")}
+        </pre>
+      )}
+    </section>
   );
 }
 
@@ -482,7 +539,7 @@ function ToolState({ status }: { status: "running" | "ok" | "error" }) {
       ) : (
         <CircleX aria-hidden size={11} />
       )}
-      {status}
+      {TOOL_STATE_LABEL[status]}
     </span>
   );
 }

@@ -73,10 +73,14 @@ function CopyPath({ path }: { path: string }) {
       aria-label={copied ? "Path copied" : "Copy path"}
       title={copied ? "Copied" : "Copy path"}
       onClick={() => {
-        void navigator.clipboard?.writeText(path).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1_500);
-        });
+        navigator.clipboard
+          ?.writeText(path)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1_500);
+          })
+          // The desktop shell can refuse the clipboard; the path is on screen.
+          .catch(() => undefined);
       }}
     >
       {copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}

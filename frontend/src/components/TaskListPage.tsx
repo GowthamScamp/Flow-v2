@@ -1,55 +1,85 @@
 import { FlaskConical, Search, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import type { Bootstrap } from "../api/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SessionSummary } from "../api/types";
+import { backend } from "../api/client";
 import { useApp } from "../store/app";
+import { useRuns } from "../store/runs";
 import { appModeOf, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { SessionEntry } from "./SessionEntry";
 import { useSessionActions } from "./useSessionActions";
 import { Tip } from "./Tip";
+import { ErrorState, Skeleton } from "./ui/StateViews";
+
+/** Rows drawn at first, and added by each "Show more". */
+const PAGE_SIZE = 200;
 
 /**
  * Every task in Work (or session in Code), opened from the sidebar's
  * "All tasks". The sidebar's Recents is for getting back to what you were
  * doing; this page is for finding something older and for tidying up: search,
- * select, and delete many at once.
+ * select, and delete many at once. So it loads every task there is: the
+ * start-up snapshot holds only the newest 50, and anything older than those
+ * could be neither seen nor deleted here.
  *
  * It takes the main area the way a project's page does (`?view=tasks`), so
  * the task on screen keeps its connection underneath and closing this page
  * returns to it.
  */
 export function TaskListPage({
-  bootstrap,
   mode,
   onOpenSession,
   onNewConversation,
   onClose,
+  onDeleted,
 }: {
-  bootstrap: Bootstrap;
   mode: AppMode;
   onOpenSession: (id: string) => void;
   onNewConversation: () => void;
   onClose: () => void;
+  /** These went: the task under this page may be one of them. */
+  onDeleted?: (ids: string[]) => void;
 }) {
-  const refresh = useApp((state) => state.refresh);
+  const refreshApp = useApp((state) => state.refresh);
+  const runRevision = useRuns((state) => state.revision);
+  const [rows, setRows] = useState<SessionSummary[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
-  const { removeMany, error: bulkError } = useSessionActions(refresh);
   const noun = ITEM_NOUN[mode];
+  const latestLoad = useRef(0);
+  const load = useCallback(async () => {
+    const request = ++latestLoad.current;
+    try {
+      const next = await backend.allSessions(mode);
+      if (request !== latestLoad.current) return;
+      setRows(next);
+      setLoadError("");
+    } catch (cause) {
+      if (request !== latestLoad.current) return;
+      setLoadError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [mode]);
+  // When it opens, and whenever a run starts or ends: titles and counts move.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  const sessions = useMemo(
-    () =>
-      bootstrap.sessions.filter(
-        (item) =>
-          // A 2.x chat or research conversation is one of Work's tasks.
-          appModeOf(item.mode) === mode &&
-          (!query.trim() || item.title.toLowerCase().includes(query.trim().toLowerCase())),
-      ),
-    [bootstrap.sessions, mode, query],
-  );
+    void load();
+  }, [load, runRevision]);
+  /** After a rename or a delete: this list, and what the rest of the app shows. */
+  const changed = useCallback(async () => {
+    await Promise.all([load(), refreshApp()]);
+  }, [load, refreshApp]);
+  const { removeMany, error: bulkError } = useSessionActions(changed, onDeleted);
+  const sessions = useMemo(() => {
+    const wanted = query.trim().toLowerCase();
+    return (rows ?? []).filter(
+      (item) =>
+        // A 2.x chat or research conversation is one of Work's tasks.
+        appModeOf(item.mode) === mode && (!wanted || item.title.toLowerCase().includes(wanted)),
+    );
+  }, [rows, mode, query]);
+  useEffect(() => setLimit(PAGE_SIZE), [mode, query]);
 
   // Everything the user can act on is the selection intersected with what the
   // filter currently shows. `selected` deliberately keeps ids the filter hides
@@ -134,6 +164,11 @@ export function TaskListPage({
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !query) return;
+              event.preventDefault();
+              setQuery("");
+            }}
             placeholder={`Search ${noun.many}`}
             aria-label={`Search ${noun.many}`}
           />
@@ -178,9 +213,19 @@ export function TaskListPage({
         </p>
       )}
 
-      {sessions.length ? (
+      {rows === null ? (
+        loadError ? (
+          <ErrorState
+            title={`Could not load your ${noun.many}`}
+            detail={loadError}
+            onRetry={() => void load()}
+          />
+        ) : (
+          <Skeleton rows={6} label={`Loading ${noun.many}`} />
+        )
+      ) : sessions.length ? (
         <div className="task-list-rows">
-          {sessions.map((session) => (
+          {sessions.slice(0, limit).map((session) => (
             <SessionEntry
               key={session.id}
               session={session}
@@ -198,15 +243,20 @@ export function TaskListPage({
                   <time title={formatAbsolute(session.updated_at)}>
                     {formatRelative(session.updated_at)}
                   </time>
-                  {session.requires_rebind ? " · rebind required" : ""}
                 </>
               }
               onOpen={() => onOpenSession(session.id)}
-              onChanged={refresh}
+              onChanged={changed}
+              onDeleted={onDeleted}
               selected={selected.has(session.id)}
               onToggleSelected={() => toggleSelected(session.id)}
             />
           ))}
+          {sessions.length > limit && (
+            <button className="session-more" onClick={() => setLimit((value) => value + PAGE_SIZE)}>
+              Show {Math.min(PAGE_SIZE, sessions.length - limit)} more of {sessions.length - limit}
+            </button>
+          )}
         </div>
       ) : (
         <div className="hub-empty">

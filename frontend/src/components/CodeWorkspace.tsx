@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import {
+  AlertTriangle,
   BookOpenText,
   Check,
   ChevronRight,
@@ -24,7 +25,32 @@ import { backend, type WorkspaceTreeNode } from "../api/client";
 import type { WorkspaceProfile } from "../api/types";
 import { useNarrowerThan } from "../hooks/useNarrowerThan";
 import { useCodeGraphLive } from "../store/codeGraphLive";
+import { useSession } from "../store/session";
+import {
+  closeFile,
+  closeUnder,
+  editFile,
+  isDirty,
+  keepMyVersion,
+  openFile,
+  patchWorkspace,
+  refreshListing,
+  renameUnder,
+  requestFile,
+  restoreUnsavedFiles,
+  revealFolder,
+  saveFile,
+  setExpanded,
+  syncOpenFiles,
+  takeDiskVersion,
+  unsavedUnder,
+  useWorkspaceFiles,
+  workspaceView,
+  type OpenFile,
+} from "../store/workspaceFiles";
+import type { RevealLine } from "./CodeEditor";
 import { useConfirm } from "./ConfirmDialog";
+import { fileErrorText } from "./fileErrors";
 import { handleTabKeyDown } from "./tabKeyboard";
 import { Skeleton } from "./ui/StateViews";
 
@@ -33,32 +59,112 @@ const CodeEditor = lazy(async () => {
   return { default: module.CodeEditor };
 });
 
-interface OpenFile {
-  path: string;
-  content: string;
-  savedContent: string;
-  sha256: string;
-  language: string;
+/** How long to gather changes before reading the disk again. */
+const SYNC_DELAY_MS = 800;
+/** A confirmation goes away by itself; an error stays until the next action. */
+const NOTE_MS = 5_000;
+/** backend/app/api_v1.py search_workspace: matches returned at most. */
+const SEARCH_LIMIT = 100;
+
+/**
+ * Re-read the tree, and the open files that may have changed, when something
+ * wrote to this folder: the agent, a command it ran, a revert, or the user in
+ * another program. Changes are gathered first, so a run that writes twenty files
+ * costs a handful of reads rather than sixty.
+ */
+function useDiskChanges(
+  workspaceId: string | undefined,
+  onChange: (paths: Set<string> | null) => void,
+) {
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  // `null` in `pending` means "any file": the source did not say which.
+  const pending = useRef<Set<string> | null>(new Set());
+  const timer = useRef<number | null>(null);
+
+  const note = useCallback((paths: Iterable<string> | null) => {
+    if (paths === null) pending.current = null;
+    else for (const path of paths) pending.current?.add(path.replace(/\\/g, "/"));
+    timer.current ??= window.setTimeout(() => {
+      const changed = pending.current;
+      pending.current = new Set();
+      timer.current = null;
+      onChangeRef.current(changed);
+    }, SYNC_DELAY_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = null;
+      pending.current = new Set();
+    },
+    [workspaceId],
+  );
+
+  // Each approved write leaves a checkpoint naming its file; a revert updates it.
+  const artifacts = useSession((state) => state.artifacts);
+  const seen = useRef(artifacts);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = artifacts;
+    if (before === artifacts) return;
+    const known = new Set(before);
+    const written = artifacts
+      .filter((item) => item.kind === "file_checkpoint" && !known.has(item))
+      .map((item) => String(item.metadata.path ?? item.title));
+    if (written.length) note(written);
+  }, [artifacts, note]);
+
+  // A command can change any file, so look at them all once the run is over.
+  const busy = useSession((state) => state.busy);
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (wasBusy.current && !busy) note(null);
+    wasBusy.current = busy;
+  }, [busy, note]);
+
+  // The code graph's watcher sees every change to a source file, whoever made it.
+  const touched = useCodeGraphLive((state) => state.touched);
+  const lastTouch = useRef(Date.now());
+  useEffect(() => {
+    const since = lastTouch.current;
+    const recent = Object.entries(touched).filter(([, at]) => at > since);
+    if (!recent.length) return;
+    lastTouch.current = Math.max(...recent.map(([, at]) => at));
+    note(recent.map(([path]) => path));
+  }, [touched, note]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const all = () => note(null);
+    window.addEventListener("flow:file-reverted", all);
+    window.addEventListener("focus", all);
+    return () => {
+      window.removeEventListener("flow:file-reverted", all);
+      window.removeEventListener("focus", all);
+    };
+  }, [note, workspaceId]);
 }
 
-type ExplorerView = "files" | "search" | "git";
-
 export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
-  const [tree, setTree] = useState<WorkspaceTreeNode[]>([]);
-  const [files, setFiles] = useState<OpenFile[]>([]);
-  const [active, setActive] = useState<string | null>(null);
-  const [explorerView, setExplorerView] = useState<ExplorerView>("files");
-  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
-  const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<{ path: string; line: number; preview: string }[]>([]);
-  const [git, setGit] = useState<{
-    available: boolean;
-    branch: string | null;
-    status: string[];
-    error: string | null;
-  } | null>(null);
-  const [instructions, setInstructions] = useState<{ path: string; content: string }[]>([]);
-  const [status, setStatus] = useState("");
+  const workspaceId = workspace?.id;
+  // Everything worth coming back to lives in the store: this tab unmounts
+  // whenever another one is chosen.
+  const view = useWorkspaceFiles((state) =>
+    workspaceId ? state.byWorkspace[workspaceId] : undefined,
+  );
+  const { files, active, explorer, expanded, listing, query, search } =
+    view ?? workspaceView(undefined);
+  const git = listing?.git ?? null;
+  // Git adds a line of its own, "!! [status truncated…]", where its list was cut.
+  const changes = useMemo(
+    () => (git?.status ?? []).filter((line) => !line.startsWith("!!")),
+    [git?.status],
+  );
+  const cutShort = (git?.status.length ?? 0) > changes.length;
+  const instructions = listing?.instructions ?? [];
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState<{
     parent: string;
@@ -66,6 +172,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [reveal, setReveal] = useState<(RevealLine & { path: string }) | null>(null);
   const confirm = useConfirm();
   // Side by side, the explorer got a quarter of a panel that is ~27rem wide by
   // default, and every file name truncated to its first letter. The stylesheet
@@ -73,173 +180,144 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   // direction inline, which no container query can override.
   const frameRef = useRef<HTMLDivElement>(null);
   const stacked = useNarrowerThan(frameRef, 34);
-  const contextGeneration = useRef(0);
-  const refreshGeneration = useRef(0);
-  const searchGeneration = useRef(0);
   const focusSearch = useFocusOnMount<HTMLInputElement>();
-  const workspaceId = workspace?.id;
+  /** The workspace on screen, for answers that arrive after it changed. */
+  const workspaceRef = useRef(workspaceId);
+  workspaceRef.current = workspaceId;
 
-  const refreshWorkspace = useCallback(async () => {
-    if (!workspaceId) return;
-    const context = contextGeneration.current;
-    const request = ++refreshGeneration.current;
-    setLoading(true);
-    try {
-      const [nextTree, nextGit, nextInstructions] = await Promise.all([
-        backend.workspaceTree(workspaceId),
-        backend.git(workspaceId),
-        backend.instructions(workspaceId),
-      ]);
-      if (context !== contextGeneration.current || request !== refreshGeneration.current) return;
-      setTree(nextTree.entries);
-      setGit(nextGit);
-      setInstructions(nextInstructions.instructions);
-      setStatus("");
-    } catch (error) {
-      if (context !== contextGeneration.current || request !== refreshGeneration.current) return;
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (context === contextGeneration.current && request === refreshGeneration.current) {
-        setLoading(false);
-      }
-    }
-  }, [workspaceId]);
-
+  const say = useCallback((text: string) => setNote({ text, error: false }), []);
+  const fail = useCallback(
+    (error: unknown, path?: string) =>
+      setNote({
+        text: path
+          ? fileErrorText(error, path)
+          : error instanceof Error
+            ? error.message
+            : String(error),
+        error: true,
+      }),
+    [],
+  );
   useEffect(() => {
-    contextGeneration.current += 1;
-    refreshGeneration.current += 1;
-    searchGeneration.current += 1;
-    setTree([]);
-    setFiles([]);
-    setActive(null);
-    setMatches([]);
+    if (!note || note.error) return;
+    const timer = window.setTimeout(() => setNote(null), NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+
+  /** Read the tree again. Quiet unless it fails, or was asked for. */
+  const refresh = useCallback(
+    async (asked = false) => {
+      if (!workspaceId) return;
+      if (asked) setLoading(true);
+      try {
+        await refreshListing(workspaceId);
+        if (asked && workspaceRef.current === workspaceId) setNote(null);
+      } catch (error) {
+        if (workspaceRef.current === workspaceId) fail(error);
+      } finally {
+        if (asked) setLoading(false);
+      }
+    },
+    [fail, workspaceId],
+  );
+
+  const syncDisk = useCallback(
+    async (paths: Set<string> | null) => {
+      if (!workspaceId) return;
+      const [closed] = await Promise.all([syncOpenFiles(workspaceId, paths), refresh()]);
+      if (closed.length && workspaceRef.current === workspaceId) {
+        say(`Closed ${closed.join(", ")}: no longer in the folder.`);
+      }
+    },
+    [refresh, say, workspaceId],
+  );
+  useDiskChanges(workspaceId, (paths) => void syncDisk(paths));
+
+  // On arrival: whatever changed while this tab was not on screen, and the
+  // files that had unsaved edits when Flow was last closed.
+  useEffect(() => {
     setCreating(null);
     setRenaming(null);
     setDraft("");
-    void refreshWorkspace();
-  }, [refreshWorkspace]);
-
-  useEffect(() => {
+    setNote(null);
     if (!workspaceId) return;
-    const handleRevert = (event: Event) => {
-      const detail = (event as CustomEvent<{ path?: string; deleted?: boolean }>).detail;
-      const path = detail?.path;
-      if (!path) return;
-      if (detail.deleted) {
-        setFiles((items) => items.filter((item) => item.path !== path));
-        setActive((value) => (value === path ? null : value));
-      } else {
-        const context = contextGeneration.current;
-        void backend
-          .readFile(workspaceId, path)
-          .then((value) => {
-            if (context !== contextGeneration.current) return;
-            setFiles((items) =>
-              items.map((file) =>
-                file.path === path ? { ...value, savedContent: value.content } : file,
-              ),
-            );
-          })
-          .catch((error) => {
-            if (context === contextGeneration.current) {
-              setStatus(error instanceof Error ? error.message : String(error));
-            }
-          });
+    void syncDisk(null);
+    void restoreUnsavedFiles(workspaceId).then((count) => {
+      if (count && workspaceRef.current === workspaceId) {
+        say(`Restored unsaved edits in ${count === 1 ? "1 file" : `${count} files`}.`);
       }
-      void refreshWorkspace();
-    };
-    window.addEventListener("flow:file-reverted", handleRevert);
-    return () => window.removeEventListener("flow:file-reverted", handleRevert);
-  }, [refreshWorkspace, workspaceId]);
+    });
+  }, [say, syncDisk, workspaceId]);
 
   const current = files.find((file) => file.path === active) ?? null;
-  const dirty = current ? current.content !== current.savedContent : false;
+  const dirty = current ? isDirty(current) : false;
   const lines = useMemo(() => current?.content.split("\n").length ?? 1, [current?.content]);
 
   const open = useCallback(
-    async (path: string) => {
+    async (path: string, line: number | null = null, nonce = 0) => {
       if (!workspaceId || !path) return;
-      if (files.some((file) => file.path === path)) {
-        setActive(path);
-        return;
-      }
-      const context = contextGeneration.current;
       try {
-        const value = await backend.readFile(workspaceId, path);
-        if (context !== contextGeneration.current) return;
-        setFiles((items) =>
-          items.some((item) => item.path === path)
-            ? items
-            : [...items, { ...value, savedContent: value.content }],
-        );
-        setActive(path);
-        setStatus("");
+        await openFile(workspaceId, path);
+        if (workspaceRef.current !== workspaceId) return;
+        setNote(null);
+        setReveal(line === null ? null : { path, line, nonce });
       } catch (error) {
-        if (context !== contextGeneration.current) return;
-        setStatus(error instanceof Error ? error.message : String(error));
+        if (workspaceRef.current === workspaceId) fail(error, path);
       }
     },
-    [files, workspaceId],
+    [fail, workspaceId],
   );
 
-  // Opening a file from somewhere else in the app -- today the code map, which
-  // knows the file a graph node lives in but has no way to reach this editor.
+  // A file asked for elsewhere: the code map, or a search result here. It waits
+  // in the store, because the request usually comes before this tab is mounted.
+  const request = useWorkspaceFiles((state) => state.request);
   useEffect(() => {
-    if (!workspaceId) return;
-    const handleOpen = (event: Event) => {
-      const detail = (event as CustomEvent<{ path?: string }>).detail;
-      if (detail?.path) void open(detail.path);
-    };
-    window.addEventListener("flow:open-file", handleOpen);
-    return () => window.removeEventListener("flow:open-file", handleOpen);
-  }, [workspaceId, open]);
+    if (!request || request.workspaceId !== workspaceId) return;
+    useWorkspaceFiles.setState({ request: null });
+    void open(request.path, request.line, request.nonce);
+  }, [open, request, workspaceId]);
 
   async function save() {
-    if (!workspace || !current || !dirty) return;
-    const context = contextGeneration.current;
+    if (!workspaceId || !current) return;
+    const path = current.path;
     try {
-      const value = await backend.saveFile(workspace.id, {
-        path: current.path,
-        content: current.content,
-        expected_sha256: current.sha256,
-      });
-      if (context !== contextGeneration.current) return;
-      setFiles((items) =>
-        items.map((file) =>
-          file.path === current.path
-            ? { ...file, savedContent: file.content, sha256: value.sha256 }
-            : file,
-        ),
-      );
-      await refreshWorkspace();
-      setStatus(`Saved ${current.path} atomically.`);
+      const result = await saveFile(workspaceId, path);
+      if (result === "saved") {
+        void refresh();
+        say(`Saved ${path}.`);
+      } else if (result === "changed-on-disk") {
+        // The bar over the editor says what happened and offers both versions.
+        setNote(null);
+      }
     } catch (error) {
-      if (context !== contextGeneration.current) return;
-      setStatus(
-        error instanceof Error
-          ? `${error.message} Reload the file before retrying if it changed on disk.`
-          : String(error),
-      );
+      if (workspaceRef.current === workspaceId) fail(error, path);
     }
   }
 
-  async function search() {
-    if (!workspace || !query.trim()) return;
-    const context = contextGeneration.current;
-    const request = ++searchGeneration.current;
+  // Stable: a new function on every keystroke makes the editor reconfigure itself.
+  const editing = current?.path;
+  const edit = useCallback(
+    (content: string) => {
+      if (workspaceId && editing) editFile(workspaceId, editing, content);
+    },
+    [editing, workspaceId],
+  );
+
+  const searches = useRef(0);
+  async function runSearch() {
+    const text = query.trim();
+    if (!workspaceId || !text) return;
+    const mine = ++searches.current;
     setLoading(true);
     try {
-      const result = await backend.searchWorkspace(workspace.id, query.trim());
-      if (context !== contextGeneration.current || request !== searchGeneration.current) return;
-      setMatches(result.matches);
-      setStatus("");
+      const result = await backend.searchWorkspace(workspaceId, text);
+      if (mine !== searches.current) return;
+      patchWorkspace(workspaceId, { search: { query: text, matches: result.matches } });
+      setNote(null);
     } catch (error) {
-      if (context !== contextGeneration.current || request !== searchGeneration.current) return;
-      setStatus(error instanceof Error ? error.message : String(error));
+      if (mine === searches.current) fail(error);
     } finally {
-      if (context === contextGeneration.current && request === searchGeneration.current) {
-        setLoading(false);
-      }
+      if (mine === searches.current) setLoading(false);
     }
   }
 
@@ -263,22 +341,21 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
 
   /** Apply whichever inline entry edit is open. */
   async function submitEntryEdit() {
-    if (!workspace) return;
+    if (!workspaceId) return;
     const name = draft.trim();
     if (!name) return;
-    const context = contextGeneration.current;
     try {
       if (creating) {
         const path = creating.parent ? `${creating.parent}/${name}` : name;
-        const created = await backend.createWorkspaceEntry(workspace.id, {
+        const created = await backend.createWorkspaceEntry(workspaceId, {
           path,
           kind: creating.kind,
         });
         cancelEntryEdit();
-        await refreshWorkspace();
-        if (context !== contextGeneration.current) return;
+        if (creating.parent) setExpanded(workspaceId, creating.parent, true);
+        await refresh();
         if (creating.kind === "file") await open(created.path);
-        setStatus(`Created ${created.path}`);
+        if (workspaceRef.current === workspaceId) say(`Created ${created.path}`);
         return;
       }
       if (renaming) {
@@ -288,78 +365,61 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
           cancelEntryEdit();
           return;
         }
-        await backend.renameWorkspaceEntry(workspace.id, {
+        await backend.renameWorkspaceEntry(workspaceId, {
           path: renaming,
           new_path: nextPath,
         });
-        const previous = renaming;
+        renameUnder(workspaceId, renaming, nextPath);
         cancelEntryEdit();
-        await refreshWorkspace();
-        if (context !== contextGeneration.current) return;
-        // An open tab still points at the old path, and saving through it would
-        // recreate the file under its former name.
-        setFiles((items) =>
-          items.map((file) =>
-            file.path === previous || file.path.startsWith(`${previous}/`)
-              ? { ...file, path: file.path.replace(previous, nextPath) }
-              : file,
-          ),
-        );
-        setActive((value) =>
-          value === previous || value?.startsWith(`${previous}/`)
-            ? value.replace(previous, nextPath)
-            : value,
-        );
-        setStatus(`Renamed to ${nextPath}`);
+        await refresh();
+        if (workspaceRef.current === workspaceId) say(`Renamed to ${nextPath}`);
       }
     } catch (error) {
-      if (context !== contextGeneration.current) return;
-      setStatus(error instanceof Error ? error.message : String(error));
+      if (workspaceRef.current === workspaceId) fail(error);
     }
   }
 
   async function deleteEntry(node: WorkspaceTreeNode) {
-    if (!workspace) return;
+    if (!workspaceId) return;
     const directory = node.kind === "directory";
+    const unsaved = unsavedUnder(workspaceId, node.path).length;
+    const lost = unsaved
+      ? ` ${unsaved === 1 ? "Unsaved edits in an open file go" : `Unsaved edits in ${unsaved} open files go`} with it.`
+      : "";
     if (
       !(await confirm({
         title: `Delete ${node.path}?`,
-        body: directory
-          ? "The folder and everything inside it are removed from disk. This cannot be undone."
-          : "The file is removed from disk. This cannot be undone.",
+        body:
+          (directory
+            ? "The folder and everything inside it are removed from disk. This cannot be undone."
+            : "The file is removed from disk. This cannot be undone.") + lost,
         confirmLabel: "Delete",
         tone: "danger",
       }))
     ) {
       return;
     }
-    const context = contextGeneration.current;
     try {
-      const result = await backend.deleteWorkspaceEntry(workspace.id, node.path);
+      const result = await backend.deleteWorkspaceEntry(workspaceId, node.path);
       cancelEntryEdit();
-      await refreshWorkspace();
-      if (context !== contextGeneration.current) return;
       // Editing a tab whose file no longer exists would silently recreate it.
-      setFiles((items) =>
-        items.filter((file) => file.path !== node.path && !file.path.startsWith(`${node.path}/`)),
-      );
-      setActive((value) =>
-        value === node.path || value?.startsWith(`${node.path}/`) ? null : value,
-      );
-      setStatus(
+      closeUnder(workspaceId, node.path);
+      await refresh();
+      if (workspaceRef.current !== workspaceId) return;
+      say(
         directory
           ? `Deleted ${result.path} and ${result.removed - 1} item${result.removed === 2 ? "" : "s"} inside it`
           : `Deleted ${result.path}`,
       );
     } catch (error) {
-      if (context !== contextGeneration.current) return;
-      setStatus(error instanceof Error ? error.message : String(error));
+      if (workspaceRef.current === workspaceId) fail(error);
     }
   }
 
-  async function closeFile(file: OpenFile) {
+  async function close(file: OpenFile) {
+    if (!workspaceId) return;
     if (
-      file.content !== file.savedContent &&
+      (isDirty(file) || file.disk) &&
       !(await confirm({
         title: `Close ${file.path}?`,
         body: "Its unsaved editor changes are discarded.",
@@ -368,14 +428,10 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       }))
     )
       return;
-    setFiles((items) => items.filter((item) => item.path !== file.path));
-    if (active === file.path) {
-      const index = files.findIndex((item) => item.path === file.path);
-      setActive(files[index + 1]?.path ?? files[index - 1]?.path ?? null);
-    }
+    closeFile(workspaceId, file.path);
   }
 
-  if (!workspace) {
+  if (!workspace || !workspaceId) {
     return (
       <div className="artifact-empty">
         <Files aria-hidden size={28} />
@@ -420,9 +476,10 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                 <FolderPlus aria-hidden size={13} />
               </button>
               <button
-                onClick={() => void refreshWorkspace()}
+                onClick={() => void refresh(true)}
                 disabled={loading}
                 aria-label="Refresh workspace"
+                title="Refresh"
               >
                 <RefreshCw aria-hidden size={13} />
               </button>
@@ -440,21 +497,21 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                   role="tab"
                   id={`explorer-tab-${id}`}
                   aria-controls={`explorer-panel-${id}`}
-                  aria-selected={explorerView === id}
-                  tabIndex={explorerView === id ? 0 : -1}
-                  className={explorerView === id ? "active" : ""}
+                  aria-selected={explorer === id}
+                  tabIndex={explorer === id ? 0 : -1}
+                  className={explorer === id ? "active" : ""}
                   title={label}
                   aria-label={label}
-                  onClick={() => setExplorerView(id)}
+                  onClick={() => patchWorkspace(workspaceId, { explorer: id })}
                   onKeyDown={handleTabKeyDown}
                 >
                   <Icon aria-hidden size={14} />
-                  {id === "git" && git?.status.length ? <span>{git.status.length}</span> : null}
+                  {id === "git" && changes.length > 0 && <span>{changes.length}</span>}
                 </button>
               ))}
             </div>
 
-            {explorerView === "files" && (
+            {explorer === "files" && (
               <div
                 className="explorer-scroll"
                 role="tabpanel"
@@ -488,8 +545,14 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                       </button>
                     </form>
                   )}
+                  {!listing && !note?.error && <Skeleton rows={6} label="Loading the files" />}
+                  {listing?.entries.length === 0 && !creating && (
+                    <p className="empty-sidebar">
+                      This folder is empty. Add a file with the buttons above.
+                    </p>
+                  )}
                   <Tree
-                    nodes={tree}
+                    nodes={listing?.entries ?? []}
                     open={open}
                     actions={{
                       onRename: beginRename,
@@ -503,9 +566,14 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                     onDraft={setDraft}
                     onSubmit={() => void submitEntryEdit()}
                     onCancel={cancelEntryEdit}
-                    expanded={expandedDirs}
-                    setExpanded={setExpandedDirs}
+                    expanded={expanded}
+                    onExpand={(path, isOpen) => setExpanded(workspaceId, path, isOpen)}
                   />
+                  {listing?.truncated && (
+                    <p className="empty-sidebar">
+                      This folder is large, so some files are not listed. Search finds them all.
+                    </p>
+                  )}
                 </div>
                 {instructions.length > 0 && (
                   <div className="explorer-section">
@@ -522,7 +590,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
               </div>
             )}
 
-            {explorerView === "search" && (
+            {explorer === "search" && (
               <div
                 className="explorer-scroll"
                 role="tabpanel"
@@ -532,13 +600,13 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                 <div className="explorer-search">
                   <input
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    onKeyDown={(event) => event.key === "Enter" && void search()}
+                    onChange={(event) => patchWorkspace(workspaceId, { query: event.target.value })}
+                    onKeyDown={(event) => event.key === "Enter" && void runSearch()}
                     placeholder="Search text across files"
                     aria-label="Search workspace"
                   />
                   <button
-                    onClick={() => void search()}
+                    onClick={() => void runSearch()}
                     disabled={loading || !query.trim()}
                     aria-label="Run search"
                   >
@@ -546,22 +614,27 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                   </button>
                 </div>
                 <div className="search-results">
-                  <header>
-                    <span>{matches.length} results</span>
-                    {matches.length > 0 && (
+                  {search && (
+                    <header>
+                      <span>
+                        {search.matches.length >= SEARCH_LIMIT
+                          ? `First ${SEARCH_LIMIT} results`
+                          : `${search.matches.length} result${search.matches.length === 1 ? "" : "s"}`}
+                      </span>
                       <button
                         aria-label="Clear search results"
                         title="Clear results"
-                        onClick={() => setMatches([])}
+                        onClick={() => patchWorkspace(workspaceId, { search: null, query: "" })}
                       >
                         <X aria-hidden size={11} />
                       </button>
-                    )}
-                  </header>
-                  {matches.map((match) => (
+                    </header>
+                  )}
+                  {search?.matches.map((match) => (
                     <button
                       key={`${match.path}:${match.line}`}
-                      onClick={() => void open(match.path)}
+                      title={`${match.path}:${match.line}`}
+                      onClick={() => requestFile(workspaceId, match.path, match.line)}
                     >
                       <strong>
                         {match.path}:{match.line}
@@ -569,16 +642,18 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                       <small>{match.preview}</small>
                     </button>
                   ))}
-                  {!matches.length && (
+                  {!search?.matches.length && (
                     <p className="empty-sidebar">
-                      Enter a text query to search the registered workspace.
+                      {search
+                        ? `Nothing in this folder contains “${search.query}”.`
+                        : "Type some text and press Enter to find it in this folder's files."}
                     </p>
                   )}
                 </div>
               </div>
             )}
 
-            {explorerView === "git" && (
+            {explorer === "git" && (
               <div
                 className="explorer-scroll"
                 role="tabpanel"
@@ -588,22 +663,49 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                 <div className="git-summary">
                   <GitBranch aria-hidden size={13} />
                   <strong>{git?.branch ?? "No branch"}</strong>
-                  <span>{git?.available ? `${git.status.length} changed` : "Unavailable"}</span>
+                  <span>
+                    {git?.available
+                      ? `${changes.length}${cutShort ? "+" : ""} changed`
+                      : git
+                        ? "Unavailable"
+                        : ""}
+                  </span>
                 </div>
                 <div className="explorer-section git-files">
-                  {git?.available && git.status.length === 0 && <p>Working tree is clean.</p>}
+                  {git?.available && changes.length === 0 && <p>Working tree is clean.</p>}
                   {git?.available ? (
-                    git.status.slice(0, 200).map((line) => {
+                    changes.slice(0, GIT_ROWS).map((line) => {
                       const path = gitPath(line);
+                      const why = gitUnreadable(line, path);
                       return (
-                        <button key={line} onClick={() => void open(path)}>
+                        <button
+                          key={line}
+                          disabled={why !== null}
+                          title={why ?? `${gitState(line)}: ${path}`}
+                          onClick={() => {
+                            // Git names a new folder, not the files in it.
+                            if (path.endsWith("/")) revealFolder(workspaceId, path);
+                            else void open(path);
+                          }}
+                        >
                           <code>{line.slice(0, 2)}</code>
-                          <span>{line.slice(3)}</span>
+                          <span>{path}</span>
                         </button>
                       );
                     })
                   ) : (
-                    <p>{git?.error || "This workspace is not a Git repository."}</p>
+                    <p>
+                      {git
+                        ? git.error || "This workspace is not a Git repository."
+                        : "Reading the repository…"}
+                    </p>
+                  )}
+                  {(changes.length > GIT_ROWS || cutShort) && (
+                    <p>
+                      {cutShort
+                        ? "More files have changed than are listed here."
+                        : `and ${(changes.length - GIT_ROWS).toLocaleString()} more changed files`}
+                    </p>
                   )}
                 </div>
               </div>
@@ -624,14 +726,23 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                   className={`editor-tab ${active === file.path ? "active" : ""}`}
                   key={file.path}
                 >
-                  <button onClick={() => setActive(file.path)} title={file.path}>
+                  <button
+                    onClick={() => patchWorkspace(workspaceId, { active: file.path })}
+                    aria-current={active === file.path ? "true" : undefined}
+                    title={isDirty(file) ? `${file.path} · unsaved` : file.path}
+                  >
                     <File aria-hidden size={12} />
                     <span>
-                      {file.content !== file.savedContent ? "● " : ""}
+                      {isDirty(file) && (
+                        <>
+                          <span aria-hidden>● </span>
+                          <span className="sr-only">Unsaved: </span>
+                        </>
+                      )}
                       {file.path.split("/").pop()}
                     </span>
                   </button>
-                  <button onClick={() => void closeFile(file)} aria-label={`Close ${file.path}`}>
+                  <button onClick={() => void close(file)} aria-label={`Close ${file.path}`}>
                     <X aria-hidden size={11} />
                   </button>
                 </div>
@@ -642,19 +753,12 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                 <div className="editor-toolbar">
                   <code>{current.path}</code>
                   <span>
-                    {current.language} · {lines} lines
+                    {current.language} · {lines.toLocaleString()} {lines === 1 ? "line" : "lines"}
                   </span>
                   <button
-                    disabled={!dirty}
-                    onClick={() =>
-                      setFiles((items) =>
-                        items.map((file) =>
-                          file.path === current.path
-                            ? { ...file, content: file.savedContent }
-                            : file,
-                        ),
-                      )
-                    }
+                    disabled={!dirty || current.disk !== null}
+                    title="Go back to the saved text (Ctrl+Z brings your edits back)"
+                    onClick={() => editFile(workspaceId, current.path, current.savedContent)}
                   >
                     <RotateCcw aria-hidden size={11} /> Revert
                   </button>
@@ -664,22 +768,40 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                   >
                     <Network aria-hidden size={11} /> Graph
                   </button>
-                  <button className="save-file" disabled={!dirty} onClick={() => void save()}>
+                  <button
+                    className="save-file"
+                    disabled={!dirty || current.disk !== null}
+                    title="Save (Ctrl+S)"
+                    onClick={() => void save()}
+                  >
                     <Save aria-hidden size={11} /> Save
                   </button>
                 </div>
+                {current.disk && (
+                  <div className="editor-conflict" role="alert">
+                    <AlertTriangle aria-hidden size={14} />
+                    <span>
+                      {current.disk.deleted
+                        ? "This file was deleted while it had unsaved edits here."
+                        : "This file changed on disk while it had unsaved edits here."}
+                    </span>
+                    <button onClick={() => takeDiskVersion(workspaceId, current.path)}>
+                      {current.disk.deleted ? "Close it" : "Load the new version"}
+                    </button>
+                    <button onClick={() => keepMyVersion(workspaceId, current.path)}>
+                      Keep my edits
+                    </button>
+                  </div>
+                )}
                 <Suspense fallback={<Skeleton rows={6} label="Loading the editor" />}>
                   <CodeEditor
                     path={current.path}
+                    documentKey={`${workspaceId}:${current.path}`}
                     value={current.content}
-                    onChange={(content) =>
-                      setFiles((items) =>
-                        items.map((file) =>
-                          file.path === current.path ? { ...file, content } : file,
-                        ),
-                      )
-                    }
+                    onChange={edit}
                     onSave={() => void save()}
+                    reveal={reveal?.path === current.path ? reveal : null}
+                    onRevealed={() => setReveal(null)}
                   />
                 </Suspense>
               </>
@@ -687,12 +809,20 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
               <div className="artifact-empty">
                 <File aria-hidden size={28} />
                 <h2>Open a file</h2>
-                <p>Browse, search, or choose a changed file. Saves are hash-checked and atomic.</p>
+                <p>
+                  Browse, search, or choose a changed file. A save never overwrites a change made
+                  outside the editor.
+                </p>
               </div>
             )}
-            {status && (
-              <div className="editor-status" role="status">
-                {status}
+            {note && (
+              <div className={`editor-status${note.error ? " error" : ""}`} role="status">
+                {note.text}
+                {note.error && (
+                  <button onClick={() => setNote(null)} aria-label="Dismiss this message">
+                    <X aria-hidden size={11} />
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -721,7 +851,7 @@ function Tree({
   onSubmit,
   onCancel,
   expanded,
-  setExpanded,
+  onExpand,
 }: {
   nodes: WorkspaceTreeNode[];
   open: (path: string) => Promise<void>;
@@ -732,8 +862,8 @@ function Tree({
   onDraft: (value: string) => void;
   onSubmit: () => void;
   onCancel: () => void;
-  expanded: Set<string>;
-  setExpanded: React.Dispatch<React.SetStateAction<Set<string>>>;
+  expanded: ReadonlySet<string>;
+  onExpand: (path: string, open: boolean) => void;
 }) {
   const focusName = useFocusOnMount<HTMLInputElement>();
   const inline = (label: string) => (
@@ -768,16 +898,7 @@ function Tree({
           <details
             key={node.path}
             open={expanded.has(node.path)}
-            onToggle={(event) => {
-              const isOpen = event.currentTarget.open;
-              setExpanded((current) => {
-                if (isOpen === current.has(node.path)) return current;
-                const next = new Set(current);
-                if (isOpen) next.add(node.path);
-                else next.delete(node.path);
-                return next;
-              });
-            }}
+            onToggle={(event) => onExpand(node.path, event.currentTarget.open)}
           >
             <summary>
               <ChevronRight className="tree-chevron" aria-hidden size={11} />
@@ -801,6 +922,10 @@ function Tree({
                       ? `New folder in ${node.name}`
                       : `New file in ${node.name}`,
                   )}
+                {!node.children && <p className="empty-sidebar">Reading…</p>}
+                {node.children?.length === 0 && creating?.parent !== node.path && (
+                  <p className="empty-sidebar">Empty folder</p>
+                )}
                 <Tree
                   nodes={node.children ?? []}
                   open={open}
@@ -812,7 +937,7 @@ function Tree({
                   onSubmit={onSubmit}
                   onCancel={onCancel}
                   expanded={expanded}
-                  setExpanded={setExpanded}
+                  onExpand={onExpand}
                 />
               </div>
             )}
@@ -892,7 +1017,28 @@ function RowActions({ node, actions }: { node: WorkspaceTreeNode; actions: Entry
   );
 }
 
+const GIT_ROWS = 200;
+
+/** The path a `git status --short` line is about; a rename's new one. */
 function gitPath(line: string): string {
   const path = line.slice(3).split(" -> ").pop()?.trim() ?? "";
   return path.replace(/^"|"$/g, "");
+}
+
+/** What Git's two letters say, in words. */
+function gitState(line: string): string {
+  const code = line.slice(0, 2);
+  if (code === "??") return "New";
+  if (code === "UU" || code === "AA" || code === "DD" || code.includes("U")) return "In conflict";
+  if (code.includes("D")) return "Deleted";
+  if (code.includes("R")) return "Renamed";
+  if (code.includes("A")) return "Added";
+  return "Changed";
+}
+
+/** Why a changed file cannot be opened here, or null when it can. */
+function gitUnreadable(line: string, path: string): string | null {
+  if (path.startsWith("../")) return `${path} is outside this workspace`;
+  if (gitState(line) === "Deleted") return `${path} was deleted`;
+  return null;
 }

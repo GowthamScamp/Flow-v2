@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
 import type { AppSettings, Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
 import { useTheme } from "../store/theme";
-import { shortcutError } from "../lib/shortcuts";
+import { toast } from "../store/toasts";
+import { rebase, sameSettings } from "../lib/mergeSettings";
 import { ProviderSettingsPanel } from "./ProviderSettings";
 import { AboutSection } from "./settings/AboutSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
@@ -22,6 +23,33 @@ import { UsageSection } from "./settings/UsageSection";
 import { WorkspaceSection } from "./settings/WorkspaceSection";
 import { SETTINGS_SECTIONS, type Section } from "./settingsSections";
 
+/** Theme, scale and motion, as chosen, on the whole app. */
+function paintAppearance(
+  appearance: AppSettings["appearance"],
+  adoptTheme: (next: AppSettings["appearance"]) => void,
+): void {
+  adoptTheme(appearance);
+  document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
+  document.documentElement.classList.toggle("reduced-motion", appearance.reduced_motion);
+}
+
+/** How long an edit rests before it is saved, so typing is one save. */
+const SAVE_DELAY_MS = 600;
+
+/** Save the settings, then hand the desktop shell the ones it applies itself. */
+async function persist(
+  settings: AppSettings,
+): Promise<{ saved: AppSettings; desktopWarning: string }> {
+  const saved = await backend.saveSettings(settings);
+  if (!window.flowDesktop) return { saved, desktopWarning: "" };
+  try {
+    await window.flowDesktop.applyDesktopSettings(saved.desktop);
+    return { saved, desktopWarning: "" };
+  } catch (error) {
+    return { saved, desktopWarning: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export function SettingsView({
   bootstrap,
   initialSection = "providers",
@@ -34,7 +62,7 @@ export function SettingsView({
 }) {
   const [section, setSection] = useState<Section>(initialSection);
   useEffect(() => setSection(initialSection), [initialSection]);
-  const [draft, setDraft] = useState<AppSettings>(bootstrap.settings);
+  const [draft, setDraftState] = useState<AppSettings>(bootstrap.settings);
   const [status, setStatus] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const refresh = useApp((state) => state.refresh);
@@ -42,134 +70,156 @@ export function SettingsView({
 
   const settingsRef = useRef(bootstrap.settings);
   settingsRef.current = bootstrap.settings;
+  /** The newest draft, ahead of the render that will show it. */
   const draftRef = useRef(draft);
-  draftRef.current = draft;
-  /** The last settings the server confirmed, serialized, to tell edits apart. */
-  const savedRef = useRef(JSON.stringify(bootstrap.settings));
-  const saveRef = useRef<(next?: AppSettings) => Promise<void>>(async () => undefined);
+  /** The settings the server last confirmed: what tells an edit apart. */
+  const savedRef = useRef(bootstrap.settings);
+
+  const replaceDraft = useCallback((next: AppSettings) => {
+    draftRef.current = next;
+    setDraftState(next);
+  }, []);
+
+  /**
+   * An edit from a section. It was made on this render's draft, which may be
+   * behind by the time it arrives (a question was answered first, a key was
+   * stored meanwhile), so only what it changed is applied to the newest one.
+   */
+  function setDraft(next: AppSettings) {
+    replaceDraft(rebase(draft, next, draftRef.current));
+  }
 
   useEffect(() => {
-    // Server-side deletes clear selected profile IDs. Only replace the local
-    // draft when the persisted settings revision changes, so health refreshes
-    // do not erase unrelated edits that are still being saved.
-    setDraft(settingsRef.current);
-    savedRef.current = JSON.stringify(settingsRef.current);
-  }, [bootstrap.settings.updated_at]);
+    // The settings changed outside this window: a removed model, a folder's
+    // own update, "Always allow" in a session. Take that in under whatever is
+    // still being edited here, rather than over it.
+    const server = settingsRef.current;
+    if (new Date(server.updated_at) < new Date(savedRef.current.updated_at)) return;
+    replaceDraft(rebase(savedRef.current, draftRef.current, server));
+    savedRef.current = server;
+  }, [bootstrap.settings.updated_at, replaceDraft]);
+
+  // What this window opened with may be old: a session's "Always allow" saves
+  // a rule without reloading the app. Saved whole, old settings would undo it.
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  // One save at a time, in order: two at once could land the wrong way round.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  /** What the last save left undone: all of it, or the desktop shell's part. */
+  const undone = useRef<"save" | "desktop" | null>(null);
+  const saving = useRef(false);
+  const save = useCallback((): Promise<void> => {
+    queue.current = queue.current.then(async () => {
+      const sent = draftRef.current;
+      if (sameSettings(sent, savedRef.current) && undone.current === null) return;
+      setSaveState("saving");
+      saving.current = true;
+      try {
+        const { saved, desktopWarning } = await persist(sent);
+        // Edits made while this was saving are kept, and saved next.
+        const next = rebase(sent, draftRef.current, saved);
+        savedRef.current = saved;
+        undone.current = desktopWarning ? "desktop" : null;
+        replaceDraft(next);
+        setStatus(
+          desktopWarning
+            ? `Saved, but desktop preferences could not be applied: ${desktopWarning}`
+            : "",
+        );
+        setSaveState(desktopWarning ? "error" : "saved");
+      } catch (error) {
+        undone.current = "save";
+        setStatus(error instanceof Error ? error.message : String(error));
+        setSaveState("error");
+        return;
+      } finally {
+        saving.current = false;
+      }
+      await refresh();
+    });
+    return queue.current;
+  }, [refresh, replaceDraft]);
 
   // Changes save as they are made (spec: "changes save immediately"): no Save
   // button to forget, and nothing lost when the drawer closes (B-016).
   useEffect(() => {
-    if (JSON.stringify(draft) === savedRef.current) return;
-    const invalid = shortcutError(draft.keyboard_shortcuts);
-    if (invalid) {
-      setStatus(invalid);
-      setSaveState("error");
+    if (sameSettings(draft, savedRef.current)) {
+      // The edit that failed to save, or was waiting to, was taken back.
+      if (undone.current === "save") undone.current = null;
+      if (!saving.current && undone.current === null) {
+        setSaveState((now) => (now === "saving" || now === "error" ? "idle" : now));
+      }
       return;
     }
     setSaveState("saving");
-    const timer = window.setTimeout(() => void saveRef.current(draft), 600);
+    const timer = window.setTimeout(() => void save(), SAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [draft]);
+  }, [draft, save]);
 
-  // Closing the drawer flushes an edit still inside the debounce window.
+  // Closing flushes an edit still inside the delay, or one that failed. With
+  // the window gone there is nowhere here to say it failed, so a toast does.
   useEffect(
     () => () => {
-      const pending = draftRef.current;
-      if (JSON.stringify(pending) === savedRef.current) return;
-      if (shortcutError(pending.keyboard_shortcuts)) return;
-      void backend
-        .saveSettings(pending)
-        .then(() => refresh())
-        .catch(() => undefined);
+      void queue.current.then(async () => {
+        const pending = draftRef.current;
+        if (sameSettings(pending, savedRef.current)) return;
+        try {
+          savedRef.current = (await persist(pending)).saved;
+          await refresh();
+        } catch (error) {
+          paintAppearance(savedRef.current.appearance, adoptTheme);
+          toast({
+            level: "error",
+            title: "Your last change in Settings was not saved",
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
     },
-    [refresh],
+    [adoptTheme, refresh],
   );
 
-  useEffect(() => {
-    const appearance = draft.appearance;
-    // All three palette axes, not just light/dark: the family and accent
-    // pickers below paint live, and closing without saving must put every one
-    // of them back the way the persisted settings had them.
-    adoptTheme(appearance);
-    document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
-    document.documentElement.classList.toggle("reduced-motion", appearance.reduced_motion);
-    return () => {
-      const persisted = bootstrap.settings.appearance;
-      adoptTheme(persisted);
-      document.documentElement.style.fontSize = `${Math.round(persisted.font_scale * 100)}%`;
-      document.documentElement.classList.toggle("reduced-motion", persisted.reduced_motion);
-    };
-  }, [bootstrap.settings.appearance, draft.appearance, adoptTheme]);
+  // Appearance shows as it is chosen. Every change is saved, so there is
+  // nothing to put back when the window closes.
+  useEffect(() => paintAppearance(draft.appearance, adoptTheme), [draft.appearance, adoptTheme]);
 
-  async function saveSettings(next = draft) {
-    const invalidShortcut = shortcutError(next.keyboard_shortcuts);
-    if (invalidShortcut) {
-      setStatus(invalidShortcut);
-      setSaveState("error");
-      return;
-    }
-    setSaveState("saving");
-    const sent = JSON.stringify(next);
-    try {
-      const saved = await backend.saveSettings(next);
-      let desktopWarning = "";
-      if (window.flowDesktop) {
-        try {
-          await window.flowDesktop.applyDesktopSettings(saved.desktop);
-        } catch (error) {
-          desktopWarning = error instanceof Error ? error.message : String(error);
-        }
-      }
-      savedRef.current = JSON.stringify(saved);
-      // Edits made while this save was in flight are kept and saved next; only
-      // an unchanged draft adopts the server's copy.
-      if (JSON.stringify(draftRef.current) === sent) setDraft(saved);
-      else setDraft({ ...draftRef.current, updated_at: saved.updated_at });
-      setStatus(
-        desktopWarning
-          ? `Saved, but desktop preferences could not be applied: ${desktopWarning}`
-          : "",
-      );
-      setSaveState(desktopWarning ? "error" : "saved");
-      await refresh();
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-      setSaveState("error");
-    }
+  /** A choice that applies now rather than after the delay. */
+  function change(patch: Partial<AppSettings>): Promise<void> {
+    replaceDraft({ ...draftRef.current, ...patch });
+    return save();
   }
 
-  saveRef.current = saveSettings;
+  // A section opens at its top, and its entry in the list is in view.
+  const contentRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+    if (contentRef.current?.parentElement) contentRef.current.parentElement.scrollTop = 0;
+    navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [section]);
 
-  const current = SETTINGS_SECTIONS.find((item) => item.id === section);
-  /**
-   * Sections that own their own save affordance, or have nothing to save, so
-   * the footer stays hidden.
-   */
-  const selfSaving: Section[] = [
-    "providers",
-    "workspaces",
-    "permissions",
-    "audit",
-    "diagnostics",
-    "about",
-  ];
+  function openSection(next: Section) {
+    setSection(next);
+    onSectionChange?.(next);
+  }
+
+  const shown = section === "limits" ? "agent" : section;
+  const current = SETTINGS_SECTIONS.find((item) => item.id === shown);
+  /** Sections with nothing here to save, or that say so where it happens. */
+  const quiet: Section[] = ["providers", "workspaces", "audit", "diagnostics", "about"];
+  // A failed save is said in every section: the settings are saved as one.
+  const showFooter = !quiet.includes(section) || saveState !== "idle";
 
   return (
     <div className="settings-layout">
       {/* No heading of its own: the drawer that hosts this already titles it
           "Settings", and a second "Settings" just below read as a glitch. */}
-      {/* Below 820px the nav row cannot show 13 sections; a picker can (B-037). */}
+      {/* Below 820px a row cannot show every section; a picker can (B-037). */}
       <label className="settings-nav-select">
         <span className="sr-only">Settings section</span>
-        <select
-          value={section === "limits" ? "agent" : section}
-          onChange={(event) => {
-            const next = event.target.value as Section;
-            setSection(next);
-            setStatus("");
-            onSectionChange?.(next);
-          }}
-        >
+        <select value={shown} onChange={(event) => openSection(event.target.value as Section)}>
           {SETTINGS_SECTIONS.map((item) => (
             <option key={item.id} value={item.id}>
               {item.label}
@@ -177,17 +227,13 @@ export function SettingsView({
           ))}
         </select>
       </label>
-      <nav className="settings-nav" aria-label="Settings sections">
+      <nav className="settings-nav" aria-label="Settings sections" ref={navRef}>
         {SETTINGS_SECTIONS.map((item) => (
           <button
-            aria-current={section === item.id ? "page" : undefined}
+            aria-current={shown === item.id ? "page" : undefined}
             key={item.id}
-            className={section === item.id ? "active" : ""}
-            onClick={() => {
-              setSection(item.id);
-              setStatus("");
-              onSectionChange?.(item.id);
-            }}
+            className={shown === item.id ? "active" : ""}
+            onClick={() => openSection(item.id)}
           >
             <strong>{item.label}</strong>
             <span>{item.description}</span>
@@ -195,7 +241,7 @@ export function SettingsView({
         ))}
       </nav>
 
-      <section className="settings-content">
+      <section className="settings-content" ref={contentRef}>
         <header>
           <p className="eyebrow">{current?.description}</p>
           <h2>{current?.label}</h2>
@@ -206,7 +252,7 @@ export function SettingsView({
             <ProviderSettingsPanel
               bootstrap={bootstrap}
               refresh={refresh}
-              onSelect={(selected_provider_id) => saveSettings({ ...draft, selected_provider_id })}
+              onSelect={(selected_provider_id) => change({ selected_provider_id })}
               onRuntimeChange={() => undefined}
             />
             {bootstrap.providers.some((provider) => provider.kind === "ollama") && (
@@ -218,11 +264,18 @@ export function SettingsView({
           <WorkspaceSection
             bootstrap={bootstrap}
             refresh={refresh}
-            onSelect={(selected_workspace_id) => saveSettings({ ...draft, selected_workspace_id })}
+            onSelect={(selected_workspace_id) => change({ selected_workspace_id })}
             onRuntimeChange={() => undefined}
           />
         )}
-        {section === "permissions" && <PermissionSection bootstrap={bootstrap} refresh={refresh} />}
+        {section === "permissions" && (
+          <PermissionSection
+            bootstrap={bootstrap}
+            refresh={refresh}
+            draft={draft}
+            setDraft={setDraft}
+          />
+        )}
         {(section === "apps" || section === "browser") && (
           <AppsSection draft={draft} setDraft={setDraft} view={section} />
         )}
@@ -233,24 +286,28 @@ export function SettingsView({
             refresh={refresh}
             draft={draft}
             setDraft={setDraft}
-            onSelectProfile={(research) => saveSettings({ ...draft, research })}
+            onSelectProfile={(research) => {
+              setDraft({ ...draft, research });
+              return save();
+            }}
             onDeactivate={async (profileId) => {
               // Only clear the selection if the deleted profile was the one
               // selected; otherwise a delete elsewhere would silently switch
               // research off.
-              if (bootstrap.settings.research.selected_search_profile_id !== profileId) {
-                await refresh();
-                return;
+              const { research } = draftRef.current;
+              if (research.selected_search_profile_id === profileId) {
+                await change({
+                  research: {
+                    ...research,
+                    selected_search_profile_id: null,
+                    search_backend: "disabled",
+                    searxng_base_url: null,
+                  },
+                });
               }
-              await saveSettings({
-                ...bootstrap.settings,
-                research: {
-                  ...bootstrap.settings.research,
-                  selected_search_profile_id: null,
-                  search_backend: "disabled",
-                  searxng_base_url: null,
-                },
-              });
+              // The list of services is not part of the settings.
+              await save();
+              await refresh();
             }}
           />
         )}
@@ -272,7 +329,7 @@ export function SettingsView({
         {section === "audit" && <AuditSection />}
         {section === "about" && <AboutSection />}
 
-        {!selfSaving.includes(section) && (
+        {showFooter && (
           <div className={`settings-footer settings-autosave ${saveState}`}>
             <span role="status" aria-live="polite">
               {saveState === "saving"
@@ -284,7 +341,7 @@ export function SettingsView({
                     : "Changes save automatically."}
             </span>
             {saveState === "error" && (
-              <button className="quiet-action" onClick={() => void saveSettings()}>
+              <button className="quiet-action" onClick={() => void save()}>
                 Try again
               </button>
             )}

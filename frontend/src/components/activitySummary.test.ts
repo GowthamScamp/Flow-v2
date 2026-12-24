@@ -83,6 +83,32 @@ describe("activity wording", () => {
     expect(stepTitle(steps[3] as ToolCard)).toBe("Charged Black Holes");
   });
 
+  it("names the file that was read, by the argument the tool uses", () => {
+    const read = call("read_file", { file_path: "docs/plan.md" }, "text");
+    expect(stepTitle(read)).toBe("Read docs/plan.md");
+    expect(liveLabel(call("read_file", { file_path: "docs/plan.md" }))).toBe(
+      "Reading docs/plan.md…",
+    );
+    // 2.x transcripts still hold the older argument.
+    expect(stepTitle(call("read_file", { path: "a.ts" }, "text"))).toBe("Read a.ts");
+  });
+
+  it("calls a search of the files what it is in Work and in Code", () => {
+    const steps = [call("grep", { pattern: "invoice" }, "found"), call("list_dir", {}, "a")];
+    expect(stepTitle(steps[0])).toBe("Searched files for “invoice”");
+    expect(activitySummary(steps)).toBe("2 code searches");
+    expect(activitySummary(steps, false)).toBe("2 file searches");
+  });
+
+  it("says what the code graph was asked", () => {
+    expect(stepTitle(call("graph_query", { action: "callers", name: "parse" }, "x"))).toBe(
+      "Checked the code graph: callers “parse”",
+    );
+    expect(liveLabel(call("graph_query", { action: "overview" }))).toBe(
+      "Checking the code graph: overview…",
+    );
+  });
+
   it("does not claim a duration it does not know", () => {
     // A reopened conversation keeps the thinking, not its timing.
     expect(activitySummary([thought(0, 0)])).toBe("Thought");

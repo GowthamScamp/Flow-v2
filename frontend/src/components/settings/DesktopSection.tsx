@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Bootstrap } from "../../api/types";
+import { useConfirm } from "../ConfirmDialog";
 import { ToggleRow, type DraftProps } from "./rows";
 
 /**
@@ -22,6 +23,9 @@ export function DesktopSection({
   const [diagnostics, setDiagnostics] = useState<FlowDesktopDiagnostics | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Bumped by a restart, so the health line is read again. */
+  const [restarts, setRestarts] = useState(0);
+  const confirm = useConfirm();
 
   async function collectDiagnostics() {
     if (!bridge) return;
@@ -66,11 +70,22 @@ export function DesktopSection({
 
   async function restartBackend() {
     if (!bridge) return;
+    if (
+      !(await confirm({
+        title: "Restart Flow's backend?",
+        body: "Anything running is stopped, in every task and session. Your tasks and settings stay.",
+        confirmLabel: "Restart",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
     setBusy(true);
     setStatus("Restarting the local backend…");
     try {
       await bridge.restartBackend();
       setStatus("Local backend restarted.");
+      setRestarts((count) => count + 1);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -86,15 +101,16 @@ export function DesktopSection({
     <div className="settings-stack">
       {showDiagnostics && (
         <>
-          <BackendHealth />
+          <BackendHealth key={restarts} />
           <div className="safety-callout">
-            <strong>Credential storage</strong>
+            <strong>Where API keys are kept</strong>
             <p>
-              {security.credential_store.replaceAll("_", " ")} ·{" "}
-              {security.credential_store_durable ? "durable" : "process only"}
+              {security.credential_store_durable
+                ? `In this computer's credential store (${security.credential_store.replaceAll("_", " ")}).`
+                : "In memory, until Flow closes: this computer has no credential store Flow can use. Enter them again next time."}
               {security.authenticated_transport
-                ? " · authenticated local transport"
-                : " · development transport"}
+                ? " Only this window can talk to the backend."
+                : " Development mode: the backend answers without a token."}
             </p>
           </div>
         </>
@@ -114,7 +130,7 @@ export function DesktopSection({
             </p>
           )}
           <ToggleRow
-            label="Restore window and panels"
+            label="Reopen the window at its last size and place"
             checked={draft.desktop.restore_window}
             onChange={(restore_window) => patch({ restore_window })}
           />
@@ -124,13 +140,13 @@ export function DesktopSection({
             onChange={(open_logs_on_error) => patch({ open_logs_on_error })}
           />
           <ToggleRow
-            label="Notify me when a long run finishes"
+            label="Notify me when Flow needs me, or a long run ends"
             checked={draft.desktop.notify_when_done}
             onChange={(notify_when_done) => patch({ notify_when_done })}
           />
           <p className="settings-hint">
-            While Flow is in the background: a run of more than a minute that ends, or a research
-            plan waiting for you to review it.
+            While Flow is in the background: when a task is waiting for your answer, and when a run
+            of a minute or more finishes or fails. Click one to open its task.
           </p>
         </>
       )}

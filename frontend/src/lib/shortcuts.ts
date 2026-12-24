@@ -72,6 +72,8 @@ const KEY_ALIASES: Record<string, string> = {
 
 export interface ShortcutEvent {
   key: string;
+  /** The physical key (`KeyboardEvent.code`), for a layout with other letters. */
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
@@ -169,7 +171,7 @@ export function matchesShortcut(
   const parts = normalized.split("+");
   const expectedKey = parts[parts.length - 1];
   const expected = new Set(parts.slice(0, -1));
-  const eventKey = event.key === " " ? "Space" : normalizeEventKey(event.key);
+  const eventKey = event.key === " " ? "Space" : normalizeEventKey(event);
 
   const primaryPressed = event.ctrlKey || event.metaKey;
   if (expected.has("Mod")) {
@@ -183,9 +185,31 @@ export function matchesShortcut(
   return expectedKey === eventKey;
 }
 
-function normalizeEventKey(key: string): string {
-  if (key.length === 1 && /^[a-z0-9]$/i.test(key)) return key.toUpperCase();
-  return KEY_ALIASES[key.toLowerCase()] ?? key;
+/** The unshifted character on each punctuation key a shortcut may use. */
+const PUNCTUATION_CODES: Record<string, string> = {
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Semicolon: ";",
+  Quote: "'",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Minus: "-",
+  Equal: "=",
+};
+
+/**
+ * The key a shortcut names. What was typed decides, so A is A wherever a
+ * layout puts it. When that is not a key a shortcut can name -- "л" on a
+ * Russian layout's K, ">" for Shift+. -- the key's own position does.
+ */
+function normalizeEventKey({ key, code = "" }: ShortcutEvent): string {
+  if (/^[a-z0-9]$/i.test(key)) return key.toUpperCase();
+  const alias = KEY_ALIASES[key.toLowerCase()];
+  if (alias) return alias;
+  if (Object.values(PUNCTUATION_CODES).includes(key)) return key;
+  return /^(?:Key|Digit)([A-Z0-9])$/.exec(code)?.[1] ?? PUNCTUATION_CODES[code] ?? key;
 }
 
 /**

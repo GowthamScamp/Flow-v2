@@ -26,6 +26,8 @@ export default function MermaidDiagram({ code }: { code: string }) {
         htmlLabels: false,
         flowchart: { htmlLabels: false },
         maxTextSize: 50_000,
+        // Its own error picture is drawn into the page body, outside the reply.
+        suppressErrorRendering: true,
       });
       const { svg } = await mermaid.render(`mermaid-${id}`, code);
       if (active) setUrl(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
@@ -38,7 +40,14 @@ export default function MermaidDiagram({ code }: { code: string }) {
   }, [code, id]);
 
   if (failed) {
-    return <p className="mermaid-error">This diagram could not be drawn; its source is below.</p>;
+    return (
+      <>
+        <p className="mermaid-error">This diagram could not be drawn; its source is below.</p>
+        <pre>
+          <code>{code}</code>
+        </pre>
+      </>
+    );
   }
   if (!url) return <p className="mermaid-loading">Drawing diagram…</p>;
   return <img className="mermaid-diagram" src={url} alt="Diagram" />;

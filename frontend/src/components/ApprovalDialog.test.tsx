@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reduce, useSession } from "../store/session";
-import { ApprovalDialog, sessionScopeSentence } from "./ApprovalDialog";
+import { ApprovalDialog, sessionScopeSentence, SETTLE_MS } from "./ApprovalDialog";
 
 describe("ApprovalDialog", () => {
   const answerApproval = vi.fn();
@@ -29,6 +29,97 @@ describe("ApprovalDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply my version" }));
 
     expect(answerApproval).toHaveBeenCalledWith(true, "reviewed\n");
+  });
+
+  it("answers from the keyboard with Alt+A and Alt+D", () => {
+    render(<ApprovalDialog />);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "d", altKey: true });
+    expect(answerApproval).toHaveBeenLastCalledWith(false, undefined, undefined, { message: "" });
+    fireEvent.keyDown(dialog, { key: "a", altKey: true });
+    expect(answerApproval).toHaveBeenLastCalledWith(true, undefined);
+  });
+
+  it("ignores the Space of a sentence being typed as it opens", () => {
+    // It takes focus from the message box, and Space on a focused button is a
+    // click: the request was answered before it could be read.
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    render(<ApprovalDialog />);
+    const reject = screen.getByRole("button", { name: "Reject" });
+    expect(fireEvent.keyDown(reject, { key: " " })).toBe(false);
+    expect(fireEvent.keyDown(reject, { key: "Enter" })).toBe(false);
+    now.mockReturnValue(1_000 + SETTLE_MS);
+    expect(fireEvent.keyDown(reject, { key: "Enter" })).toBe(true);
+    now.mockRestore();
+  });
+
+  it("does not take a double-click's second half as another answer", () => {
+    answerApproval.mockClear();
+    render(<ApprovalDialog />);
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }), { detail: 2 });
+    expect(answerApproval).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }), { detail: 1 });
+    expect(answerApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when an answer could not be sent", () => {
+    // The store keeps the request when the connection is down.
+    render(<ApprovalDialog />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("your answer was not sent");
+  });
+
+  it("calls a Work task a task", () => {
+    const request = useSession.getState().approval;
+    useSession.setState({
+      mode: "work",
+      approval: request && {
+        ...request,
+        toolName: "office_write",
+        scopeDescription: "office_write requests",
+      },
+    });
+    render(<ApprovalDialog />);
+    expect(screen.getByRole("button", { name: "Allow for this task" })).toBeInTheDocument();
+    expect(screen.getByText(/until the task closes/)).toBeInTheDocument();
+    useSession.setState({ mode: "coding" });
+  });
+
+  it("shows each request for one file its own text, reviewed from the start", async () => {
+    answerApproval.mockClear();
+    const ask = (id: string, proposedContent: string) =>
+      act(() =>
+        useSession.setState({
+          approval: {
+            id,
+            kind: "write_file",
+            summary: "Update src/main.ts",
+            detail: "",
+            originalContent: "one\ntwo\n",
+            proposedContent,
+          },
+        }),
+      );
+    const shown = () =>
+      document.querySelector<HTMLElement>(".diff-review .cm-content")?.textContent ?? "";
+    render(<ApprovalDialog />);
+    ask("first", "one\nsecond\n");
+    await waitFor(() => expect(shown()).toContain("second"), { timeout: 10_000 });
+
+    ask("next", "one\nthird\n");
+    await waitFor(() => expect(shown()).toContain("third"));
+    expect(shown()).not.toContain("second");
+
+    // Rejected here, then proposed again word for word by the next request.
+    const reject = document.querySelector<HTMLElement>('.diff-review [name="reject"]');
+    fireEvent.mouseDown(reject!);
+    await screen.findByRole("button", { name: "Apply kept changes" });
+    expect(shown()).not.toContain("third");
+    ask("again", "one\nthird\n");
+    await waitFor(() => expect(shown()).toContain("third"));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(answerApproval).toHaveBeenCalledWith(true, undefined);
   });
 
   it("can reject without applying a change", () => {

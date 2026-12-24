@@ -5,7 +5,11 @@ Helpers with no UI of their own.
 | File                                      | What it does                                                         |
 | ----------------------------------------- | -------------------------------------------------------------------- |
 | `shortcuts.ts`                            | The configurable keyboard shortcuts and their parsing                |
+| `apiErrors.ts`                            | Whether a failure means "not there" (404)                            |
 | `runStatus.ts`                            | A task's state in words: Needs you, Working, Failed, Stopped…        |
+| `healthLabel.ts`                          | How the last test of a model or search service went, in words        |
+| `providerHints.ts`                        | What to do about a model that did not answer its test                |
+| `mergeSettings.ts`                        | Keeps an open Settings window and the saved settings in step         |
 | `sessionTitle.ts`                         | An untitled task's name in the app's words ("Untitled task")         |
 | `folderPath.ts`                           | Whether two folder paths are one folder (case matters on Linux only) |
 | `webSearch.ts`                            | The web search choice (Off, Ask, Auto) and its menu text per mode    |

@@ -35,8 +35,7 @@ pre,
 
    Declared once here on the element types rather than repeated across the
    per-surface stylesheets: a component that wants different motion overrides it
-   with its own class selector, which outranks these (`.workflow-card` does
-   exactly that to add a lift on hover).
+   with its own class selector, which outranks these.
 
    Properties are enumerated deliberately. `transition: all` would sweep in
    `transform`, and the transcript rows are repositioned with `translateY` on
@@ -156,7 +155,7 @@ kbd {
 }
 
 .primary-action:hover:not(:disabled) {
-  background: var(--flow-accent-500);
+  background: var(--accent-fill-hover);
 }
 
 .primary-action:disabled {
@@ -257,6 +256,7 @@ kbd {
   line-height: var(--leading-snug);
 }
 
+.setup-status.error,
 .inline-status.error {
   border-color: var(--danger);
   color: var(--danger);

@@ -22,7 +22,8 @@ export async function openInCanvas(input: {
       ...input,
       language: input.language.replace(/[^A-Za-z0-9_+#.-]/g, "").slice(0, 40) || "text",
     });
-    useSession.setState((state) => ({ artifacts: [...state.artifacts, record] }));
+    // In front: the newest first, the order the server lists them in.
+    useSession.setState((state) => ({ artifacts: [record, ...state.artifacts] }));
     useApp.getState().setCanvasId(record.id);
     useApp.getState().setArtifactTab("canvas");
   } catch (cause) {

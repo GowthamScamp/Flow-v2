@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { Bootstrap } from "../api/types";
 import { useModelCheck } from "../hooks/useModelCheck";
+import { runsInCloud } from "../providers";
 import { Tip } from "./Tip";
 
 type Provider = Bootstrap["providers"][number];
@@ -40,7 +42,16 @@ export function RuntimeRow({
   );
   const health = runtimeHealth(provider);
   const { checking: testing, result, check: test } = useModelCheck(provider?.id);
-  const where = provider?.kind === "openrouter" ? "Cloud" : "On this device";
+  // The answer floats over the list above it, so it goes once it has been read;
+  // the row itself keeps saying how the last check went.
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    setShown(result !== null);
+    if (!result) return;
+    const timer = window.setTimeout(() => setShown(false), result.ok ? 6_000 : 20_000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  const where = provider && runsInCloud(provider) ? "Cloud" : "On this device";
   const detail = {
     ready: `${where} · ready`,
     failed: "Last check failed",
@@ -75,7 +86,7 @@ export function RuntimeRow({
           </button>
         </Tip>
       )}
-      {result && (
+      {result && shown && (
         <p className="runtime-row-result" role="status">
           {result.message}
         </p>

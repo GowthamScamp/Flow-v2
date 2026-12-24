@@ -2,40 +2,55 @@ import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { backend } from "../../api/client";
 import { useApp } from "../../store/app";
-import { Skeleton } from "../ui/StateViews";
+import { ErrorState, Skeleton } from "../ui/StateViews";
 
 type AuditEntry = Record<string, unknown>;
+
+/** How many of the newest records are read. */
+const LIMIT = 200;
 
 export function AuditSection() {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
-  const sessions = useApp((state) => state.bootstrap?.sessions);
-  const titles = useMemo(
-    () => new Map((sessions ?? []).map((session) => [session.id, session.title])),
-    [sessions],
-  );
+  const [attempt, setAttempt] = useState(0);
+  const auditOn = useApp((state) => state.bootstrap?.settings.privacy?.audit_enabled !== false);
+  const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
+    setError("");
     void backend
-      .audit(200)
+      .audit(LIMIT)
       .then((value) => {
         if (!cancelled) setEntries(value.entries);
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
-        setEntries([]);
         setError(reason instanceof Error ? reason.message : String(reason));
       });
+    // The start-up list holds only the newest 50, so an older task's actions
+    // had no name beside them. Without names the log still reads.
+    void backend
+      .sessions()
+      .then((rows) => {
+        if (!cancelled) setTitles(new Map(rows.map((row) => [row.id, row.title])));
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const normalized = query.trim().toLowerCase();
-  const filtered = (entries ?? []).filter((item) =>
-    normalized ? JSON.stringify(item).toLowerCase().includes(normalized) : true,
+  const filtered = useMemo(
+    () =>
+      (entries ?? []).filter((item) => {
+        if (!normalized) return true;
+        const title = typeof item.session_id === "string" ? titles.get(item.session_id) : "";
+        return `${title ?? ""} ${JSON.stringify(item)}`.toLowerCase().includes(normalized);
+      }),
+    [entries, normalized, titles],
   );
 
   return (
@@ -49,8 +64,18 @@ export function AuditSection() {
           aria-label="Filter audited actions"
         />
       </label>
-      {error && <p className="inline-status error">{error}</p>}
-      {entries === null ? (
+      {!auditOn && (
+        <p className="settings-hint">
+          The audit log is switched off in Privacy &amp; retention, so nothing new is added.
+        </p>
+      )}
+      {error ? (
+        <ErrorState
+          title="The audit log could not be read"
+          detail={error}
+          onRetry={() => setAttempt((value) => value + 1)}
+        />
+      ) : entries === null ? (
         <Skeleton rows={4} label="Loading the audit log" />
       ) : filtered.length ? (
         <div>
@@ -80,6 +105,9 @@ export function AuditSection() {
               </details>
             );
           })}
+          {entries.length >= LIMIT && (
+            <p className="settings-hint">These are the newest {LIMIT} actions.</p>
+          )}
         </div>
       ) : (
         <p className="empty-sidebar">
@@ -111,7 +139,7 @@ export function describeAuditEntry(item: AuditEntry): string {
     case "approval":
       return String(item.summary ?? item.kind ?? "Approval");
     case "turn_start":
-      return `Turn started${typeof item.mode === "string" ? ` · ${item.mode}` : ""}`;
+      return `Turn started${typeof item.mode === "string" ? ` · ${modeName(item.mode)}` : ""}`;
     case "turn_end":
       return item.stopped === true ? "Turn stopped" : "Turn finished";
     case "retry":
@@ -123,6 +151,12 @@ export function describeAuditEntry(item: AuditEntry): string {
     default:
       return event.replace(/_/g, " ");
   }
+}
+
+/** The mode a turn ran in, as the app names it. */
+function modeName(mode: string): string {
+  if (mode === "coding") return "Code";
+  return mode === "research" ? "Research" : "Work";
 }
 
 function auditOutcome(item: AuditEntry): { label: string; tone: string } | null {

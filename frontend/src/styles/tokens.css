@@ -69,8 +69,13 @@
      specificity, so whichever comes last wins, and styles.css comes last. */
   --accent-ink: #ffffff;
 
+  /* A filled control under the pointer: away from its ink, so the label gets
+     easier to read, not harder. The 500 step it used before is lighter, and
+     put white text at about 3:1 on Forest and Sand. */
+  --accent-fill-hover: color-mix(in srgb, var(--flow-accent-600) 88%, #000000);
+
   /* Accent ramp. themes.css overrides these per accent choice; every component
-     must reach colour through here (or the semantic aliases in base.css) so the
+     must reach colour through here (or the semantic aliases in styles.css) so the
      Appearance → accent setting actually takes effect. */
   --flow-accent-400: #818cf8;
   --flow-accent-500: #6366f1;

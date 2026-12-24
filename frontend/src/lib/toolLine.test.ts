@@ -1,15 +1,43 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ToolCard } from "../store/session";
-import { toolChange, toolVerb } from "./toolLine";
+import { TOOL_VERBS, toolChange, toolTarget, toolVerb } from "./toolLine";
 
 function card(name: string, args: Record<string, unknown>, status: ToolCard["status"] = "ok") {
   return { kind: "tool", id: "1", toolCallId: "c", name, args, status } satisfies ToolCard;
 }
 
 describe("one-line tool rows", () => {
-  it("names tools as verbs, and leaves others as they are", () => {
+  it("names every tool in words, including one it does not know", () => {
     expect(toolVerb("edit_file")).toBe("Edit");
-    expect(toolVerb("web_search")).toBe("web_search");
+    expect(toolVerb("web_search")).toBe("Search the web");
+    expect(toolVerb("some_new_tool")).toBe("Some new tool");
+  });
+
+  it("has a verb for every tool the backend registers", () => {
+    const tools = resolve(process.cwd(), "../backend/app/tools");
+    const registered = readdirSync(tools, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".py"))
+      .flatMap((file) => [
+        ...readFileSync(resolve(tools, file), "utf8").matchAll(/^ {4}name = "([a-z_]+)"/gm),
+      ])
+      .map((match) => match[1]);
+    expect(registered.length).toBeGreaterThan(25);
+    // `echo` only ever runs in the backend's own tests.
+    expect(registered.filter((name) => name !== "echo" && !(name in TOOL_VERBS))).toEqual([]);
+  });
+
+  it("says what a call was about, and never what was typed into an app", () => {
+    expect(toolTarget("read_file", { file_path: "src/a.ts" })).toBe("src/a.ts");
+    expect(toolTarget("grep", { path: "src", pattern: "TODO" })).toBe("TODO");
+    expect(toolTarget("git", { action: "diff", path: "src/a.ts" })).toBe("diff src/a.ts");
+    expect(toolTarget("plan", { steps: [1, 2] })).toBe("2 steps");
+    expect(toolTarget("synthesize", { draft_markdown: "# All of it" })).toBe("");
+    expect(toolTarget("computer_act", { window: "w1", action: "double_click", text: "x" })).toBe(
+      "double click",
+    );
+    expect(toolTarget("browser_act", { ref: "e2", action: "type", text: "secret" })).toBe("type");
   });
 
   it("counts an edit's lines", () => {

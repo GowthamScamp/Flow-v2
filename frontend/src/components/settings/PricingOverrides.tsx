@@ -67,6 +67,17 @@ export function PricingOverrides({
       },
     });
   }
+  const outOfRange = RATE_FIELDS.find((name) => {
+    const text = rates[name].trim();
+    const rate = Number(text);
+    return text && (!Number.isFinite(rate) || rate < 0 || rate > 100_000);
+  });
+  /** Why what is on screen is not what is used, if it is not. */
+  const problem = outOfRange
+    ? `${LABELS[outOfRange]} must be from 0 to 100,000. The last price that was is kept.`
+    : RATE_FIELDS.some((name) => rates[name].trim()) && !(rates.input.trim() && rates.output.trim())
+      ? "Enter both an input and an output price to use them."
+      : null;
   function remove() {
     const overrides = { ...draft.agent.pricing_overrides };
     delete overrides[key];
@@ -110,9 +121,10 @@ export function PricingOverrides({
             </label>
           ))}
           <p role="status">
-            {saved
-              ? "Custom rates configured."
-              : "Using available catalog pricing; unknown prices remain unpriced."}
+            {problem ??
+              (saved
+                ? "Custom rates configured."
+                : "Using the catalog's prices. A model without one is counted without a cost.")}
           </p>
           {saved && (
             <button type="button" className="secondary-action" onClick={remove}>

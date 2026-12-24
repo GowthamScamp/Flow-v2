@@ -3,6 +3,7 @@ import { Undo2 } from "lucide-react";
 import { backend } from "../api/client";
 import type { ArtifactRecord } from "../api/types";
 import { rollbackSummary } from "../lib/rollback";
+import { formatAbsolute, formatRelative } from "../lib/time";
 import { useSession } from "../store/session";
 import { useConfirm } from "./ConfirmDialog";
 import { DiffView } from "./DiffView";
@@ -39,6 +40,12 @@ function groupByTurn(checkpoints: ArtifactRecord[]): Turn[] {
     else turns.push({ runId: item.run_id, items: [item] });
   }
   return turns;
+}
+
+/** What happened to the file: a new one, a change, or a change since undone. */
+function changeLabel(item: ArtifactRecord): string {
+  if (item.metadata.reverted) return "Reverted";
+  return item.metadata.before_exists === false ? "Created" : "Changed";
 }
 
 export function CheckpointWorkspace({ sessionId }: { sessionId: string | null }) {
@@ -88,7 +95,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     ) {
       return;
     }
-    setStatus("Reverting checkpoint…");
+    setStatus("Reverting the file…");
     setReverting(true);
     try {
       const result = await revertOne(current);
@@ -216,7 +223,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
       <div className="artifact-empty">
         <div className="artifact-glyph">±</div>
         <h2>No changed files</h2>
-        <p>Approved agent writes create durable, hash-checked checkpoints here.</p>
+        <p>Each file the agent changes is listed here, with what changed and a way to undo it.</p>
       </div>
     );
   }
@@ -263,13 +270,14 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
                 <button
                   key={item.id}
                   className={item.id === current.id ? "active" : ""}
+                  aria-current={item.id === current.id ? "true" : undefined}
                   onClick={() => {
                     setSelected(item.id);
                     setStatus("");
                   }}
                 >
                   <strong>{String(item.metadata.path ?? item.title)}</strong>
-                  <small>{item.metadata.reverted ? "reverted" : "checkpoint ready"}</small>
+                  <small>{changeLabel(item)}</small>
                 </button>
               ))}
             </div>
@@ -280,7 +288,9 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
         <header>
           <div>
             <strong>{String(current.metadata.path ?? current.title)}</strong>
-            <small>{String(current.metadata.after_sha256 ?? "")}</small>
+            <small title={formatAbsolute(current.created_at)}>
+              {changeLabel(current)} {formatRelative(current.created_at)}
+            </small>
           </div>
           <button
             disabled={current.metadata.reverted === true || !sessionId || reverting}
@@ -290,7 +300,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
           </button>
         </header>
         <div className="checkpoint-diff">
-          {diff ? <DiffView diff={diff} /> : <p>No textual diff was recorded.</p>}
+          {diff ? <DiffView diff={diff} /> : <p>The change cannot be shown as text.</p>}
         </div>
         {status && (
           <div className="editor-status" role="status">

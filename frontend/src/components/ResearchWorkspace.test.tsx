@@ -2,6 +2,7 @@ import { act, fireEvent, render as renderBare, screen, waitFor } from "@testing-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { ArtifactRecord, ResearchDocument, ResearchSource } from "../api/types";
+import { flushDrafts, reloadDrafts } from "../store/unsavedDrafts";
 import { useSession } from "../store/session";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { ResearchWorkspace } from "./ResearchWorkspace";
@@ -10,6 +11,12 @@ import { ResearchWorkspace } from "./ResearchWorkspace";
 // asking needs the provider that App mounts around the whole tree.
 const render = (ui: Parameters<typeof renderBare>[0]) =>
   renderBare(ui, { wrapper: ConfirmProvider });
+
+// Drafts outlive the component, so each test starts without any.
+beforeEach(() => {
+  localStorage.clear();
+  reloadDrafts();
+});
 
 describe("ResearchWorkspace", () => {
   beforeEach(() => {
@@ -103,6 +110,62 @@ describe("ResearchWorkspace", () => {
     );
   });
 
+  it("keeps an unsaved report edit when its tab closes, until it is stored", async () => {
+    const updateArtifact = vi.fn(() => true);
+    useSession.setState({ updateArtifact });
+    const first = render(<ResearchWorkspace view="report" sessionId="session-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Edit research report Markdown"), {
+      target: { value: "My wording" },
+    });
+    first.unmount();
+    // As after a restart: only what was stored is left.
+    flushDrafts();
+    reloadDrafts();
+
+    render(<ResearchWorkspace view="report" sessionId="session-1" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Restored the unsaved draft");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateArtifact).toHaveBeenCalledWith("report-1", "My wording");
+    // Sent, not yet stored: a refusal must not cost the edit.
+    flushDrafts();
+    expect(Object.keys(localStorage)).toContain("flow:unsaved:report:session-1:report-1");
+
+    act(() =>
+      useSession.setState({
+        artifacts: [{ ...report("report-1", "session-1", "My wording"), updated_at: 9 }],
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Saved.");
+    flushDrafts();
+    expect(Object.keys(localStorage)).not.toContain("flow:unsaved:report:session-1:report-1");
+  });
+
+  it("says why a save was refused, and lets it be sent again", () => {
+    const updateArtifact = vi.fn(() => true);
+    useSession.setState({ updateArtifact, timeline: [] });
+    render(<ResearchWorkspace view="report" sessionId="session-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Edit research report Markdown"), {
+      target: { value: "Without its citations" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const refusal = {
+      kind: "error" as const,
+      id: "e1",
+      code: "citation_validation_failed",
+      message: "Not saved: keep at least one citation, such as [1].",
+    };
+    act(() => useSession.setState({ timeline: [refusal] }));
+
+    // It said "Saving…" for good, with Save switched off.
+    expect(screen.getByRole("status")).toHaveTextContent("Not saved: keep at least one citation");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateArtifact).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps an ephemeral private report read-only and avoids durable APIs", async () => {
     const privateReport = report(
       "private-report",
@@ -134,6 +197,16 @@ describe("ResearchWorkspace", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(privateReport.content));
     expect(backend.reportCitations).not.toHaveBeenCalled();
     expect(backend.sources).not.toHaveBeenCalled();
+  });
+
+  it("does not say there are no sources before it has looked", async () => {
+    const answer = deferred<ResearchSource[]>();
+    vi.mocked(backend.sources).mockReturnValue(answer.promise);
+    render(<ResearchWorkspace view="sources" sessionId="session-1" />);
+    expect(screen.getByRole("status", { name: "Loading the sources" })).toBeInTheDocument();
+    expect(screen.queryByText("No fetched sources")).toBeNull();
+    await act(async () => answer.resolve([]));
+    expect(screen.getByText("No fetched sources")).toBeInTheDocument();
   });
 
   it("ignores a stale source-library response after the session changes", async () => {

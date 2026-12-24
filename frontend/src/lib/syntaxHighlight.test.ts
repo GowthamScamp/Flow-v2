@@ -38,7 +38,17 @@ describe("syntaxHighlight", () => {
     expect(lines?.flat().some((token) => Boolean(token.color))).toBe(true);
   });
 
+  it("leaves a very long line plain, whole, and highlights the rest", async () => {
+    const long = `const packed = "${"x".repeat(20_000)}";`;
+    const started = performance.now();
+    const lines = await highlightCode(`const a = 1;\n${long}`, "ts", true);
+    // It took over ten seconds, with the window frozen.
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(lines?.[0].length).toBeGreaterThan(1);
+    expect(lines?.[1].map((token) => token.content)).toEqual([long]);
+  });
+
   it("does not run the highlighter on exceptionally large blocks", async () => {
-    expect(await highlightCode("x".repeat(200_001), "javascript", true)).toBeNull();
+    expect(await highlightCode("x".repeat(60_001), "javascript", true)).toBeNull();
   });
 });

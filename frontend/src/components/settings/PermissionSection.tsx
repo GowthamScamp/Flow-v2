@@ -1,85 +1,68 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { backend } from "../../api/client";
 import type {
   Bootstrap,
   PermissionCapability,
   PermissionDecision,
-  PermissionMap,
-  ToolPermissionMap,
   PermissionSettings,
+  ToolPermissionMap,
 } from "../../api/types";
-import { ALL_PERMISSION_MODES } from "../../lib/permissionModes";
-import { useConfirm } from "../ConfirmDialog";
-import { NumberRow, SelectRow, ToggleRow } from "./rows";
+import { appModeOf, ITEM_NOUN, type AppMode } from "../../lib/modeMemory";
+import { ALL_PERMISSION_MODES, EXECUTION_PROFILE_LABEL } from "../../lib/permissionModes";
 import { useSession } from "../../store/session";
+import { useConfirm } from "../ConfirmDialog";
+import { LinesRow, NumberRow, SelectRow, ToggleRow, type DraftProps } from "./rows";
 
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Most entries, and most characters in one, the backend keeps in each list. */
+const COMMANDS = { maxLines: 200, maxLength: 200 };
+const CHECKS = { maxLines: 10, maxLength: 500 };
+
+/**
+ * What the agent may do without asking, everywhere and in each folder.
+ *
+ * The general rules are part of the settings and save with them. A folder's
+ * mode, where it runs commands and its own rules belong to the folder, and
+ * save on it as they are chosen.
+ */
 export function PermissionSection({
   bootstrap,
   refresh,
-}: {
+  draft,
+  setDraft,
+}: DraftProps & {
   bootstrap: Bootstrap;
   refresh: () => Promise<void>;
 }) {
-  const [status, setStatus] = useState("");
   const confirm = useConfirm();
-  const [defaults, setDefaults] = useState<PermissionMap>(bootstrap.settings.permissions.defaults);
-  const [saving, setSaving] = useState(false);
-  const [tools, setTools] = useState<Omit<PermissionSettings, "defaults">>(
-    bootstrap.settings.permissions,
+  const permissions = draft.permissions;
+  const patch = (next: Partial<PermissionSettings>) =>
+    setDraft({ ...draft, permissions: { ...permissions, ...next } });
+  /** What saving one folder came to, said in that folder's card. */
+  const [folderStatus, setFolderStatus] = useState<Record<string, { ok: boolean; text: string }>>(
+    {},
   );
-  const sessionId = useSession((state) => state.sessionId);
-  const busy = useSession((state) => state.busy);
-  const [sessionTools, setSessionTools] = useState<ToolPermissionMap>({});
 
-  const settingsRef = useRef(bootstrap.settings);
-  settingsRef.current = bootstrap.settings;
+  const defaultMode =
+    ALL_PERMISSION_MODES.find((item) => item.id === draft.default_permission_mode)?.label ?? "Edit";
 
-  useEffect(() => {
-    setDefaults(settingsRef.current.permissions.defaults);
-    setTools(settingsRef.current.permissions);
-  }, [bootstrap.settings.updated_at]);
-
-  useEffect(() => {
-    let active = true;
-    if (sessionId) {
-      void backend
-        .session(sessionId)
-        .then((session) => {
-          if (active) setSessionTools(session.permission?.session_tools ?? {});
-        })
-        .catch((error: unknown) => {
-          if (active) setStatus(error instanceof Error ? error.message : String(error));
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [sessionId]);
-
-  async function saveDefaults() {
-    setSaving(true);
+  async function saveFolder(id: string, work: () => Promise<unknown>) {
+    let result: { ok: boolean; text: string };
     try {
-      await backend.savePermissionSettings(defaults, tools);
-      setStatus("Global permission defaults saved. Active runs keep their existing snapshot.");
-      await refresh();
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
+      await work();
+      result = { ok: true, text: "Saved. It applies from the next time a session opens here." };
+    } catch (cause) {
+      result = { ok: false, text: `Not saved: ${errorText(cause)}` };
     }
+    setFolderStatus((current) => ({ ...current, [id]: result }));
+    // Also after a failure: the controls go back to what is really saved.
+    await refresh();
   }
 
-  async function update(id: string, value: Record<string, unknown>) {
-    try {
-      await backend.updateWorkspace(id, value);
-      setStatus("Workspace override saved. Active runs keep their existing snapshot.");
-      await refresh();
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  async function changePermission(
+  async function changeMode(
     workspace: Bootstrap["workspaces"][number],
     permission_mode: string,
   ): Promise<boolean> {
@@ -88,14 +71,14 @@ export function PermissionSection({
       workspace.permission_mode !== "full" &&
       !(await confirm({
         title: `Turn on Full auto for “${workspace.name}”?`,
-        body: "Flow stops asking for approval on most actions in this workspace. The built-in block list and any command allowlist stay active.",
+        body: "Flow stops asking for approval on most actions in this folder. The built-in block list and any command allowlist stay active.",
         confirmLabel: "Turn on Full auto",
         tone: "danger",
       }))
     ) {
       return false;
     }
-    void update(workspace.id, { permission_mode });
+    void saveFolder(workspace.id, () => backend.updateWorkspace(workspace.id, { permission_mode }));
     return true;
   }
 
@@ -107,397 +90,535 @@ export function PermissionSection({
       execution_profile === "trusted_host" &&
       workspace.execution_profile !== "trusted_host" &&
       !(await confirm({
-        title: `Trust “${workspace.name}” for host execution?`,
+        title: `Run commands from “${workspace.name}” on this computer?`,
         body: "Approved commands run directly on this computer, outside Docker. Only do this for a project you control.",
-        confirmLabel: "Trust this workspace",
+        confirmLabel: "Trust this folder",
         tone: "danger",
       }))
     ) {
       return false;
     }
-    void update(workspace.id, {
-      execution_profile,
-      trusted: execution_profile === "trusted_host",
-    });
+    void saveFolder(workspace.id, () =>
+      backend.updateWorkspace(workspace.id, {
+        execution_profile,
+        trusted: execution_profile === "trusted_host",
+      }),
+    );
     return true;
   }
 
   return (
     <div className="settings-stack">
       <div className="safety-callout">
-        <strong>Deterministic capability policy</strong>
+        <strong>What Flow may do</strong>
         <p>
-          Every agent action resolves to allow, ask, or deny. Workspace overrides take precedence
-          over these global defaults, while hard security rules remain enforced.
+          Every action is allowed, asked about, or denied by the rules here. A folder&apos;s own
+          rules come before the general ones. Protected files, credentials and dangerous commands
+          stay blocked whatever you choose.
         </p>
       </div>
 
       <article className="settings-card vertical">
         <header className="permission-card-head">
           <div>
-            <strong>Global defaults</strong>
-            <small>Used when a workspace has no explicit override.</small>
+            <strong>General rules</strong>
+            <small>
+              For tasks in Work, and for Code in a folder on the {defaultMode} mode. A folder on
+              another mode follows that mode instead.
+            </small>
           </div>
-          <button
-            className="primary-action compact"
-            disabled={saving}
-            onClick={() => void saveDefaults()}
-          >
-            {saving ? "Saving…" : "Save defaults"}
-          </button>
         </header>
         <div className="permission-grid">
-          {CAPABILITIES.map((capability) => (
-            <PermissionRow
+          {GENERAL_CAPABILITIES.map((capability) => (
+            <DecisionRow
               key={capability}
               label={CAPABILITY_LABELS[capability]}
-              value={defaults[capability]}
-              unavailable={UNAVAILABLE_CAPABILITIES.has(capability)}
-              onChange={(decision) => setDefaults({ ...defaults, [capability]: decision })}
+              choices={choicesFor(capability)}
+              value={shownDecision(capability, permissions.defaults[capability])}
+              onChange={(decision) =>
+                patch({ defaults: { ...permissions.defaults, [capability]: decision } })
+              }
             />
           ))}
         </div>
+        <p className="settings-hint">
+          The browser, connected apps and the apps on this computer always ask, except for what you
+          allowed with “Always”. Choose Deny to switch one off.
+        </p>
       </article>
 
       <article className="settings-card vertical">
         <strong>Automatic checks and Full auto</strong>
         <ToggleRow
           label="Run the project's checks after the agent edits files, and let it fix failures"
-          checked={tools.auto_verify ?? true}
-          onChange={(auto_verify) => setTools({ ...tools, auto_verify })}
+          checked={permissions.auto_verify ?? true}
+          onChange={(auto_verify) => patch({ auto_verify })}
         />
         <NumberRow
           label="Fix-and-recheck rounds per turn"
-          value={tools.auto_verify_rounds ?? 2}
+          value={permissions.auto_verify_rounds ?? 2}
           min={0}
           max={5}
-          onChange={(auto_verify_rounds) => setTools({ ...tools, auto_verify_rounds })}
+          onChange={(auto_verify_rounds) => patch({ auto_verify_rounds })}
         />
-        <label className="setting-row setting-row-stacked">
-          <span>Full auto command allowlist (one command prefix per line)</span>
-          <textarea
-            rows={4}
-            placeholder={"npm test\npytest\ngit status"}
-            value={(tools.command_allowlist ?? []).join("\n")}
-            onChange={(event) =>
-              setTools({
-                ...tools,
-                command_allowlist: event.target.value
-                  .split("\n")
-                  .map((line) => line.trim())
-                  .filter(Boolean)
-                  .slice(0, 200),
-              })
-            }
-          />
-          <small>
-            Empty: Full auto runs every command except the built-in block list (disk and boot tools,
-            registry deletes, credential stores, downloads piped into a shell, recursive deletes
-            outside the workspace). With entries: anything not listed asks first.
-          </small>
-        </label>
+        <LinesRow
+          label="Full auto command allowlist (one command prefix per line)"
+          rows={4}
+          {...COMMANDS}
+          placeholder={"npm test\npytest\ngit status"}
+          lines={permissions.command_allowlist ?? []}
+          onChange={(command_allowlist) => patch({ command_allowlist })}
+          hint="Empty: Full auto runs every command except the built-in block list (disk and boot tools, registry deletes, credential stores, downloads piped into a shell, recursive deletes outside the workspace). With entries: anything not listed asks first."
+        />
       </article>
 
       <article className="settings-card vertical">
-        <strong>Tool permissions</strong>
-        <p>
-          Global → workspace → session. Denied capabilities and command policy remain enforced. Save
-          defaults applies these edits.
+        <strong>Single tools</strong>
+        <p className="settings-hint">
+          Decide for one tool instead of a whole kind of action. The folder&apos;s rule comes before
+          this one, and an open task or session&apos;s own comes before both. Deny always wins.
         </p>
-        <ToolPermissionRows
-          values={tools.tool_overrides ?? {}}
-          onChange={(tool_overrides) => setTools({ ...tools, tool_overrides })}
+        <ToolRules
+          summary="Rules for single tools, everywhere"
+          values={permissions.tool_overrides ?? {}}
+          onChange={(tool_overrides) => patch({ tool_overrides })}
         />
         <NumberRow
           label="Timeout for tools other than commands (seconds)"
-          value={tools.tool_timeout_seconds ?? 60}
+          value={permissions.tool_timeout_seconds ?? 60}
           min={1}
           max={600}
-          onChange={(tool_timeout_seconds) => setTools({ ...tools, tool_timeout_seconds })}
+          onChange={(tool_timeout_seconds) => patch({ tool_timeout_seconds })}
         />
         <NumberRow
           label="Approval timeout (seconds)"
-          value={tools.approval_timeout_seconds ?? 600}
+          value={permissions.approval_timeout_seconds ?? 600}
           min={10}
           max={3600}
-          onChange={(approval_timeout_seconds) => setTools({ ...tools, approval_timeout_seconds })}
+          onChange={(approval_timeout_seconds) => patch({ approval_timeout_seconds })}
         />
+        <p className="settings-hint">
+          An approval you do not answer in this time is skipped, and the agent is told.
+        </p>
       </article>
 
-      {sessionId && (
-        <article className="settings-card vertical">
-          <strong>Current session tool overrides</strong>
-          <ToolPermissionRows
-            disabled={busy || saving}
-            values={sessionTools}
-            onChange={setSessionTools}
-          />
-          <button
-            disabled={busy || saving}
-            onClick={() => {
-              setSaving(true);
-              void backend
-                .updateSession(sessionId, { tool_permissions: sessionTools })
-                .then(async () => {
-                  setStatus("Session overrides saved.");
-                  useSession.getState().resumeSession(sessionId);
-                  await refresh();
-                })
-                .catch((error: unknown) =>
-                  setStatus(error instanceof Error ? error.message : String(error)),
-                )
-                .finally(() => setSaving(false));
-            }}
-          >
-            Save session overrides
-          </button>
-          {busy && <p>Stop the active run before changing its permissions.</p>}
-        </article>
-      )}
+      <OpenItemRules />
 
-      {bootstrap.workspaces.map((workspace) => (
-        <article className="settings-card vertical" key={workspace.id}>
-          <header className="permission-card-head">
-            <div>
-              <strong>{workspace.name}</strong>
-              <small>Preset and advanced workspace overrides.</small>
-            </div>
-          </header>
-          <SelectRow
-            label="Permission mode"
-            value={workspace.permission_mode}
-            options={ALL_PERMISSION_MODES.map((item) => item.id)}
-            labels={Object.fromEntries(ALL_PERMISSION_MODES.map((item) => [item.id, item.label]))}
-            onChange={(permission_mode) => changePermission(workspace, permission_mode)}
-          />
-          <p className="permission-mode-help">
-            {
-              ALL_PERMISSION_MODES.find((item) => item.id === workspace.permission_mode)
-                ?.description
-            }
-          </p>
-          <label className="setting-row setting-row-stacked">
-            <span>Checks to run after the agent edits (one command per line)</span>
-            <textarea
-              rows={3}
+      {bootstrap.workspaces.map((workspace) => {
+        const mode = ALL_PERMISSION_MODES.find((item) => item.id === workspace.permission_mode);
+        const status = folderStatus[workspace.id];
+        return (
+          <article className="settings-card vertical" key={workspace.id}>
+            <header className="permission-card-head">
+              <div>
+                <strong>{workspace.name}</strong>
+                <small>{workspace.path}</small>
+              </div>
+            </header>
+            <SelectRow
+              label="Permission mode"
+              value={workspace.permission_mode}
+              options={ALL_PERMISSION_MODES.map((item) => item.id)}
+              labels={Object.fromEntries(ALL_PERMISSION_MODES.map((item) => [item.id, item.label]))}
+              onChange={(permission_mode) => changeMode(workspace, permission_mode)}
+            />
+            <p className="permission-mode-help">{mode?.description}</p>
+            <SelectRow
+              label="Where commands run"
+              value={workspace.execution_profile}
+              options={["no_exec", "docker", "trusted_host"]}
+              labels={EXECUTION_PROFILE_LABEL}
+              onChange={(execution_profile) => changeExecution(workspace, execution_profile)}
+            />
+            {status && (
+              <p className={`inline-status ${status.ok ? "" : "error"}`} role="status">
+                {status.text}
+              </p>
+            )}
+            <LinesRow
+              label="Checks to run after the agent edits (one command per line)"
+              {...CHECKS}
               placeholder="Detected automatically from package.json, pyproject.toml, Makefile…"
-              value={(tools.verify_commands?.[workspace.id] ?? []).join("\n")}
-              onChange={(event) => {
-                const commands = event.target.value
-                  .split("\n")
-                  .map((line) => line.trim())
-                  .filter(Boolean)
-                  .slice(0, 10);
-                const next = { ...tools.verify_commands };
-                if (commands.length) next[workspace.id] = commands;
-                else delete next[workspace.id];
-                setTools({ ...tools, verify_commands: next });
-              }}
+              lines={permissions.verify_commands?.[workspace.id] ?? []}
+              onChange={(lines) =>
+                patch({
+                  verify_commands: withLines(permissions.verify_commands, workspace.id, lines),
+                })
+              }
+              hint="Leave empty to use the detected checks."
             />
-            <small>Save defaults applies these. Leave empty to use the detected checks.</small>
-          </label>
-          <label className="setting-row setting-row-stacked">
-            <span>Commands that run without asking (one prefix per line)</span>
-            <textarea
-              rows={3}
+            <LinesRow
+              label="Commands that run without asking (one prefix per line)"
+              {...COMMANDS}
               placeholder="Added when you choose Always allow in a review"
-              value={(tools.workspace_commands?.[workspace.id] ?? []).join("\n")}
-              onChange={(event) => {
-                const commands = event.target.value
-                  .split("\n")
-                  .map((line) => line.trim())
-                  .filter(Boolean)
-                  .slice(0, 200);
-                const next = { ...tools.workspace_commands };
-                if (commands.length) next[workspace.id] = commands;
-                else delete next[workspace.id];
-                setTools({ ...tools, workspace_commands: next });
-              }}
+              lines={permissions.workspace_commands?.[workspace.id] ?? []}
+              onChange={(lines) =>
+                patch({
+                  workspace_commands: withLines(
+                    permissions.workspace_commands,
+                    workspace.id,
+                    lines,
+                  ),
+                })
+              }
+              hint="Applies in Edit and Auto, from the next time a session opens. Destructive commands and secrets still ask."
             />
-            <small>
-              Applies in Edit and Auto, from the next time a task or session opens. Destructive
-              commands and secrets still ask. Save defaults applies these.
-            </small>
-          </label>
-          <SelectRow
-            label="Execution profile"
-            value={workspace.execution_profile}
-            options={["no_exec", "docker", "trusted_host"]}
-            onChange={(execution_profile) => changeExecution(workspace, execution_profile)}
-          />
-          <ToggleRow
-            label="Research tools in Code"
-            checked={workspace.research_enabled}
-            onChange={(research_enabled) => void update(workspace.id, { research_enabled })}
-          />
-          <details className="permission-overrides">
-            <summary>Per-tool workspace overrides</summary>
-            <ToolPermissionRows
-              values={tools.workspace_tools?.[workspace.id] ?? {}}
+            <ToolRules
+              summary="Rules for single tools in this folder"
+              mode="coding"
+              values={permissions.workspace_tools?.[workspace.id] ?? {}}
               onChange={(overrides) =>
-                setTools({
-                  ...tools,
-                  workspace_tools: { ...tools.workspace_tools, [workspace.id]: overrides },
+                patch({
+                  workspace_tools: { ...permissions.workspace_tools, [workspace.id]: overrides },
                 })
               }
             />
-          </details>
-          <details className="permission-overrides">
-            <summary>Advanced capability overrides</summary>
-            <p>Inherit uses the global default shown above.</p>
-            <div className="permission-grid">
-              {CAPABILITIES.map((capability) => (
-                <label className="permission-row" key={capability}>
-                  <span>
-                    {CAPABILITY_LABELS[capability]}
-                    {UNAVAILABLE_CAPABILITIES.has(capability) ? " · unavailable" : ""}
-                  </span>
-                  <select
-                    disabled={UNAVAILABLE_CAPABILITIES.has(capability)}
-                    value={workspace.permission_overrides[capability] ?? "inherit"}
-                    onChange={(event) => {
-                      const permission_overrides = {
-                        ...workspace.permission_overrides,
-                      };
-                      if (event.target.value === "inherit") {
-                        delete permission_overrides[capability];
-                      } else {
-                        permission_overrides[capability] = event.target.value as PermissionDecision;
-                      }
-                      void backend
-                        .saveWorkspacePermissions(workspace.id, permission_overrides)
-                        .then(async () => {
-                          setStatus(
-                            "Workspace override saved. Active runs keep their existing snapshot.",
-                          );
-                          await refresh();
-                        })
-                        .catch((error) =>
-                          setStatus(error instanceof Error ? error.message : String(error)),
+            <details className="permission-overrides">
+              <summary>Rules for kinds of action in this folder</summary>
+              <p>Follow the mode uses what the permission mode above says.</p>
+              <div className="permission-grid">
+                {FOLDER_CAPABILITIES.map((capability) => {
+                  const own = workspace.permission_overrides[capability];
+                  return (
+                    <DecisionRow
+                      key={capability}
+                      label={CAPABILITY_LABELS[capability]}
+                      choices={choicesFor(capability)}
+                      inherit="Follow the mode"
+                      value={own ? shownDecision(capability, own) : null}
+                      onChange={(decision) => {
+                        const overrides = { ...workspace.permission_overrides };
+                        if (decision === null) delete overrides[capability];
+                        else overrides[capability] = decision;
+                        void saveFolder(workspace.id, () =>
+                          backend.saveWorkspacePermissions(workspace.id, overrides),
                         );
-                    }}
-                  >
-                    <option value="inherit">Inherit</option>
-                    <option value="allow">Allow</option>
-                    <option value="ask">Ask</option>
-                    <option value="deny">Deny</option>
-                  </select>
-                </label>
-              ))}
-            </div>
-          </details>
-        </article>
-      ))}
-      {status && <p className="inline-status">{status}</p>}
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </details>
+          </article>
+        );
+      })}
     </div>
   );
 }
 
-function PermissionRow({
+/** One folder's list in a map of them, dropped when it is empty. */
+function withLines(
+  map: Record<string, string[]> | undefined,
+  id: string,
+  lines: string[],
+): Record<string, string[]> {
+  const next = { ...map };
+  if (lines.length) next[id] = lines;
+  else delete next[id];
+  return next;
+}
+
+/** The open task or session's own rules. They apply when it reconnects. */
+function OpenItemRules() {
+  const sessionId = useSession((state) => state.sessionId);
+  const mode = useSession((state) => state.mode);
+  const busy = useSession((state) => state.busy);
+  const [rules, setRules] = useState<ToolPermissionMap>({});
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const appMode = appModeOf(mode);
+  const noun = ITEM_NOUN[appMode].one;
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let active = true;
+    setStatus(null);
+    void backend
+      .session(sessionId)
+      .then((session) => {
+        if (active) setRules(session.permission?.session_tools ?? {});
+      })
+      .catch((cause: unknown) => {
+        if (active) setStatus({ ok: false, text: errorText(cause) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionId]);
+
+  if (!sessionId) return null;
+
+  async function save(next: ToolPermissionMap) {
+    if (!sessionId) return;
+    const before = rules;
+    setRules(next);
+    setSaving(true);
+    try {
+      await backend.updateSession(sessionId, { tool_permissions: next });
+      setStatus({ ok: true, text: `Saved for this ${noun}.` });
+      // Its rules are read when it connects.
+      if (useSession.getState().sessionId === sessionId) {
+        useSession.getState().resumeSession(sessionId);
+      }
+    } catch (cause) {
+      setRules(before);
+      setStatus({ ok: false, text: `Not saved: ${errorText(cause)}` });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <article className="settings-card vertical">
+      <strong>The open {noun}</strong>
+      <ToolRules
+        summary={`Rules for single tools in this ${noun}`}
+        mode={appMode}
+        disabled={busy || saving}
+        values={rules}
+        onChange={(next) => void save(next)}
+      />
+      {busy && <p className="settings-hint">Stop the current run to change these.</p>}
+      {status && (
+        <p className={`inline-status ${status.ok ? "" : "error"}`} role="status">
+          {status.text}
+        </p>
+      )}
+    </article>
+  );
+}
+
+const DECISION_LABEL: Record<PermissionDecision, string> = {
+  allow: "Allow",
+  ask: "Ask",
+  deny: "Deny",
+};
+const ALL_DECISIONS: readonly PermissionDecision[] = ["allow", "ask", "deny"];
+
+/** Allow, Ask or Deny for one thing; with `inherit`, also "leave it to the rule above". */
+function DecisionRow({
   label,
   value,
-  unavailable = false,
+  choices = ALL_DECISIONS,
+  inherit,
+  disabled = false,
   onChange,
 }: {
   label: string;
-  value: PermissionDecision;
-  unavailable?: boolean;
-  onChange: (value: PermissionDecision) => void;
+  value: PermissionDecision | null;
+  choices?: readonly PermissionDecision[];
+  inherit?: string;
+  disabled?: boolean;
+  onChange: (value: PermissionDecision | null) => void;
 }) {
   return (
     <label className="permission-row">
-      <span>
-        {label}
-        {unavailable ? " · unavailable" : ""}
-      </span>
+      <span>{label}</span>
       <select
-        disabled={unavailable}
-        value={value}
-        onChange={(event) => onChange(event.target.value as PermissionDecision)}
+        disabled={disabled}
+        value={value ?? ""}
+        onChange={(event) => onChange((event.target.value || null) as PermissionDecision | null)}
       >
-        <option value="allow">Allow</option>
-        <option value="ask">Ask</option>
-        <option value="deny">Deny</option>
+        {inherit && <option value="">{inherit}</option>}
+        {choices.map((choice) => (
+          <option key={choice} value={choice}>
+            {DECISION_LABEL[choice]}
+          </option>
+        ))}
       </select>
     </label>
   );
 }
 
-/** Per-kind defaults for the "add search profile" form. */
-
 const CAPABILITY_LABELS: Record<PermissionCapability, string> = {
   filesystem_read: "Read files",
-  filesystem_write: "Write or create files",
+  filesystem_write: "Create and change files",
   filesystem_delete: "Delete or move files",
-  terminal_access: "Use terminal",
-  shell_commands: "Run shell commands",
-  code_execution: "Execute code and tests",
+  shell_commands: "Run commands",
+  code_execution: "Run the project's tests",
   package_installation: "Install packages",
   git_read: "Read Git status and history",
-  git_write: "Change Git state",
-  git_remote: "Use Git remotes or push",
-  browser_automation: "Automate a browser",
-  mcp_servers: "Invoke MCP servers",
-  external_apis: "Access external networks",
-  local_models: "Access local model runtimes",
+  git_write: "Commit and branch in Git",
+  git_remote: "Push and pull with Git",
+  external_apis: "Search and read the web",
+  browser_automation: "Use Flow's browser",
+  mcp_servers: "Use connected apps",
+  computer_use: "Use the apps on this computer",
+  terminal_access: "Your own Shell in Code",
+  local_models: "Use local models",
 };
 
-const CAPABILITIES = Object.keys(CAPABILITY_LABELS) as PermissionCapability[];
-const UNAVAILABLE_CAPABILITIES = new Set<PermissionCapability>([
-  "terminal_access",
+/**
+ * The kinds of action the general rules decide. Each is enforced: by the tool
+ * registry, by the command rules for deletes, installs and Git remotes, or, for
+ * the person's own Shell, by the terminal (terminal.py). `local_models` is left
+ * out because a choice here would do nothing: no tool asks for it.
+ */
+const GENERAL_CAPABILITIES: readonly PermissionCapability[] = [
+  "filesystem_read",
+  "filesystem_write",
+  "filesystem_delete",
+  "shell_commands",
+  "code_execution",
+  "package_installation",
+  "git_read",
+  "git_write",
+  "git_remote",
+  "external_apis",
   "browser_automation",
   "mcp_servers",
-]);
-
-const TOOL_NAMES = [
-  "list_dir",
-  "read_file",
-  "search_code",
-  "write_file",
-  "edit_file",
-  "run_command",
-  "run_tests",
-  "graph_query",
-  "web_search",
-  "fetch_page",
-  "save_note",
-  "synthesize",
-  "search_documents",
-  "recall_memory",
-  "plan",
+  "computer_use",
+  "terminal_access",
 ];
 
-function ToolPermissionRows({
+/** Work's own tools (the browser, connected and computer apps) are not in Code. */
+const FOLDER_CAPABILITIES: readonly PermissionCapability[] = GENERAL_CAPABILITIES.filter(
+  (item) => item !== "browser_automation" && item !== "mcp_servers" && item !== "computer_use",
+);
+
+/** These ask in their own way (each site, app or send), so Allow would promise more than it does. */
+const ALWAYS_ASK = new Set<PermissionCapability>([
+  "browser_automation",
+  "mcp_servers",
+  "computer_use",
+]);
+
+function choicesFor(capability: PermissionCapability): readonly PermissionDecision[] {
+  if (ALWAYS_ASK.has(capability)) return ["ask", "deny"];
+  // You type in the Shell yourself: it is there or it is not.
+  if (capability === "terminal_access") return ["allow", "deny"];
+  return ALL_DECISIONS;
+}
+
+/** A saved decision as one of the choices offered for it. */
+function shownDecision(
+  capability: PermissionCapability,
+  decision: PermissionDecision,
+): PermissionDecision {
+  if (decision === "deny") return "deny";
+  if (ALWAYS_ASK.has(capability)) return "ask";
+  if (capability === "terminal_access") return "allow";
+  return decision;
+}
+
+interface ToolInfo {
+  name: string;
+  label: string;
+  /** A former name a saved rule may still use. */
+  formerly?: string;
+}
+
+/** Every tool the agent has, by what it is for, and the modes that offer it. */
+const TOOL_GROUPS: readonly { title: string; modes: readonly AppMode[]; tools: ToolInfo[] }[] = [
+  {
+    title: "Files and code",
+    modes: ["coding"],
+    tools: [
+      { name: "list_dir", label: "List a folder" },
+      { name: "read_file", label: "Read a file" },
+      { name: "glob", label: "Find files by name" },
+      { name: "grep", label: "Search inside files", formerly: "search_code" },
+      { name: "graph_query", label: "Ask the code graph", formerly: "code_graph" },
+      { name: "write_file", label: "Write a file" },
+      { name: "edit_file", label: "Edit a file" },
+      { name: "git", label: "Git" },
+      { name: "run_command", label: "Run a command" },
+      { name: "command_status", label: "Check on a running command" },
+      { name: "run_tests", label: "Run tests" },
+      { name: "plan", label: "Update the plan", formerly: "todo" },
+    ],
+  },
+  {
+    title: "Web",
+    modes: ["coding", "work"],
+    tools: [
+      { name: "web_search", label: "Search the web" },
+      { name: "fetch_page", label: "Read a web page" },
+    ],
+  },
+  {
+    title: "Documents and memory",
+    modes: ["work"],
+    tools: [
+      { name: "search_documents", label: "Search your library" },
+      { name: "recall_memory", label: "Search earlier tasks and sessions" },
+      { name: "office_read", label: "Read an Office or PDF file" },
+      { name: "office_write", label: "Write an Office file" },
+      { name: "office_edit", label: "Edit a Word file" },
+      { name: "use_skill", label: "Use a skill" },
+      { name: "read_skill_file", label: "Read a skill's file" },
+    ],
+  },
+  {
+    title: "Browser and apps",
+    modes: ["work"],
+    tools: [
+      { name: "browser_open", label: "Open a page in Flow's browser" },
+      { name: "browser_look", label: "Look at the page" },
+      { name: "browser_act", label: "Click and type on the page" },
+      { name: "find_tools", label: "Find a connected app's tools" },
+      { name: "use_tool", label: "Use a connected app" },
+      { name: "computer_apps", label: "List the open windows" },
+      { name: "computer_look", label: "Look at a window" },
+      { name: "computer_act", label: "Click and type in a window" },
+    ],
+  },
+];
+
+function ruleFor(values: ToolPermissionMap, tool: ToolInfo): PermissionDecision | null {
+  return values[tool.name] ?? (tool.formerly ? values[tool.formerly] : undefined) ?? null;
+}
+
+/** Rules for single tools, folded away: most people never need one. */
+function ToolRules({
+  summary,
   values,
   onChange,
+  mode,
   disabled = false,
 }: {
+  summary: string;
   values: ToolPermissionMap;
   onChange: (value: ToolPermissionMap) => void;
+  /** Only the tools this mode has. */
+  mode?: AppMode;
   disabled?: boolean;
 }) {
+  const groups = TOOL_GROUPS.filter((group) => !mode || group.modes.includes(mode));
+  const count = groups
+    .flatMap((group) => group.tools)
+    .filter((tool) => ruleFor(values, tool) !== null).length;
+
   return (
-    <div className="permission-grid">
-      {TOOL_NAMES.map((name) => (
-        <label className="permission-row" key={name}>
-          <span>{name.replaceAll("_", " ")}</span>
-          <select
-            disabled={disabled}
-            value={values[name] ?? "inherit"}
-            onChange={(event) => {
-              const next = { ...values };
-              if (event.target.value === "inherit") delete next[name];
-              else next[name] = event.target.value as PermissionDecision;
-              onChange(next);
-            }}
-          >
-            <option value="inherit">Inherit</option>
-            <option value="allow">Allow</option>
-            <option value="ask">Ask</option>
-            <option value="deny">Deny</option>
-          </select>
-        </label>
+    <details className="permission-overrides">
+      <summary>
+        {summary}
+        {count > 0 ? ` · ${count} set` : ""}
+      </summary>
+      {groups.map((group) => (
+        <fieldset className="permission-group" key={group.title}>
+          <legend>{group.title}</legend>
+          <div className="permission-grid">
+            {group.tools.map((tool) => (
+              <DecisionRow
+                key={tool.name}
+                label={tool.label}
+                inherit="No rule"
+                disabled={disabled}
+                value={ruleFor(values, tool)}
+                onChange={(decision) => {
+                  const next = { ...values };
+                  // One name from now on, so an old rule cannot linger.
+                  if (tool.formerly) delete next[tool.formerly];
+                  if (decision === null) delete next[tool.name];
+                  else next[tool.name] = decision;
+                  onChange(next);
+                }}
+              />
+            ))}
+          </div>
+        </fieldset>
       ))}
-    </div>
+    </details>
   );
 }

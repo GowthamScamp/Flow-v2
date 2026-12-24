@@ -1,16 +1,30 @@
 import { CheckCircle2, CircleSlash, LoaderCircle, XCircle } from "lucide-react";
-import type { VerificationItem } from "../store/session";
+import { useSession, type VerificationItem } from "../store/session";
 
-const HEADLINE: Record<VerificationItem["status"], string> = {
+const HEADLINE: Record<Exclude<VerificationItem["status"], "failed">, string> = {
   running: "Running the project's checks…",
   passed: "The project's checks pass",
-  failed: "Some checks failed; the agent is fixing them",
   already_failing: "Nothing new failed; some checks were failing before this work",
   skipped: "The project's checks did not run",
 };
 
+/**
+ * What a failed round means now. The agent is only fixing them while the run
+ * goes on: after the last round the run ends, and a card still saying "the
+ * agent is fixing them" promised work that nobody was doing.
+ */
+function failedHeadline(checkedAgain: boolean, busy: boolean): string {
+  if (checkedAgain) return "Some checks failed; the agent worked on them";
+  return busy ? "Some checks failed; the agent is fixing them" : "Some checks still fail";
+}
+
 /** The project's own checks, run after the agent edited files (5.5). */
 export function VerificationCard({ item }: { item: VerificationItem }) {
+  const busy = useSession((state) => state.busy);
+  const checkedAgain = useSession((state) => {
+    const at = state.timeline.findIndex((entry) => entry.id === item.id);
+    return at >= 0 && state.timeline.slice(at + 1).some((entry) => entry.kind === "verification");
+  });
   const Icon =
     item.status === "running"
       ? LoaderCircle
@@ -27,7 +41,9 @@ export function VerificationCard({ item }: { item: VerificationItem }) {
     >
       <header>
         <Icon aria-hidden size={14} className={item.status === "running" ? "spin" : undefined} />
-        <strong>{HEADLINE[item.status]}</strong>
+        <strong>
+          {item.status === "failed" ? failedHeadline(checkedAgain, busy) : HEADLINE[item.status]}
+        </strong>
         {item.round > 1 && <small>round {item.round}</small>}
       </header>
       {item.reason && <p>{item.reason}</p>}
@@ -42,7 +58,9 @@ export function VerificationCard({ item }: { item: VerificationItem }) {
                   ? "failing before this work"
                   : check.timed_out
                     ? "timed out"
-                    : `exit ${check.exit_code ?? "?"}`}
+                    : typeof check.exit_code === "number"
+                      ? `failed (exit code ${check.exit_code})`
+                      : "failed"}
               </span>
             )}
             {check.ok === false && check.output && (

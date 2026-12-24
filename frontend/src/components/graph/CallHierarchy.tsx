@@ -108,7 +108,7 @@ export function CallHierarchy({
       );
     }
     return (
-      <ul className="cg-tree" role={depth ? "group" : undefined}>
+      <ul className="cg-tree">
         {items.map((item) => {
           const branch = [...trail, item.id].join(">");
           const recursive = trail.includes(item.id);

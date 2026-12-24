@@ -4,6 +4,7 @@ import { ArtifactPanel } from "./ArtifactPanel";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
+import { useWorkspaceFiles } from "../store/workspaceFiles";
 
 vi.mock("../api/client", () => ({
   backend: {
@@ -15,6 +16,13 @@ vi.mock("../api/client", () => ({
     sources: vi.fn(async () => []),
     documents: vi.fn(async () => []),
   },
+}));
+
+// The map asks for a file by calling back; the drawing itself is not under test.
+vi.mock("./GraphPanel", () => ({
+  GraphPanel: ({ onOpenFile }: { onOpenFile?: (path: string, line: number | null) => void }) => (
+    <button onClick={() => onOpenFile?.("src/deep.ts", 42)}>Open from the map</button>
+  ),
 }));
 
 const workspace = {
@@ -93,24 +101,58 @@ describe("ArtifactPanel", () => {
     expect(screen.getByText("Nothing made yet")).toBeVisible();
   });
 
-  it("lists what ran under the steps once a tool has run", () => {
-    useSession.setState({
-      timeline: [
-        {
-          kind: "tool",
-          id: "t1",
-          toolCallId: "tc1",
-          name: "read_file",
-          args: { path: "a.ts" },
-          status: "ok",
-          result: "contents",
-        },
-      ] as never,
-    });
+  const ran = (tool: Record<string, unknown>) => ({
+    kind: "tool",
+    id: "t1",
+    toolCallId: "tc1",
+    name: "read_file",
+    args: { file_path: "a.ts" },
+    status: "ok",
+    result: "contents",
+    ...tool,
+  });
+
+  it("lists what ran under the steps, in words, with its output folded", () => {
+    useSession.setState({ timeline: [ran({})] as never });
     render(<ArtifactPanel workspace={undefined} mode="coding" />);
     const steps = screen.getByRole("tabpanel");
     expect(within(steps).getByText("What ran")).toBeVisible();
-    expect(within(steps).getByText("read_file")).toBeVisible();
+    const row = within(steps).getByRole("button", { name: "Read a.ts Done" });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("contents")).toBeNull();
+
+    fireEvent.click(row);
+
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("contents")).toBeVisible();
+  });
+
+  it("opens the output of a step that failed", () => {
+    useSession.setState({
+      timeline: [ran({ status: "error", result: "ERROR: no such file" })] as never,
+    });
+    render(<ArtifactPanel workspace={undefined} mode="coding" />);
+    expect(screen.getByRole("button", { name: "Read a.ts Failed" })).toBeVisible();
+    expect(screen.getByText("ERROR: no such file")).toBeVisible();
+  });
+
+  it("carries a file asked for on the map to the editor, which is not mounted yet", () => {
+    useApp.setState({ artifactTab: "graph" });
+    // Files stays unmounted here (its workspace call never answers), so the
+    // request has to be waiting for it.
+    const seen: unknown[] = [];
+    const stop = useWorkspaceFiles.subscribe((state) => state.request && seen.push(state.request));
+    render(
+      <ConfirmProvider>
+        <ArtifactPanel workspace={workspace} mode="coding" />
+      </ConfirmProvider>,
+    );
+
+    fireEvent.click(screen.getByText("Open from the map"));
+    stop();
+
+    expect(useApp.getState().artifactTab).toBe("files");
+    expect(seen[0]).toMatchObject({ workspaceId: "w1", path: "src/deep.ts", line: 42 });
   });
 
   it("gives a Work task its documents under In use, and no coding surfaces", async () => {
@@ -128,6 +170,24 @@ describe("ArtifactPanel", () => {
     expect(
       await within(screen.getByRole("tabpanel")).findByText(/Document library/i),
     ).toBeVisible();
+  });
+
+  it("says in plain words what is off, and lights nothing for it", () => {
+    useApp.setState({ artifactTab: "library" });
+    useSession.setState({
+      adapters: { llm: "ollama:m", search: "none", sandbox: "no-exec", memory: "disabled" },
+    } as never);
+    render(
+      <ConfirmProvider>
+        <ArtifactPanel workspace={workspace} mode="coding" />
+      </ConfirmProvider>,
+    );
+    const lit = (name: string) =>
+      screen.getByText(name, { selector: "dt" }).parentElement?.querySelector(".run-dot.live");
+    expect(screen.getAllByText("Off")).toHaveLength(2);
+    expect(screen.getByText("Commands off")).toBeVisible();
+    expect(lit("Model")).not.toBeNull();
+    for (const name of ["Search", "Commands", "Memory"]) expect(lit(name)).toBeNull();
   });
 
   it("puts no heading over the model and tools before the task has connected", () => {

@@ -4,6 +4,7 @@ import {
   Suspense,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -109,6 +110,19 @@ const MarkdownBody = memo(function MarkdownBody({
           <table>{children}</table>
         </div>
       ),
+      // Never fetched: an address a model writes can carry what it has read to
+      // whoever it names. The app's policy blocks the request too (main.py),
+      // which left a broken picture; this says what is there and links to it.
+      img: ({ src, alt }) => {
+        const label = `Image: ${alt || "no description"}`;
+        return typeof src === "string" && /^https?:\/\//i.test(src) ? (
+          <a href={src} target="_blank" rel="noopener noreferrer">
+            {label}
+          </a>
+        ) : (
+          <span className="unsafe-markdown-link">{label}</span>
+        );
+      },
       // Only inline code reaches here; blocks are taken whole by `pre`.
       code: ({ children }) => <code>{children}</code>,
       a: ({ href, children }) => {
@@ -180,6 +194,7 @@ function CodeBlock({
     lines: HighlightedLine[];
   } | null>(null);
 
+  const highlightedAt = useRef(0);
   useEffect(() => {
     let active = true;
     // Deliberately *not* cleared first — see the prefix logic below.
@@ -187,6 +202,7 @@ function CodeBlock({
     // themes, and light-theme tokens drawn on it (dark blue, dark grey) left
     // parameters and strings almost invisible in the light theme.
     const highlightNow = () => {
+      highlightedAt.current = Date.now();
       void highlightCode(value, language, true)
         .then((lines) => {
           // `null` means the language has no grammar — render it as plain text.
@@ -196,7 +212,11 @@ function CodeBlock({
           if (active) setHighlight(null);
         });
     };
-    const timer = streaming ? window.setTimeout(highlightNow, 120) : null;
+    // The whole block is highlighted again each time, on the main thread. A slow
+    // model leaves a pause after every word, and without a rest that grows with
+    // the block, a long file froze the window over and over as it was written.
+    const rest = value.length / 10 - (Date.now() - highlightedAt.current);
+    const timer = streaming ? window.setTimeout(highlightNow, Math.max(120, rest)) : null;
     if (!streaming) highlightNow();
     return () => {
       active = false;
@@ -292,13 +312,17 @@ function hastText(node: { type: string; value?: string; children?: unknown[] }):
     .join("");
 }
 
+/** Fenced blocks (the last may still be open) and inline code: left as written. */
+const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]+`)/;
+
+/** `[3]` as a link to its citation, except in code (`rows[3]`) or a link already. */
 function linkifyCitations(value: string): string {
   return value
-    .split("```")
+    .split(CODE)
     .map((part, index) =>
-      index % 2 === 0 ? part.replace(/\[(\d+)\]/g, "[$&](#citation-$1)") : part,
+      index % 2 === 0 ? part.replace(/\[(\d+)\](?!\()/g, "[$&](#citation-$1)") : part,
     )
-    .join("```");
+    .join("");
 }
 
 interface HighlightedToken {

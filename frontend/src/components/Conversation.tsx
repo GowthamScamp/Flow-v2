@@ -12,7 +12,7 @@ import {
   type StartKind,
 } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
-import { draftFor, useComposer } from "../store/composer";
+import { addToDraft, useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { useProjects } from "../store/projects";
 import { useApp } from "../store/app";
@@ -155,6 +155,7 @@ export function Conversation({
   );
   const waiting = useSession(waitingForReply);
   const connected = useSession((state) => state.connected);
+  const historyLoaded = useSession((state) => state.historyLoaded);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
   const connectionHalted = useSession((state) => state.connectionHalted);
   const reconnectNow = useSession((state) => state.reconnectNow);
@@ -381,7 +382,7 @@ export function Conversation({
             // That used to fall through to the empty state, which announced
             // "Connect a model to begin" directly under a banner reading
             // "Connecting to the local agent". Restoring is its own state.
-            (sessionId && !connected ? (
+            (sessionId && !connected && !historyLoaded ? (
               <RestoringTranscript />
             ) : (
               <EmptyState ready={ready} onOpenSettings={onOpenSettings} />
@@ -661,7 +662,7 @@ function HomeSuggestions({
               if (item.research && kind === "work") {
                 // Research is a kind of Work task, started on its own route
                 // with a draft of its own: write that one, then go there.
-                draftFor("draft:research", item.prompt);
+                addToDraft("draft:research", item.prompt);
                 requestNewItem("research");
               } else {
                 setDraft(item.prompt);

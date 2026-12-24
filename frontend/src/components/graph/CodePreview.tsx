@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, Loader2 } from "lucide-react";
-import { ApiError, backend } from "../../api/client";
+import { backend } from "../../api/client";
+import { useCodeGraphLive } from "../../store/codeGraphLive";
+import { fileErrorText } from "../fileErrors";
 import { MarkdownMessage } from "../MarkdownMessage";
 
 /**
@@ -81,15 +83,6 @@ export function fenced(text: string, language: string): string {
   return `${fence}${language}\n${text}\n${fence}`;
 }
 
-function failure(cause: unknown): string {
-  if (cause instanceof ApiError) {
-    if (cause.status === 413) return "This file is too large to preview (over 2 MB).";
-    if (cause.status === 415) return "This file is not UTF-8 text, so it cannot be shown.";
-    if (cause.status === 404) return "This file is no longer in the workspace.";
-  }
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
 export function CodePreview({
   workspaceId,
   path,
@@ -106,6 +99,8 @@ export function CodePreview({
   const [content, setContent] = useState<{ key: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const key = `${workspaceId}\u0000${path}`;
+  // Read again when the graph updates: the agent may have just edited this file.
+  const version = useCodeGraphLive((state) => state.version);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,12 +111,12 @@ export function CodePreview({
         if (!cancelled) setContent({ key, text: file.content });
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(failure(cause));
+        if (!cancelled) setError(fileErrorText(cause, path));
       });
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, path, key]);
+  }, [workspaceId, path, key, version]);
 
   if (error) return <p className="graph-panel-error">{error}</p>;
   if (!content || content.key !== key) {

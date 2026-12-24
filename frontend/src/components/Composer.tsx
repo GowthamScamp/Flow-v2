@@ -6,7 +6,7 @@ import { useSession } from "../store/session";
 import { requestNewItem } from "../lib/modeMemory";
 import { ResearchOptions } from "./research/ResearchOptions";
 import { ResearchChip } from "./research/ResearchChip";
-import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
+import { draftFor, FOCUS_COMPOSER_EVENT, NO_FILES, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
 import { FollowupQueue } from "./FollowupQueue";
@@ -28,6 +28,8 @@ import {
 /** Mirrors backend/app/attachments.py; the server re-checks every limit. */
 const MAX_ATTACHMENTS = 10;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
+/** Mirrors PromptMessage in backend/app/realtime/schemas.py. */
+const MAX_PROMPT_CHARACTERS = 64 * 1024;
 const ATTACH_ACCEPT =
   "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*," +
   ".md,.markdown,.txt,.csv,.json,.yaml,.yml,.toml,.ini,.log,.py,.js,.jsx,.ts,.tsx," +
@@ -88,6 +90,16 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: st
 /** How many completions the menu offers at once. */
 const MAX_MENTION_CANDIDATES = 8;
 
+/** How long the workspace's file list is reused before @ asks for it again. */
+const PATHS_FRESH_MS = 15_000;
+
+/** Keep the highlighted row of a completion menu in view as the keys move it. */
+function useRowInView(id: string | undefined): void {
+  useEffect(() => {
+    if (id) document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+  }, [id]);
+}
+
 /** The prompt input at the bottom of the conversation. Enter sends; Shift+Enter newlines. */
 export function Composer({
   workspaceId,
@@ -105,8 +117,14 @@ export function Composer({
   const clearDraft = useComposer((state) => state.clearDraft);
   const carryDraft = useComposer((state) => state.carryDraft);
   const setDraftContext = useComposer((state) => state.setContext);
-  const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
-  const [uploading, setUploading] = useState(0);
+  const setFiles = useComposer((state) => state.setFiles);
+  /** Files being uploaded, by the task they are for. */
+  const [uploads, setUploads] = useState<Record<string, number>>({});
+  /** Every upload under way, whichever task it is for. */
+  const uploadsInFlight = useRef(0);
+  /** The new task's box a first file is being attached in: the upload creates
+   * the task, and the box carries on as that task's. */
+  const [creating, setCreating] = useState<string | null>(null);
   /** A send asked for while files were still uploading (the ref for the
    * upload in flight, which closes over an older render). */
   const [sendQueued, setSendQueued] = useState(false);
@@ -131,6 +149,13 @@ export function Composer({
   const sessionId = useSession((s) => s.sessionId);
   const transportEnabled = useSession((s) => s.transportEnabled);
   const mode = useSession((s) => s.mode);
+  const draftContext = sessionId ? `session:${sessionId}` : `draft:${mode}`;
+  const draftContextRef = useRef(draftContext);
+  draftContextRef.current = draftContext;
+  const attachments = useComposer((state) => state.files[draftContext] ?? NO_FILES);
+  const uploading =
+    (uploads[draftContext] ?? 0) +
+    (creating !== null && creating !== draftContext ? (uploads[creating] ?? 0) : 0);
   const { on: thinkOn } = useThinkToggle();
   const { value: webValue } = useWebSearchChoice();
   const steerResearch = useSession((s) => s.steerResearch);
@@ -142,8 +167,6 @@ export function Composer({
   const editing = useSession((s) => s.editing);
   const cancelEdit = useSession((s) => s.cancelEdit);
   const ensureSession = useSession((s) => s.ensureSession);
-  // What was in the box before an edit replaced it, so Cancel can put it back.
-  const draftBeforeEdit = useRef<string | null>(null);
   // The project's own commands; a built-in keeps its name.
   const [customCommands, setCustomCommands] = useState<readonly CustomCommand[]>([]);
   useEffect(() => {
@@ -172,8 +195,25 @@ export function Composer({
     ...builtIn,
     ...available.map((item) => [`/${item.name}`, item.description] as const),
   ];
-  const showCommands =
-    commands.length > 0 && text.trimStart().startsWith("/") && !text.includes(" ");
+  // -- / commands ---------------------------------------------------------
+  // Open while the text is one word starting with "/", narrowed by what is
+  // typed: that very name, then names that start with it, then the rest that
+  // contain it.
+  const typedCommand = /^\s*(\/\S*)$/.exec(text)?.[1].toLowerCase() ?? null;
+  const [commandsClosed, setCommandsClosed] = useState(false);
+  const [activeCommand, setActiveCommand] = useState(0);
+  const commandRank = (name: string): number => {
+    const known = name.toLowerCase();
+    if (typedCommand === null || !known.includes(typedCommand.slice(1))) return -1;
+    return known === typedCommand ? 0 : known.startsWith(typedCommand) ? 1 : 2;
+  };
+  const matchingCommands = commandsClosed
+    ? []
+    : commands
+        .filter(([name]) => commandRank(name) >= 0)
+        .sort(([a], [b]) => commandRank(a) - commandRank(b));
+  const commandsOpen = matchingCommands.length > 0;
+  const commandAt = Math.min(activeCommand, matchingCommands.length - 1);
   useAutoGrow(inputRef, text);
   const keysId = useId();
 
@@ -184,13 +224,26 @@ export function Composer({
   // The file list is fetched once per workspace and filtered locally: the tree
   // is already capped at 2,000 entries server-side, and a request per keystroke
   // would be both slower and noisier than filtering an array.
-  const pathsRef = useRef<{ workspaceId: string; paths: string[] } | null>(null);
+  const pathsRef = useRef<{ workspaceId: string; paths: string[]; at: number } | null>(null);
+
+  /** The same token stays the same object, so the highlight is not reset. */
+  const updateMention = useCallback((next: MentionToken | null) => {
+    setMention((current) =>
+      current &&
+      next &&
+      current.query === next.query &&
+      current.start === next.start &&
+      current.end === next.end
+        ? current
+        : next,
+    );
+  }, []);
 
   const refreshMention = useCallback(() => {
     const element = inputRef.current;
     if (!element) return;
-    setMention(mentionAt(element.value, element.selectionStart ?? element.value.length));
-  }, []);
+    updateMention(mentionAt(element.value, element.selectionStart ?? element.value.length));
+  }, [updateMention]);
 
   useEffect(() => {
     if (!mention || !workspaceId) {
@@ -201,13 +254,21 @@ export function Composer({
     setActiveCandidate(0);
 
     void (async () => {
-      if (pathsRef.current?.workspaceId !== workspaceId) {
+      const known = pathsRef.current;
+      // Asked for again as a new @ is typed: the agent adds files as it works,
+      // and a list kept for good never offered them.
+      const stale = mention.query === "" && known && Date.now() - known.at > PATHS_FRESH_MS;
+      if (known?.workspaceId !== workspaceId || stale) {
         try {
           const tree = await backend.workspaceTree(workspaceId);
-          pathsRef.current = { workspaceId, paths: flattenTree(tree.entries) };
+          pathsRef.current = { workspaceId, paths: flattenTree(tree.entries), at: Date.now() };
         } catch {
           // A workspace that cannot be listed still allows symbol mentions.
-          pathsRef.current = { workspaceId, paths: [] };
+          pathsRef.current = {
+            workspaceId,
+            paths: known?.workspaceId === workspaceId ? known.paths : [],
+            at: Date.now(),
+          };
         }
       }
       if (cancelled) return;
@@ -250,6 +311,12 @@ export function Composer({
   }, [mention?.query, workspaceId, mention]);
 
   const mentionOpen = mention !== null && candidates.length > 0;
+  const activeRow = mentionOpen
+    ? `composer-mention-${activeCandidate}`
+    : commandsOpen
+      ? `composer-command-${commandAt}`
+      : undefined;
+  useRowInView(activeRow);
   const mentioned = useMemo(
     () => (workspaceId ? completedMentions(text) : []),
     [text, workspaceId],
@@ -270,31 +337,47 @@ export function Composer({
       element.setSelectionRange(result.caret, result.caret);
     });
   }
-  const draftContext = useMemo(
-    () => (sessionId ? `session:${sessionId}` : `draft:${mode}`),
-    [mode, sessionId],
-  );
+
+  /** Put a chosen command in the box, ready for what comes after it. */
+  function chooseCommand(command: string) {
+    setText(`${command} `);
+    setActiveCommand(0);
+    inputRef.current?.focus();
+  }
 
   // A first prompt (or a first attachment) creates its session mid-flight,
   // which changes the draft context under it. That is the same conversation
-  // continuing, not a switch, so its files must not be discarded below.
-  const sendingRef = useRef(false);
-  // An attachment's upload is what created the session: what was typed moves
-  // with the context in the same render. Carried a frame later, the box sat
-  // empty in between, and an Enter there sent nothing and said nothing (B-118).
-  const attachingRef = useRef(false);
+  // continuing, not a switch: what is being sent, and what the box says about
+  // it, stay. Named, so a switch to another task meanwhile is still a switch.
+  const sendingFrom = useRef<string | null>(null);
   const previousContextRef = useRef(draftContext);
 
   useEffect(() => {
     const previous = previousContextRef.current;
     previousContextRef.current = draftContext;
     setDraftContext(draftContext);
-    if (attachingRef.current) carryDraft(previous);
-    if (sendingRef.current) return;
-    setAttachments([]);
-    setAttachmentStatus("");
+    if (previous === draftContext) return;
+    // The task that this box's own first message or file made, or another one?
+    const { sessionId: shown, createdSessionId } = useSession.getState();
+    const mine = shown !== null && shown === createdSessionId;
+    if (mine && creating === previous) {
+      // An attachment's upload is what created the session: what was typed
+      // moves with the context in the same render. Carried a frame later, the
+      // box sat empty in between, and an Enter there sent nothing and said
+      // nothing (B-118).
+      carryDraft(previous);
+      return;
+    }
+    if (mine && sendingFrom.current === previous) return;
+    // Another task. Its own files and draft are shown; a message that was
+    // waiting for the last task's upload stays there, unsent.
+    sendQueuedRef.current = false;
+    setSendQueued(false);
     setLibraryCandidates([]);
-  }, [draftContext, setDraftContext, carryDraft]);
+    const { notice } = useComposer.getState();
+    setAttachmentStatus(notice ?? "");
+    if (notice) useComposer.setState({ notice: null });
+  }, [creating, draftContext, setDraftContext, carryDraft]);
 
   // Another surface (the code map's "Ask in chat") filled the draft: take
   // focus, caret at the end, so the question can be edited or sent.
@@ -311,54 +394,87 @@ export function Composer({
   }, []);
 
   // Editing an earlier prompt loads it, with its files, into the box.
+  // What the box held before comes back when the edit ends, sent or not.
+  const endEdit = useCallback(() => {
+    const { setAside: aside } = useComposer.getState();
+    if (!aside) return;
+    useComposer.setState({ setAside: null });
+    draftFor(aside.context, aside.text);
+    setFiles(aside.context, aside.files);
+  }, [setFiles]);
+  const sendingEdit = useRef(false);
   useEffect(() => {
-    if (!editing) return;
-    draftBeforeEdit.current = useComposer.getState().draft;
+    if (!editing) {
+      // Ended by something else: another task was opened over it.
+      if (!sendingEdit.current) endEdit();
+      return;
+    }
+    const context = draftContextRef.current;
+    const left = useComposer.getState().setAside;
+    if (left && left.context !== context) endEdit();
+    const { setAside: aside, draft, files } = useComposer.getState();
+    // The same edit, back on screen after a project's page: as it was left.
+    if (aside?.context === context && aside.seq === editing.seq) return;
+    useComposer.setState({
+      setAside: aside
+        ? { ...aside, seq: editing.seq }
+        : { context, seq: editing.seq, text: draft, files: files[context] ?? NO_FILES },
+    });
     setText(editing.text);
-    setAttachments(editing.attachments);
+    setFiles(context, editing.attachments);
     requestAnimationFrame(() => inputRef.current?.focus());
-  }, [editing, setText]);
+  }, [editing, endEdit, setFiles, setText]);
 
   function stopEditing() {
+    endEdit();
     cancelEdit();
-    setText(draftBeforeEdit.current ?? "");
-    draftBeforeEdit.current = null;
-    setAttachments([]);
+  }
+
+  /** After words reach a running task: what else is in the box does not go. */
+  function sentToRun() {
+    clearDraft(useComposer.getState().context);
+    setAttachmentStatus(
+      attachments.length
+        ? "The files stay here: they go with your next message, once this run ends."
+        : "",
+    );
   }
 
   async function submit(asFollowUp = false) {
-    if (busy && asFollowUp && sessionId && text.trim()) {
-      // Alt+Enter while the agent works: run this next, as its own prompt.
-      if (enqueueFollowUp(sessionId, text)) {
-        clearDraft(useComposer.getState().context);
-        setText("");
-      } else {
-        setAttachmentStatus("The queue is full. Send or remove a queued message first.");
-      }
-      return;
-    }
-    if (busy && mode === "research" && text.trim()) {
-      // A research run keeps the composer open: what is typed steers it.
-      if (steerResearch(text)) {
-        clearDraft(useComposer.getState().context);
-        setText("");
-      }
-      return;
-    }
-    if (busy && (mode === "coding" || mode === "work") && text.trim()) {
-      // So do Work and Code runs: the agent reads it at its next step.
-      if (steerAgent(text)) {
-        clearDraft(useComposer.getState().context);
-        setText("");
-      }
-      return;
-    }
     const word = text.trim();
-    if (mode === "coding" && !busy && (word === "/clear" || word === "/compact")) {
-      if (word === "/clear") requestNewItem();
-      else if (!compactNext()) return;
+    // What the box does itself, before anything is said to the agent: typed
+    // during a run, "/clear" used to be sent to it as an instruction.
+    if (mode === "coding" && word === "/clear") {
       clearDraft(useComposer.getState().context);
-      setText("");
+      requestNewItem();
+      return;
+    }
+    if (mode === "coding" && word === "/compact") {
+      if (busy) setAttachmentStatus("Compacting has to wait until this run ends.");
+      else if (compactNext()) clearDraft(useComposer.getState().context);
+      else setAttachmentStatus("Not connected yet, so nothing was compacted. Try again shortly.");
+      return;
+    }
+    const expanded = word ? expandSlashCommand(word, commands, available) : "";
+    if (expanded.length > MAX_PROMPT_CHARACTERS) {
+      // The server refuses it, after the box has been emptied.
+      setAttachmentStatus(
+        `That is ${expanded.length.toLocaleString()} characters, and a message can hold ` +
+          `${MAX_PROMPT_CHARACTERS.toLocaleString()}. Save the long part as a text file and attach it.`,
+      );
+      return;
+    }
+    if (busy && asFollowUp && sessionId && word) {
+      // Alt+Enter while the agent works: run this next, as its own prompt.
+      if (enqueueFollowUp(sessionId, expanded)) sentToRun();
+      else setAttachmentStatus("The queue is full. Send or remove a queued message first.");
+      return;
+    }
+    if (busy && word) {
+      // A run keeps the composer open: what is typed steers it. A Work or Code
+      // agent reads it at its next step.
+      if (mode === "research" ? steerResearch(expanded) : steerAgent(expanded)) sentToRun();
+      else setAttachmentStatus("That did not reach the running task. Your text is still here.");
       return;
     }
     if (uploading && text.trim() && !busy) {
@@ -368,30 +484,34 @@ export function Composer({
       setAttachmentStatus("Sends when the files finish uploading…");
       return;
     }
-    if ((!text.trim() && !attachments.length) || busy || submitting || uploading) return;
+    if ((!word && !attachments.length) || busy || submitting || uploading) return;
     const typedIn = useComposer.getState().context;
     const typed = text;
-    const expanded = text.trim()
-      ? expandSlashCommand(text.trim(), commands, available)
-      : "Review the attached files and help with their contents.";
-    sendingRef.current = true;
+    const prompt = expanded || "Review the attached files and help with their contents.";
+    const fromDraft = typedIn.startsWith("draft:");
+    sendingFrom.current = fromDraft ? typedIn : null;
+    sendingEdit.current = editing !== null;
     let sent: boolean;
     try {
       sent =
         attachments.length || editing
-          ? await sendPrompt(expanded, {
-              attachments,
+          ? await sendPrompt(prompt, {
+              attachments: [...attachments],
               ...(editing ? { branchFrom: editing.seq } : {}),
             })
-          : await sendPrompt(expanded);
+          : await sendPrompt(prompt);
     } finally {
-      sendingRef.current = false;
+      sendingFrom.current = null;
+      sendingEdit.current = false;
     }
     if (!sent) {
       // If the send created a session before failing, the composer now shows
       // that session's (empty) draft. Carry the prompt over so "preserved" is
-      // true of what is on screen.
+      // true of what is on screen. A task's own draft stays with that task, and
+      // the prompt stays where it was typed when another task was opened.
       if (useComposer.getState().context !== typedIn) {
+        const { sessionId: shown, createdSessionId } = useSession.getState();
+        if (!fromDraft || shown === null || shown !== createdSessionId) return;
         clearDraft(typedIn);
         setText(typed);
       }
@@ -402,9 +522,9 @@ export function Composer({
       return;
     }
     clearDraft(typedIn);
-    setAttachments([]);
+    setFiles(typedIn, []);
     setAttachmentStatus("");
-    draftBeforeEdit.current = null;
+    endEdit();
   }
 
   /**
@@ -413,7 +533,7 @@ export function Composer({
    */
   async function attach(offered: File[]) {
     if (!offered.length) return;
-    const room = MAX_ATTACHMENTS - attachments.length;
+    const room = MAX_ATTACHMENTS - attachments.length - uploading;
     const selected = offered.slice(0, Math.max(0, room));
     const notes: string[] = [];
     if (offered.length > selected.length) {
@@ -423,18 +543,34 @@ export function Composer({
       setAttachmentStatus(notes.join(" "));
       return;
     }
-    sendingRef.current = true;
-    attachingRef.current = true;
-    setUploading((count) => count + selected.length);
+    // The files are for this task, whichever one is on screen when they are in.
+    const from = draftContext;
+    let owner = from;
+    const count = (context: string, change: number) =>
+      setUploads((current) => {
+        const next = { ...current, [context]: (current[context] ?? 0) + change };
+        if (next[context] <= 0) delete next[context];
+        return next;
+      });
+    uploadsInFlight.current += selected.length;
+    count(owner, selected.length);
+    if (from.startsWith("draft:")) setCreating(from);
     const added: AttachmentInfo[] = [];
     const refused: File[] = [];
     try {
       const session = await ensureSession();
       if (!session) {
+        // A send waiting on these files must not go without them.
+        queueSend(false);
         setAttachmentStatus(
           "Connect a model in Settings first: files belong to a task or session.",
         );
         return;
+      }
+      if (owner !== `session:${session}`) {
+        count(owner, -selected.length);
+        owner = `session:${session}`;
+        count(owner, selected.length);
       }
       for (const file of selected) {
         if (file.size > MAX_UPLOAD_BYTES) {
@@ -457,36 +593,38 @@ export function Composer({
           refused.push(file);
         }
       }
+      // Before the count drops: a send waiting for these files goes then.
+      if (added.length) setFiles(owner, (items) => [...items, ...added]);
+      if (draftContextRef.current !== owner) return;
+      // A file the prompt cannot carry may still belong in the library.
+      setLibraryCandidates(refused);
+      if (refused.length) {
+        notes.push("Add to the library to keep it searchable instead.");
+        // A send waiting on these files waits for the user instead: the
+        // message would otherwise go without them, and this note with it.
+        if (sendQueuedRef.current) notes.push("Your message was not sent.");
+        queueSend(false);
+      }
+      setAttachmentStatus(notes.join(" "));
     } finally {
-      sendingRef.current = false;
-      attachingRef.current = false;
-      setUploading((count) => count - selected.length);
+      uploadsInFlight.current -= selected.length;
+      count(owner, -selected.length);
+      setCreating(null);
     }
-    setAttachments((items) => [...items, ...added]);
-    // A file the prompt cannot carry may still belong in the library.
-    setLibraryCandidates(refused);
-    if (refused.length) {
-      notes.push("Add to the library to keep it searchable instead.");
-      // A send waiting on these files waits for the user instead: the
-      // message would otherwise go without them, and this note with it.
-      if (sendQueuedRef.current) notes.push("Your message was not sent.");
-      queueSend(false);
-    }
-    setAttachmentStatus(notes.join(" "));
   }
 
   // The send asked for during an upload, once the files are in.
   const submitRef = useRef(submit);
   submitRef.current = submit;
   useEffect(() => {
-    if (!sendQueued || uploading) return;
+    if (!sendQueued || uploading || uploadsInFlight.current > 0) return;
     sendQueuedRef.current = false;
     setSendQueued(false);
     void submitRef.current();
   }, [sendQueued, uploading]);
 
   async function removeAttachment(item: AttachmentInfo) {
-    setAttachments((items) => items.filter((entry) => entry.id !== item.id));
+    setFiles(draftContext, (items) => items.filter((entry) => entry.id !== item.id));
     // Files still referenced by an earlier message (an edit) stay on the server.
     if (editing?.attachments.some((entry) => entry.id === item.id)) return;
     await backend.deleteAttachment(item.id).catch(() => undefined);
@@ -497,6 +635,7 @@ export function Composer({
     if (libraryBusy || !libraryCandidates.length) return;
     setLibraryBusy(true);
     const added: string[] = [];
+    let waiting = libraryCandidates;
     try {
       for (const file of libraryCandidates) {
         await backend.addDocument({
@@ -505,19 +644,20 @@ export function Composer({
           ...(file.type ? { media_type: file.type } : {}),
         });
         added.push(file.name);
+        waiting = waiting.filter((item) => item !== file);
       }
-      setLibraryCandidates([]);
       setAttachmentStatus(
         `${added.join(", ")} added to the library. ` +
           `Ask about ${added.length === 1 ? "it" : "them"} in any Work task.`,
       );
     } catch (cause) {
-      // The offer stays: nothing was stored, so withdrawing it would lose the
-      // file on an error the user can retry.
+      // The offer stays for what was not stored, so the user can retry it
+      // without adding the others a second time.
       setAttachmentStatus(
         `Could not add to the library: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     } finally {
+      setLibraryCandidates(waiting);
       setLibraryBusy(false);
     }
   }
@@ -540,10 +680,27 @@ export function Composer({
         void attach(Array.from(event.dataTransfer.files));
       }}
     >
-      {showCommands && (
-        <div className="slash-menu" role="listbox" aria-label="Slash commands">
-          {commands.map(([command, detail]) => (
-            <button key={command} onClick={() => setText(`${command} `)}>
+      {commandsOpen && (
+        <div
+          className="slash-menu"
+          id="composer-command-menu"
+          role="listbox"
+          aria-label="Slash commands"
+        >
+          {matchingCommands.map(([command, detail], index) => (
+            <button
+              key={command}
+              id={`composer-command-${index}`}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={index === commandAt}
+              className={index === commandAt ? "active" : undefined}
+              // The textarea keeps focus, as in the @ menu below.
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseMove={() => setActiveCommand(index)}
+              onClick={() => chooseCommand(command)}
+            >
               <code>{command}</code>
               <span>{detail}</span>
             </button>
@@ -601,7 +758,11 @@ export function Composer({
           </div>
         )}
         {mentioned.length > 0 && (
-          <div className="mention-chips" aria-label="Files and symbols mentioned in this message">
+          <div
+            className="mention-chips"
+            role="group"
+            aria-label="Files and symbols mentioned in this message"
+          >
             {mentioned.map((value) => (
               <span className="mention-chip" key={value}>
                 <FileCode aria-hidden size={12} />
@@ -665,16 +826,26 @@ export function Composer({
           // A combobox while @ completion is possible: assistive technology
           // hears the highlighted option without focus leaving the text.
           role={workspaceId ? "combobox" : undefined}
-          aria-autocomplete={workspaceId ? "list" : undefined}
-          aria-expanded={workspaceId ? mentionOpen : undefined}
-          aria-controls={mentionOpen ? "composer-mention-menu" : undefined}
-          aria-activedescendant={mentionOpen ? `composer-mention-${activeCandidate}` : undefined}
+          aria-autocomplete={workspaceId || commands.length ? "list" : undefined}
+          aria-expanded={workspaceId ? mentionOpen || commandsOpen : undefined}
+          aria-controls={
+            mentionOpen
+              ? "composer-mention-menu"
+              : commandsOpen
+                ? "composer-command-menu"
+                : undefined
+          }
+          aria-activedescendant={activeRow}
           aria-label="Message"
           aria-describedby={keysId}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
-            setMention(mentionAt(e.target.value, e.target.selectionStart ?? e.target.value.length));
+            setCommandsClosed(false);
+            setActiveCommand(0);
+            updateMention(
+              mentionAt(e.target.value, e.target.selectionStart ?? e.target.value.length),
+            );
           }}
           onClick={refreshMention}
           onKeyUp={(e) => {
@@ -684,17 +855,23 @@ export function Composer({
             if (mentionOpen && ["ArrowDown", "ArrowUp"].includes(e.key)) return;
             refreshMention();
           }}
-          onBlur={() => setMention(null)}
+          onFocus={() => setCommandsClosed(false)}
+          onBlur={() => {
+            setMention(null);
+            setCommandsClosed(true);
+          }}
           onPaste={(e) => {
-            // Pasted screenshots and copied files attach; pasted text stays text.
+            // Pasted screenshots and copied files attach; pasted text stays
+            // text. Excel, Word and PowerPoint put a picture of the selection
+            // beside its text, and taking the picture lost the words.
             const files = Array.from(e.clipboardData.files);
-            if (!files.length) return;
+            if (!files.length || e.clipboardData.getData("text/plain").trim()) return;
             e.preventDefault();
             void attach(files);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
-            if (e.key === "Escape" && editing && !mentionOpen) {
+            if (e.key === "Escape" && editing && !mentionOpen && !commandsOpen) {
               e.preventDefault();
               stopEditing();
               return;
@@ -721,6 +898,32 @@ export function Composer({
               if (e.key === "Escape") {
                 e.preventDefault();
                 setMention(null);
+                return;
+              }
+            }
+            if (commandsOpen && !mentionOpen) {
+              const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+              if (step) {
+                e.preventDefault();
+                const count = matchingCommands.length;
+                setActiveCommand((commandAt + step + count) % count);
+                return;
+              }
+              // Enter completes what is highlighted, and sends once the
+              // command is typed in full.
+              const [highlighted] = matchingCommands[commandAt];
+              const complete = highlighted.toLowerCase() !== typedCommand;
+              if (
+                (e.key === "Tab" && !e.shiftKey) ||
+                (e.key === "Enter" && !e.shiftKey && complete)
+              ) {
+                e.preventDefault();
+                chooseCommand(highlighted);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setCommandsClosed(true);
                 return;
               }
             }

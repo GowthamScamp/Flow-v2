@@ -1,5 +1,6 @@
 import type { ActivityStep } from "../store/activity";
 import type { ToolCard } from "../store/session";
+import { toolVerb } from "../lib/toolLine";
 
 /** What a block says about its steps, in words. Pure, so it is tested alone. */
 
@@ -68,7 +69,26 @@ const SEARCHES = new Set([
   "recall_memory",
 ]);
 const PAGES = new Set(["fetch_page", "read_source"]);
-const CODE_SEARCHES = new Set(["grep", "glob", "list_dir", "graph_query", "code_graph"]);
+const FILE_SEARCHES = new Set([
+  "grep",
+  "glob",
+  "list_dir",
+  "search_code",
+  "graph_query",
+  "code_graph",
+]);
+
+/** The file a read names. The tool's own argument is `file_path`; 2.x used `path`. */
+function fileOf(args: Record<string, unknown>): string {
+  return text(args.file_path) || text(args.path);
+}
+
+/** What a question to the code graph is about: "callers of parse_config". */
+function graphTopic(args: Record<string, unknown>): string {
+  const action = text(args.action).replaceAll("_", " ");
+  const name = text(args.name);
+  return name ? `${action || "about"} ${quoted(name)}` : action;
+}
 
 /** The step underway, as the header says it while the block is live. */
 export function liveLabel(step: ActivityStep | undefined): string {
@@ -84,19 +104,23 @@ export function liveLabel(step: ActivityStep | undefined): string {
     case "search_documents":
       return "Searching your documents…";
     case "recall_memory":
-      return "Searching earlier conversations…";
+      return "Searching earlier tasks and sessions…";
     case "fetch_page":
     case "read_source":
       return `Reading ${hostOf(text(args.url) || text(args.source))}…`;
     case "read_file":
-      return `Reading ${text(args.path) || "a file"}…`;
+      return `Reading ${fileOf(args) || "a file"}…`;
     case "list_dir":
       return `Listing ${text(args.path) || "a folder"}…`;
     case "grep":
     case "glob":
-      return `Searching the code for ${quoted(text(args.pattern))}…`;
+    case "search_code":
+      return `Searching files for ${quoted(text(args.pattern) || text(args.query))}…`;
+    case "graph_query":
+    case "code_graph":
+      return `Checking the code graph${graphTopic(args) ? `: ${graphTopic(args)}` : ""}…`;
     default:
-      return "Exploring the code…";
+      return `${toolVerb(step.name)}…`;
   }
 }
 
@@ -120,14 +144,18 @@ export function stepTitle(step: ToolCard): string {
       return pageTitle(step.result) ?? hostOf(url);
     }
     case "read_file":
-      return `Read ${text(args.path) || "a file"}`;
+      return `Read ${fileOf(args) || "a file"}`;
     case "list_dir":
       return `Listed ${text(args.path) || "a folder"}`;
     case "grep":
     case "glob":
-      return `Searched the code for ${quoted(text(args.pattern))}`;
+    case "search_code":
+      return `Searched files for ${quoted(text(args.pattern) || text(args.query))}`;
+    case "graph_query":
+    case "code_graph":
+      return `Checked the code graph${graphTopic(args) ? `: ${graphTopic(args)}` : ""}`;
     default:
-      return `Explored the code (${step.name.replace(/_/g, " ")})`;
+      return toolVerb(step.name);
   }
 }
 
@@ -150,8 +178,12 @@ export function seconds(ms: number): string {
     : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
 }
 
-/** The finished block's one line: "Thought for 6s · 2 searches · read 4 pages". */
-export function activitySummary(steps: ActivityStep[]): string {
+/**
+ * The finished block's one line: "Thought for 6s · 2 searches · read 4 pages".
+ * `inCode` names searches of the project's files for what they are there; a
+ * Work task looks through files that are rarely code.
+ */
+export function activitySummary(steps: ActivityStep[], inCode = true): string {
   const tools = steps.filter((step): step is ToolCard => step.kind === "tool");
   const parts: string[] = [];
   if (steps.some((step) => step.kind === "thinking")) {
@@ -166,8 +198,11 @@ export function activitySummary(steps: ActivityStep[]): string {
   if (pages.length) parts.push(`read ${plural(pages.length, "page")}`);
   const files = tools.filter((step) => step.name === "read_file" && step.status === "ok");
   if (files.length) parts.push(`read ${plural(files.length, "file")}`);
-  const code = tools.filter((step) => CODE_SEARCHES.has(step.name));
-  if (code.length) parts.push(plural(code.length, "code search", "code searches"));
+  const lookups = tools.filter((step) => FILE_SEARCHES.has(step.name));
+  if (lookups.length) {
+    const what = inCode ? "code" : "file";
+    parts.push(plural(lookups.length, `${what} search`, `${what} searches`));
+  }
   const failed = tools.filter((step) => step.status === "error");
   if (failed.length) parts.push(`${failed.length} failed`);
   const line = parts.join(" · ") || "worked";

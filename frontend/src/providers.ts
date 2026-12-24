@@ -1,4 +1,4 @@
-import type { ProviderKind } from "./api/types";
+import type { ProviderKind, ProviderProfile } from "./api/types";
 
 export interface ProviderPreset {
   label: string;
@@ -41,6 +41,18 @@ export const providerPresets: Record<ProviderKind, ProviderPreset> = {
 
 export function providerNeedsApiKey(kind: ProviderKind): boolean {
   return kind === "openrouter";
+}
+
+/**
+ * Whether what is sent to this model leaves the computer. Ollama also runs
+ * models in its maker's cloud, through the same local address, and names them
+ * with a `cloud` tag (`glm-5:cloud`, `x:480b-cloud`); the server's own rule,
+ * which decides what may be sent, is backend/app/llm/locality.py.
+ */
+export function runsInCloud(provider: Pick<ProviderProfile, "kind" | "model">): boolean {
+  if (provider.kind !== "ollama") return true;
+  const tag = provider.model.trim().toLowerCase().split(":").at(-1) ?? "";
+  return tag === "cloud" || tag.endsWith("-cloud");
 }
 
 export const providerTemplates: ProviderTemplate[] = providerOrder.map((kind) => ({

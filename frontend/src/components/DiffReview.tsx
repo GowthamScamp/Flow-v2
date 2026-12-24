@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
+import { useDarkTheme } from "../hooks/useDarkTheme";
 
 type Layout = "unified" | "split";
 
@@ -10,6 +11,9 @@ const BASE: Extension[] = [
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ spellcheck: "false" }),
 ];
+
+/** CodeMirror's own colours (the caret, the line numbers) for a dark page. */
+const DARK = EditorView.theme({}, { dark: true });
 
 const named = (label: string): Extension =>
   EditorView.contentAttributes.of({ "aria-label": label });
@@ -33,6 +37,7 @@ export default function DiffReview({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Layout>("unified");
+  const dark = useDarkTheme();
   // The content under review survives switching layouts.
   const current = useRef(proposed);
   const onChangeRef = useRef(onChange);
@@ -41,7 +46,7 @@ export default function DiffReview({
   useEffect(() => {
     current.current = proposed;
     onChangeRef.current(proposed);
-  }, [proposed]);
+  }, [original, proposed]);
 
   useEffect(() => {
     const parent = host.current;
@@ -51,13 +56,14 @@ export default function DiffReview({
       current.current = update.state.doc.toString();
       onChangeRef.current(current.current);
     });
+    const base = dark ? [...BASE, DARK] : BASE;
     if (layout === "unified") {
       const view = new EditorView({
         parent,
         state: EditorState.create({
           doc: current.current,
           extensions: [
-            ...BASE,
+            ...base,
             named("Proposed file, with changes marked"),
             listener,
             unifiedMergeView({
@@ -76,19 +82,21 @@ export default function DiffReview({
       a: {
         doc: original,
         extensions: [
-          ...BASE,
+          ...base,
           named("Current file"),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
         ],
       },
-      b: { doc: current.current, extensions: [...BASE, named("Proposed file"), listener] },
+      b: { doc: current.current, extensions: [...base, named("Proposed file"), listener] },
       revertControls: "a-to-b",
       highlightChanges: true,
       gutter: true,
     });
     return () => view.destroy();
-  }, [layout, original]);
+    // `proposed` too: a second proposal for the same file must be the one on
+    // screen, not only the one that would be applied.
+  }, [layout, original, proposed, dark]);
 
   return (
     <div className="diff-review">

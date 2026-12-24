@@ -7,7 +7,7 @@
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bootstrap } from "../api/types";
+import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { TaskListPage } from "./TaskListPage";
@@ -16,12 +16,19 @@ import { TaskListPage } from "./TaskListPage";
 // close over the same spy the assertions read.
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(async () => undefined) }));
 
-vi.mock("../store/app", () => ({
-  useApp: (selector: (state: { refresh: () => Promise<void> }) => unknown) => selector({ refresh }),
-}));
+vi.mock("../store/app", () => {
+  const state = { refresh, bootstrap: null };
+  return {
+    useApp: Object.assign((selector: (value: typeof state) => unknown) => selector(state), {
+      getState: () => state,
+      subscribe: () => () => undefined,
+    }),
+  };
+});
 
 vi.mock("../api/client", () => ({
   backend: {
+    allSessions: vi.fn(),
     updateSession: vi.fn(async () => ({})),
     deleteSession: vi.fn(async () => ({})),
     restoreSession: vi.fn(async () => ({})),
@@ -30,50 +37,51 @@ vi.mock("../api/client", () => ({
 
 const now = Math.floor(Date.now() / 1000);
 
-const bootstrap = {
-  sessions: [
-    {
-      id: "s1",
-      mode: "coding",
-      title: "Refactor the parser",
-      message_count: 12,
-      updated_at: now,
-      requires_rebind: false,
-    },
-    {
-      id: "s2",
-      mode: "research",
-      title: "Not this one",
-      message_count: 3,
-      updated_at: now,
-      requires_rebind: false,
-    },
-    // Enough Code sessions to pass the old hard cap of 12.
-    ...Array.from({ length: 15 }, (_, index) => ({
-      id: `bulk-${index}`,
-      mode: "coding",
-      title: `Older conversation ${index}`,
-      message_count: 0,
-      updated_at: now - index * 3600,
-      requires_rebind: false,
-    })),
-  ],
-} as unknown as Bootstrap;
+const rows = [
+  {
+    id: "s1",
+    mode: "coding",
+    title: "Refactor the parser",
+    message_count: 12,
+    updated_at: now,
+    requires_rebind: false,
+  },
+  {
+    id: "s2",
+    mode: "research",
+    title: "Not this one",
+    message_count: 3,
+    updated_at: now,
+    requires_rebind: false,
+  },
+  // Enough Code sessions to pass the old hard cap of 12.
+  ...Array.from({ length: 15 }, (_, index) => ({
+    id: `bulk-${index}`,
+    mode: "coding",
+    title: `Older conversation ${index}`,
+    message_count: 0,
+    updated_at: now - index * 3600,
+    requires_rebind: false,
+  })),
+] as unknown as SessionSummary[];
 
 const onOpenSession = vi.fn();
+const onDeleted = vi.fn();
 
-function renderPage(mode: "work" | "coding" = "coding") {
-  return render(
+async function renderPage(mode: "work" | "coding" = "coding") {
+  const view = render(
     <ConfirmProvider>
       <TaskListPage
-        bootstrap={bootstrap}
         mode={mode}
         onOpenSession={onOpenSession}
         onNewConversation={vi.fn()}
         onClose={vi.fn()}
+        onDeleted={onDeleted}
       />
     </ConfirmProvider>,
   );
+  await waitFor(() => expect(screen.queryByRole("status", { name: /^Loading/ })).toBeNull());
+  return view;
 }
 
 /** How often the list has been reloaded since the page finished mounting. */
@@ -83,19 +91,20 @@ function reloadsSinceMount(before: number): number {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(backend.allSessions).mockResolvedValue(rows);
 });
 
 describe("TaskListPage", () => {
-  it("lists only this mode's items, under that mode's name", () => {
-    renderPage();
+  it("lists only this mode's items, under that mode's name", async () => {
+    await renderPage();
 
     expect(screen.getByRole("heading", { name: "All sessions" })).toBeInTheDocument();
     expect(screen.getByText("Refactor the parser")).toBeInTheDocument();
     expect(screen.queryByText("Not this one")).not.toBeInTheDocument();
   });
 
-  it("counts a 2.x research conversation as one of Work's tasks", () => {
-    renderPage("work");
+  it("counts a 2.x research conversation as one of Work's tasks", async () => {
+    await renderPage("work");
 
     expect(screen.getByRole("heading", { name: "All tasks" })).toBeInTheDocument();
     expect(screen.getByText("Not this one")).toBeInTheDocument();
@@ -104,16 +113,16 @@ describe("TaskListPage", () => {
     expect(screen.queryByText("Refactor the parser")).not.toBeInTheDocument();
   });
 
-  it("opens an item", () => {
-    renderPage();
+  it("opens an item", async () => {
+    await renderPage();
 
     fireEvent.click(screen.getByText("Refactor the parser"));
 
     expect(onOpenSession).toHaveBeenCalledWith("s1");
   });
 
-  it("finds an item by its title", () => {
-    renderPage();
+  it("finds an item by its title", async () => {
+    await renderPage();
 
     fireEvent.change(screen.getByLabelText("Search sessions"), {
       target: { value: "parser" },
@@ -123,8 +132,8 @@ describe("TaskListPage", () => {
     expect(screen.queryByText("Older conversation 0")).not.toBeInTheDocument();
   });
 
-  it("says so when the search matches nothing", () => {
-    renderPage();
+  it("says so when the search matches nothing", async () => {
+    await renderPage();
 
     fireEvent.change(screen.getByLabelText("Search sessions"), {
       target: { value: "nothing like this" },
@@ -134,7 +143,7 @@ describe("TaskListPage", () => {
   });
 
   it("renames an item in place", async () => {
-    renderPage();
+    await renderPage();
     const before = refresh.mock.calls.length;
 
     fireEvent.click(screen.getByRole("button", { name: "Rename Refactor the parser" }));
@@ -151,10 +160,10 @@ describe("TaskListPage", () => {
     expect(reloadsSinceMount(before)).toBeGreaterThan(0);
   });
 
-  it("lists every item, not just the first handful", () => {
+  it("lists every item, not just the first handful", async () => {
     // The list was capped at 12 with no way to scroll, so anything older than
     // the twelfth was simply unreachable.
-    renderPage();
+    await renderPage();
 
     expect(screen.getByText("Older conversation 14")).toBeInTheDocument();
     // One per row; the header's "Select all" is deliberately excluded.
@@ -162,7 +171,7 @@ describe("TaskListPage", () => {
   });
 
   it("deletes a selection in one confirmed action, and says it can be undone", async () => {
-    renderPage();
+    await renderPage();
     const before = refresh.mock.calls.length;
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
@@ -184,7 +193,7 @@ describe("TaskListPage", () => {
   });
 
   it("deletes nothing when the batch question is declined", async () => {
-    renderPage();
+    await renderPage();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
     fireEvent.click(screen.getByRole("button", { name: /Delete selected/ }));
@@ -195,8 +204,8 @@ describe("TaskListPage", () => {
     expect(screen.getByText("1 selected")).toBeInTheDocument();
   });
 
-  it("selects and clears every row from the header", () => {
-    renderPage();
+  it("selects and clears every row from the header", async () => {
+    await renderPage();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all sessions" }));
     expect(screen.getByText("16 selected")).toBeInTheDocument();
@@ -207,7 +216,7 @@ describe("TaskListPage", () => {
 
   it("reports a partial failure instead of claiming success", async () => {
     vi.mocked(backend.deleteSession).mockRejectedValueOnce(new Error("locked"));
-    renderPage();
+    await renderPage();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Older conversation 0" }));
@@ -220,7 +229,7 @@ describe("TaskListPage", () => {
   });
 
   it("deletes one item undoably and reloads the list", async () => {
-    renderPage();
+    await renderPage();
     const before = refresh.mock.calls.length;
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Refactor the parser" }));
@@ -237,8 +246,8 @@ describe("TaskListPage", () => {
    * "2 selected" over a list containing neither of them, above a Delete button
    * that would remove something else entirely.
    */
-  it("does not count items the search has hidden", () => {
-    renderPage();
+  it("does not count items the search has hidden", async () => {
+    await renderPage();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Older conversation 0" }));
@@ -258,11 +267,11 @@ describe("TaskListPage", () => {
     expect(screen.getByText("2 selected")).toBeInTheDocument();
   });
 
-  it("clears a partial selection instead of extending it", () => {
+  it("clears a partial selection instead of extending it", async () => {
     // Clear sits beside the count, so it must always mean "none of these":
     // routing it through the select-all toggle once selected all 16 whenever
     // the selection was partial.
-    renderPage();
+    await renderPage();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
@@ -270,8 +279,8 @@ describe("TaskListPage", () => {
     expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument();
   });
 
-  it("selects the searched list without dropping the rest of the selection", () => {
-    renderPage();
+  it("selects the searched list without dropping the rest of the selection", async () => {
+    await renderPage();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
     fireEvent.change(screen.getByLabelText("Search sessions"), {
@@ -285,5 +294,88 @@ describe("TaskListPage", () => {
       target: { value: "" },
     });
     expect(screen.getByText("7 selected")).toBeInTheDocument();
+  });
+
+  /**
+   * The page read the start-up snapshot, which holds the newest 50: older
+   * tasks were neither listed nor deletable, and nothing said so.
+   */
+  describe("a long history", () => {
+    const many = Array.from({ length: 230 }, (_, index) => ({
+      id: `old-${index}`,
+      mode: "coding",
+      title: `Session number ${index}`,
+      message_count: 1,
+      updated_at: now - index,
+      requires_rebind: false,
+    })) as unknown as SessionSummary[];
+
+    it("asks for all of it, draws a page, and Select all covers the rest too", async () => {
+      vi.mocked(backend.allSessions).mockResolvedValue(many);
+      const { container } = await renderPage();
+
+      expect(backend.allSessions).toHaveBeenCalledWith("coding");
+      expect(container.querySelectorAll(".session-entry")).toHaveLength(200);
+      fireEvent.click(screen.getByLabelText("Select all sessions"));
+      expect(screen.getByText("230 selected")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("Show 30 more of 30"));
+      expect(container.querySelectorAll(".session-entry")).toHaveLength(230);
+    }, 15_000);
+
+    it("finds one that is past the first page", async () => {
+      vi.mocked(backend.allSessions).mockResolvedValue(many);
+      const { container } = await renderPage();
+
+      fireEvent.change(screen.getByLabelText("Search sessions"), {
+        target: { value: "number 229" },
+      });
+
+      expect(screen.getByText("Session number 229")).toBeInTheDocument();
+      expect(container.querySelectorAll(".session-entry")).toHaveLength(1);
+    }, 15_000);
+  });
+
+  it("offers a retry when the history could not be read", async () => {
+    vi.mocked(backend.allSessions).mockRejectedValueOnce(new Error("The database is busy."));
+    await renderPage();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The database is busy.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Refactor the parser")).toBeInTheDocument();
+  });
+
+  it("says which ones went, for the task open under the page", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Refactor the parser" }));
+
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(["s1"]));
+  });
+
+  it("opens a task whose model is gone: it can still be read", async () => {
+    vi.mocked(backend.allSessions).mockResolvedValue([
+      { ...rows[0], requires_rebind: true },
+    ] as SessionSummary[]);
+    await renderPage();
+
+    fireEvent.click(screen.getByText("Refactor the parser"));
+
+    expect(onOpenSession).toHaveBeenCalledWith("s1");
+  });
+
+  it("clears the search, and leaves a rename, on Escape", async () => {
+    await renderPage();
+    const search = screen.getByLabelText("Search sessions");
+    // Nothing to clear: the key is not this field's.
+    expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(true);
+    fireEvent.change(search, { target: { value: "parser" } });
+    expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
+    expect(search).toHaveValue("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename Refactor the parser" }));
+    expect(fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Escape" })).toBe(false);
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
   });
 });

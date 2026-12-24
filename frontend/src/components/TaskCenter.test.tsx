@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryNavigationProvider, useLocation } from "../app/navigation";
 import { backend } from "../api/client";
@@ -7,7 +7,7 @@ import { useRuns } from "../store/runs";
 import { TaskCenter } from "./TaskCenter";
 
 vi.mock("../api/client", () => ({
-  backend: { runs: vi.fn(), sessions: vi.fn() },
+  backend: { runs: vi.fn(), sessions: vi.fn(), session: vi.fn() },
 }));
 
 const idleRun = {
@@ -120,14 +120,38 @@ describe("TaskCenter polling", () => {
     expect(backend.sessions).not.toHaveBeenCalled();
   });
 
-  it("fetches session titles when a run names an unknown session", async () => {
-    vi.mocked(backend.runs).mockResolvedValue([activeRun]);
+  it("reads the titles once per opening, however long the list stays open", async () => {
+    // A new list each time, as from the server.
+    const task = { id: "session-1", title: "A task", mode: "work" } as never;
+    vi.mocked(backend.runs).mockImplementation(async () => [{ ...activeRun }]);
+    vi.mocked(backend.sessions).mockClear().mockResolvedValue([task]);
+    render(
+      <MemoryNavigationProvider>
+        <TaskCenter sessions={[task]} />
+      </MemoryNavigationProvider>,
+    );
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Open Task Center" }));
+    await advance(10_000);
+
+    expect(backend.sessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks a run's unknown task up once, not on every poll", async () => {
+    // The task may not be in the list at all (it holds the newest 200), and
+    // asking again every two seconds would not put it there.
+    vi.mocked(backend.runs).mockImplementation(async () => [{ ...activeRun }]);
+    vi.mocked(backend.sessions).mockClear();
     mount();
     await advance(0);
+    expect(backend.sessions).toHaveBeenCalledTimes(1);
 
-    expect(backend.sessions).toHaveBeenCalled();
+    await advance(10_000);
+    expect(vi.mocked(backend.runs).mock.calls.length).toBeGreaterThan(3);
+    expect(backend.sessions).toHaveBeenCalledTimes(1);
   });
 });
+
 describe("TaskCenter routes a run to its own mode", () => {
   beforeEach(resetRuns);
 
@@ -153,6 +177,8 @@ describe("TaskCenter routes a run to its own mode", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Open Task Center" }));
     fireEvent.click(await screen.findByText("A task"));
+    // Out of the way of the task it just opened.
+    await waitFor(() => expect(screen.queryByText("Task Center")).not.toBeInTheDocument());
     return screen.getByTestId("path").textContent;
   }
 
@@ -166,5 +192,35 @@ describe("TaskCenter routes a run to its own mode", () => {
     // opened at /coding/<id> and the workbench mounted the coding loop over a
     // transcript that had no workspace and no tools.
     expect(await openTaskAndReadPath(mode)).toBe(expected);
+  });
+
+  async function openUnknownTask() {
+    vi.mocked(backend.runs).mockResolvedValue([idleRun]);
+    vi.mocked(backend.sessions).mockResolvedValue([]);
+    render(
+      <MemoryNavigationProvider>
+        <Probe />
+        <TaskCenter sessions={[]} />
+      </MemoryNavigationProvider>,
+    );
+    const before = screen.getByTestId("path").textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Open Task Center" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^A task/ }));
+    return before;
+  }
+
+  it("asks which mode a task it cannot name belongs to", async () => {
+    vi.mocked(backend.session).mockResolvedValue({ id: "session-1", mode: "work" } as never);
+    await openUnknownTask();
+    await waitFor(() => expect(screen.getByTestId("path").textContent).toBe("/work/session-1"));
+  });
+
+  it("says so when the task has been deleted, and stays where it is", async () => {
+    vi.mocked(backend.session).mockRejectedValue(
+      Object.assign(new Error("not found"), { status: 404 }),
+    );
+    const before = await openUnknownTask();
+    expect(await screen.findByText(/no longer here/)).toBeInTheDocument();
+    expect(screen.getByTestId("path").textContent).toBe(before);
   });
 });

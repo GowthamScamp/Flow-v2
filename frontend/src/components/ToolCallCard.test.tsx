@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { useSession } from "../store/session";
 import { ToolCallCard } from "./ToolCallCard";
 
 describe("ToolCallCard", () => {
@@ -43,6 +44,47 @@ describe("ToolCallCard", () => {
 
     expect(screen.getByText("src/app/main.py")).toBeInTheDocument();
     expect(screen.queryByText("(path, start)")).toBeNull();
+  });
+
+  it("never shows the tool's own name or status code", () => {
+    render(
+      <ToolCallCard
+        card={{
+          kind: "tool",
+          id: "timeline-6",
+          toolCallId: "call-6",
+          name: "use_tool",
+          args: { name: "github__create_issue", arguments: { title: "Bug" } },
+          status: "error",
+          result: "ERROR: refused",
+        }}
+      />,
+    );
+    expect(screen.getByRole("button")).toHaveAccessibleName(
+      "Use app github · create issue: Failed",
+    );
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.queryByText("error")).not.toBeInTheDocument();
+  });
+
+  it("calls a Work task a task when it says what was approved", () => {
+    useSession.setState({ mode: "work" });
+    render(
+      <ToolCallCard
+        card={{
+          kind: "tool",
+          id: "timeline-7",
+          toolCallId: "call-7",
+          name: "office_write",
+          args: { path: "report.docx" },
+          status: "ok",
+          decision: "approved_session",
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Write report.docx: Done" }));
+    expect(screen.getByText("Approved for this task")).toBeInTheDocument();
+    useSession.setState({ mode: "coding" });
   });
 
   it("truncates a long argument rather than wrapping the header", () => {
@@ -104,7 +146,7 @@ describe("ToolCallCard", () => {
     );
 
     expect(screen.getByText("2.5s")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /run_command/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Run npm test: Done" }));
     expect(screen.getByText("Approved for this session")).toBeInTheDocument();
   });
 });

@@ -234,8 +234,9 @@
   --flow-accent-400: #2dd4bf;
   --flow-accent-500: #14b8a6;
   --flow-accent-600: #0d9488;
-  /* White on #0d9488 is ~3.7:1. */
-  --accent-ink: #04231f;
+  /* White on #0d9488 is ~3.7:1; this is 4.7:1. */
+  --accent-ink: #021a17;
+  --accent-fill-hover: color-mix(in srgb, var(--flow-accent-600) 88%, #ffffff);
 }
 
 [data-accent="amber"] {
@@ -245,6 +246,7 @@
   /* White on #d97706 is ~3.4:1, below AA for body text. Amber is the one ramp
      in the set light enough to need a dark foreground on a filled control. */
   --accent-ink: #291a04;
+  --accent-fill-hover: color-mix(in srgb, var(--flow-accent-600) 88%, #ffffff);
 }
 
 [data-accent="rose"] {

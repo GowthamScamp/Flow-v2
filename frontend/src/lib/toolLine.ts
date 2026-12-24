@@ -1,23 +1,131 @@
 import type { ToolCard } from "../store/session";
 
-/** How a tool reads in a one-line row. Others keep their own name. */
-const VERBS: Record<string, string> = {
-  command_status: "Check",
+/**
+ * How a tool reads in a one-line row: a verb, with its target beside it. Every
+ * tool the backend registers is here; one it adds later still reads as words.
+ */
+export const TOOL_VERBS: Readonly<Record<string, string>> = {
+  browser_act: "Use the page",
+  browser_look: "Look at the page",
+  browser_open: "Open page",
+  code_graph: "Code graph",
+  command_status: "Check command",
+  computer_act: "Use the app",
+  computer_apps: "List open apps",
+  computer_look: "Look at the app",
   edit_file: "Edit",
+  fetch_page: "Read page",
+  find_tools: "Find app tools",
   git: "Git",
-  glob: "Find",
-  graph_query: "Graph",
-  grep: "Search",
+  glob: "Find files",
+  graph_query: "Code graph",
+  grep: "Search files",
   list_dir: "List",
+  office_edit: "Edit",
+  office_read: "Read",
+  office_write: "Write",
   plan: "Plan",
   read_file: "Read",
+  read_skill_file: "Read skill file",
+  read_source: "Read source",
+  recall_memory: "Recall",
   run_command: "Run",
   run_tests: "Test",
+  save_note: "Save note",
+  search_code: "Search files",
+  search_documents: "Search documents",
+  search_papers: "Search papers",
+  search_wikipedia: "Search Wikipedia",
+  synthesize: "Write report",
+  use_skill: "Use skill",
+  use_tool: "Use app",
+  web_search: "Search the web",
   write_file: "Write",
 };
 
+/** "some_tool" as "Some tool". */
+function words(name: string): string {
+  const text = name.replace(/[_-]+/g, " ").trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : name;
+}
+
 export function toolVerb(name: string): string {
-  return VERBS[name] ?? name;
+  return TOOL_VERBS[name] ?? words(name);
+}
+
+/** A card's state, in a word. */
+export const TOOL_STATE_LABEL: Record<ToolCard["status"], string> = {
+  running: "Running",
+  ok: "Done",
+  error: "Failed",
+};
+
+const MAX_TARGET = 72;
+
+function short(value: string): string {
+  const clean = value.replace(/\s+/g, " ").trim();
+  return clean.length > MAX_TARGET ? `${clean.slice(0, MAX_TARGET - 1)}…` : clean;
+}
+
+function field(args: Record<string, unknown>, ...names: string[]): string {
+  for (const name of names) {
+    const value = args[name];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return "";
+}
+
+/** The arguments that say what a call was about, for tools not named below. */
+const TARGETS = ["path", "file_path", "command", "query", "pattern", "url", "name", "action"];
+
+/**
+ * What a call was about: which file, which command, which query. The value,
+ * never the argument's name, which the verb already implies. Empty when the
+ * verb says it all (a report's whole draft is not a target).
+ */
+export function toolTarget(name: string, args: Record<string, unknown>): string {
+  switch (name) {
+    // A window's id means nothing outside the agent; its result names the app.
+    case "computer_look":
+    case "computer_apps":
+    case "synthesize":
+      return "";
+    case "computer_act":
+    case "browser_act":
+      // The action, never what was typed: it may be private.
+      return field(args, "action").replaceAll("_", " ");
+    case "browser_look":
+      return short(field(args, "find"));
+    case "save_note":
+      return short(field(args, "source"));
+    case "grep":
+    case "glob":
+    case "search_code":
+      return short(field(args, "pattern", "query"));
+    case "use_tool": {
+      // "github__create_issue" is the app, then its tool.
+      const [app, ...rest] = field(args, "name").split("__");
+      return short(rest.length ? `${app} · ${rest.join(" ").replaceAll("_", " ")}` : app);
+    }
+    case "graph_query":
+    case "code_graph":
+      return short(
+        [field(args, "action").replaceAll("_", " "), field(args, "name")].filter(Boolean).join(" "),
+      );
+    case "git":
+      return short([field(args, "action"), field(args, "path")].filter(Boolean).join(" "));
+    case "plan":
+      if (Array.isArray(args.steps)) {
+        return `${args.steps.length} step${args.steps.length === 1 ? "" : "s"}`;
+      }
+      break;
+  }
+  const value =
+    field(args, ...TARGETS) ||
+    Object.values(args).find((item): item is string => typeof item === "string" && item !== "");
+  if (value) return short(value);
+  const count = Object.keys(args).length;
+  return count ? `${count} argument${count === 1 ? "" : "s"}` : "";
 }
 
 function lineCount(value: unknown): number {

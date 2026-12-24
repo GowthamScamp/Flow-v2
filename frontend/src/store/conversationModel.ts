@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ConversationSettings, ProviderProfile } from "../api/types";
+import type { ConversationSettings, PermissionMode, ProviderProfile } from "../api/types";
 
 /**
  * What the composer needs to know about the conversation's model for the Think
@@ -17,6 +17,8 @@ interface ConversationModelState {
   thinkByDefault: boolean;
   /** Chosen before the conversation exists; sent when it is created. */
   pendingThinking: boolean | null;
+  /** How the agent may act in a Code session not created yet; sent with it. */
+  pendingPermission: PermissionMode | null;
   update: (patch: Partial<Omit<ConversationModelState, "update">>) => void;
 }
 
@@ -26,6 +28,7 @@ export const useConversationModel = create<ConversationModelState>((set) => ({
   settings: null,
   thinkByDefault: false,
   pendingThinking: null,
+  pendingPermission: null,
   update: (patch) => set(patch),
 }));
 
@@ -42,6 +45,12 @@ export function canSwitchThinking(provider: ProviderProfile | undefined): boolea
 export function thinkingOn(state: ConversationModelState, hasSession: boolean): boolean {
   const chosen = hasSession ? state.settings?.thinking : state.pendingThinking;
   return chosen ?? state.thinkByDefault;
+}
+
+/** The approval mode picked before a Code session's first message, if one was. */
+export function permissionForNewConversation(mode: string): { permission_mode?: PermissionMode } {
+  const pending = useConversationModel.getState().pendingPermission;
+  return mode === "coding" && pending !== null ? { permission_mode: pending } : {};
 }
 
 /** Settings for a conversation about to be created, if the toggle was used. */

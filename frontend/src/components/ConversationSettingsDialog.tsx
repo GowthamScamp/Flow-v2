@@ -35,6 +35,23 @@ function fileName(title: string, extension: string): string {
 }
 
 /**
+ * Reconnect once the reply in progress ends, which is what the note beside Save
+ * promises. Nothing did: the change waited for the task to be opened again.
+ */
+function resumeWhenIdle(sessionId: string): void {
+  const stop = useSession.subscribe((state) => {
+    if (state.sessionId === sessionId && state.busy) return;
+    stop();
+    if (state.sessionId !== sessionId) return;
+    // After this event has been handled in full.
+    window.setTimeout(() => {
+      const now = useSession.getState();
+      if (now.sessionId === sessionId && !now.busy) now.resumeSession(sessionId);
+    }, 0);
+  });
+}
+
+/**
  * One conversation's own settings (4.6), export (4.8) and project (4.12).
  * Usage and cost are read in Settings → Usage, not here. Changes apply from the next message: the
  * conversation reconnects so its model and instructions take effect.
@@ -119,7 +136,8 @@ export function ConversationSettingsDialog({
       useSession.getState().noteProjectOf(sessionId, project);
       onOpenChange(false);
       // Model and instructions are fixed when the conversation connects.
-      if (!busy) resume(sessionId);
+      if (busy) resumeWhenIdle(sessionId);
+      else resume(sessionId);
       toast({ level: "info", title: `${nounLabel} settings saved` });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -160,7 +178,7 @@ export function ConversationSettingsDialog({
         >
           <header>
             <Dialog.Title>{nounLabel} settings</Dialog.Title>
-            <Dialog.Close className="icon-button" aria-label="Close conversation settings">
+            <Dialog.Close className="icon-button" aria-label={`Close ${noun.one} settings`}>
               <X aria-hidden size={15} />
             </Dialog.Close>
           </header>

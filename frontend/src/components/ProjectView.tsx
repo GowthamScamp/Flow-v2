@@ -58,6 +58,29 @@ export function ProjectView({
     setName(project?.name ?? "");
   }, [project?.instructions, project?.name]);
 
+  // Leaving by the keyboard (Ctrl+1, Ctrl+N) takes the page away without the
+  // field ever losing focus, so what was typed there is saved on the way out.
+  const unsaved = useRef<{ id: string; instructions: string } | null>(null);
+  unsaved.current =
+    project && instructions !== project.instructions ? { id: project.id, instructions } : null;
+  useEffect(
+    () => () => {
+      const last = unsaved.current;
+      if (!last) return;
+      void backend
+        .updateProject(last.id, { instructions: last.instructions })
+        .then(() => useProjects.getState().load())
+        .catch((cause: unknown) =>
+          toast({
+            level: "error",
+            title: "Could not save the project's instructions",
+            message: errorText(cause),
+          }),
+        );
+    },
+    [],
+  );
+
   useEffect(() => {
     let current = true;
     setSessions(null);
@@ -128,8 +151,10 @@ export function ProjectView({
   async function upload(chosen: File[]) {
     if (!project || !chosen.length) return;
     setUploading(true);
-    try {
-      for (const file of chosen) {
+    // One the server refuses does not take the ones after it along.
+    const refused: string[] = [];
+    for (const file of chosen) {
+      try {
         const info = await backend.uploadAttachment({
           filename: file.name,
           media_type: file.type || "application/octet-stream",
@@ -137,11 +162,18 @@ export function ProjectView({
           project_id: project.id,
         });
         setFiles((current) => [...current, info]);
+      } catch (cause) {
+        refused.push(`${file.name}: ${errorText(cause)}`);
       }
-    } catch (cause) {
-      toast({ level: "error", title: "Could not add the file", message: errorText(cause) });
-    } finally {
-      setUploading(false);
+    }
+    setUploading(false);
+    if (refused.length) {
+      toast({
+        level: "error",
+        title:
+          refused.length === 1 ? "Could not add a file" : `Could not add ${refused.length} files`,
+        message: refused.join(" "),
+      });
     }
   }
 
