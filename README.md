@@ -739,6 +739,24 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
+### Status of the review build (2026-12-24, Windows 11 x64)
+
+The build at `e4b829a` replaces every earlier 3.0.0-beta.1: it has the new look (ADR-074), the fixes of the
+file-by-file review and of a second review of those fixes (B-223 – B-260), and updated dependencies (B-261, B-262).
+The app is as at `d3c60fa`; the commit after it changes only the script that checks the licence list. Models were
+scripted, and no cloud model, Ollama or search service was used.
+
+| Gate | Result |
+| ---- | ------ |
+| `scripts/verify.py --release --browser` | At `d3c60fa`: every step passed in 15.4 min. Vitest 1,150 passed (129 files); backend `pytest -W error` 3,702 passed, 10 skipped, 0 failed; browser acceptance 6 of 6; development console 47 of 47 |
+| Playwright e2e | 67 of 67 browser tests on the code of `d3c60fa`, in four parts at once: 66 in one run, and the diagram test again after its own check for a formula was corrected. The desktop shell (1) and speed (2) tests passed at `e4b829a`. Screenshots of every screen at four widths in light and dark, with no console problem, are from before the dependency updates and the diagram fix |
+| `audit-node.mjs`, `audit-python.py` | Pass. New in `audit-python.py`'s exceptions: Pillow's CVE-2026-137940, in ImageMath, which nothing Flow ships uses; no fixed release exists yet |
+| Upgrade | Data written by 2.1.3 (`fad35ea`) and by the previous beta (`b4e50fb`) opened at `e4b829a` with nothing lost, and the 2.1.3 data was served through the API |
+| `dist:win` | Release version, notices, 7 production fuses, both artifacts and checksums verified. The first run stopped at the licence list, which the script misread; the packaging steps were then run on the parts already built. Installer (193.6 MB) `a0b89b9f85baf8ee05197bb5b1070be8ff2576e9cb60b1cc2725b34be2440695`, portable (193.4 MB) `c76abdcea334205132551b30e78243f2e1b8f3aa50cf1cda0492c0b906945d60`. Not signed |
+| `smoke:packaged`, `smoke:portable` | PASS, PASS |
+| Use of the packaged app | First run, a scripted chat with a flowchart and a formula, closing, and a second start with the same address and the unsent draft still there: no error in the window |
+| Not run on this build | `smoke:local-rag:packaged` (it downloads an embedding model), the coding, Work and research evals, computer use with the real driver, a real Outlook or Teams account, a live cloud model, and Linux |
+
 ### Status of the 3.0.0-beta.1 verification (2026-12-13 – 19, Windows 11 x64)
 
 Flow 3.0's release candidate, checked before the beta. It was first built at `3552ce5` on
