@@ -10,8 +10,9 @@ or refuse.
 - **R2 type:** typing text. Asks, showing the text, when the chat is tainted
   and the user did not write it.
 - **R3 consequential:** Send, Submit, Delete, Pay, Install, Sign in, clicked or
-  pressed with Enter or Space or by typing at them; Enter in a messaging app;
-  bringing a window to the front. Always asks.
+  pressed with Enter or Space or by typing at them; Enter or Space where Flow
+  does not know the focus and such a control is there; Enter in a messaging app;
+  Alt+S and Delete in a mail app; bringing a window to the front. Always asks.
 - **R4 never:** refused apps, password fields, system key chords. Refused.
 
 A class only ever goes up: the checks below look for reasons to be more
@@ -83,6 +84,9 @@ _MESSAGING_AUMIDS = (
     "Microsoft.OutlookForWindows_",
     "5319275A.WhatsAppDesktop_",
 )
+#: Mail apps, whose shortcuts send and delete with no button to judge.
+_MAIL_APPS = ("outlook", "olk", "thunderbird")
+_MAIL_AUMIDS = ("Microsoft.OutlookForWindows_",)
 
 #: Key chords Flow never presses: they open a way around every other rule
 #: (Run, the security screen, Task Manager, the power menu).
@@ -113,6 +117,8 @@ _KEY_ALIASES = {
 _PRESSES = frozenset({"enter", "space"})
 #: What is pressed and takes no text, so that text typed at it presses it.
 _PRESSED_ROLES = re.compile(r"button|menu ?item|link|check ?box", re.IGNORECASE)
+#: What Delete only takes a character out of.
+_WRITTEN_ROLES = re.compile(r"edit|document|(text|search|combo) ?(box|field)", re.I)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +128,9 @@ class Target:
     role: str = ""
     name: str = ""
     is_password: bool = False
+    #: Not known to have the focus: the control in this window that it would
+    #: matter to press.
+    guessed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +158,12 @@ def key_chord(keys: str) -> frozenset[str]:
 
     parts = (part.strip().lower() for part in re.split(r"[+\-\s]+", keys) if part)
     return frozenset(_KEY_ALIASES.get(part, part) for part in parts if part)
+
+
+def is_consequential_control(role: str, name: str) -> bool:
+    """Whether pressing this does something that cannot simply be undone."""
+
+    return bool(_PRESSED_ROLES.search(role) and _CONSEQUENTIAL_WORDS.search(name))
 
 
 def is_messaging(app: AppIdentity | None) -> bool:
@@ -216,7 +231,10 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             risk,
             "consequential",
             CONSEQUENTIAL_CONTROL,
-            f'"{target.name.strip()[:80]}" may do something that cannot be undone.',
+            f'"{target.name.strip()[:80]}" may do something that cannot be undone.'
+            if not target.guessed
+            else "Flow cannot tell what this key would press, and this window has "
+            f'"{target.name.strip()[:80]}".',
         )
     if is_messaging(action.app) and (
         (action.keys is not None and "enter" in key_chord(action.keys))
@@ -230,6 +248,25 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             SENDS_MESSAGE,
             "Enter sends the message in this app.",
         )
+    if (
+        action.keys is not None
+        and action.app is not None
+        and action.app.is_one_of(_MAIL_APPS, _MAIL_AUMIDS)
+    ):
+        chord = key_chord(action.keys)
+        if chord == {"alt", "s"}:
+            risk = _raise(
+                risk, "consequential", SENDS_MESSAGE, "Alt+S sends the message here."
+            )
+        if "delete" in chord and not (
+            target is not None and _WRITTEN_ROLES.search(target.role)
+        ):
+            risk = _raise(
+                risk,
+                "consequential",
+                CONSEQUENTIAL_CONTROL,
+                "Delete removes the message that is selected.",
+            )
     if action.foreground:
         risk = _raise(
             risk,
@@ -255,6 +292,7 @@ __all__ = [
     "RiskClass",
     "Target",
     "classify",
+    "is_consequential_control",
     "is_messaging",
     "key_chord",
 ]

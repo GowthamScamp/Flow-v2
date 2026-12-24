@@ -11,7 +11,9 @@ import asyncio
 import base64
 import hashlib
 import socket
+import time
 from collections.abc import Callable, Mapping
+from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -129,11 +131,9 @@ async def test_microsoft_sign_in_uses_pkce_and_the_loopback_redirect() -> None:
         "offline_access User.Read Mail.ReadWrite Mail.Send Calendars.Read"
     )
     redirect = urlsplit(opened["redirect_uri"])
-    assert (redirect.scheme, redirect.hostname, redirect.path) == (
-        "http",
-        "127.0.0.1",
-        "/callback",
-    )
+    # As registered with Microsoft, but for the port, which it ignores for
+    # localhost only: its form refuses an http address on 127.0.0.1.
+    assert opened["redirect_uri"] == f"http://localhost:{redirect.port}"
     sent = form(service.requests[0])
     assert str(service.requests[0].url) == MICROSOFT.token_url
     assert sent["grant_type"] == "authorization_code"
@@ -166,6 +166,109 @@ async def test_the_listener_ignores_an_answer_without_the_right_state() -> None:
     assert elsewhere.status_code == 404
     assert real.status_code == 200
     assert answer == {"code": "c", "state": "good-state"}
+
+
+def _has_ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+needs_ipv6 = pytest.mark.skipif(
+    not _has_ipv6_loopback(), reason="this computer has no IPv6"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address", ["127.0.0.1", pytest.param("[::1]", marks=needs_ipv6)]
+)
+async def test_a_localhost_answer_arrives_wherever_the_browser_looks(
+    address: str,
+) -> None:
+    listener = LoopbackListener(host="localhost", path="")
+    redirect = await listener.start("good-state")
+    port = urlsplit(redirect).port
+    listening = {
+        sock.getsockname()[0] for server in listener._servers for sock in server.sockets
+    }
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            base = f"http://{address}:{port}"
+            forged = await client.get(f"{base}/?code=x&state=bad")
+            elsewhere = await client.get(f"{base}/callback?code=x&state=good-state")
+            real = await client.get(f"{base}/?code=c&state=good-state")
+        answer = await listener.wait(1)
+    finally:
+        await listener.close()
+
+    assert redirect == f"http://localhost:{port}"
+    assert listening <= {"127.0.0.1", "::1"}
+    assert (forged.status_code, elsewhere.status_code) == (400, 404)
+    assert real.status_code == 200
+    assert answer == {"code": "c", "state": "good-state"}
+
+
+@needs_ipv6
+@pytest.mark.asyncio
+async def test_a_port_another_program_has_on_ipv6_is_not_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The other program would be given the answer when localhost is ::1.
+    real_start = asyncio.start_server
+    taken: list[socket.socket] = []
+
+    async def start(handle: Any, host: str, port: int) -> asyncio.Server:
+        server = await real_start(handle, host, port)
+        if host == "127.0.0.1" and not taken:
+            other = socket.socket(socket.AF_INET6)
+            other.bind(("::1", server.sockets[0].getsockname()[1]))
+            other.listen()
+            taken.append(other)
+        return server
+
+    monkeypatch.setattr(asyncio, "start_server", start)
+    listener = LoopbackListener(host="localhost", path="")
+    try:
+        redirect = await listener.start("good-state")
+        ports = {
+            sock.getsockname()[1]
+            for server in listener._servers
+            for sock in server.sockets
+        }
+        [other] = taken
+        assert other.getsockname()[1] not in ports
+        assert ports == {urlsplit(redirect).port} and len(listener._servers) == 2
+    finally:
+        await listener.close()
+        for sock in taken:
+            sock.close()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_the_browser_leaves_open_does_not_hold_up_the_end() -> None:
+    listener = LoopbackListener()
+    redirect = await listener.start("good-state")
+    port = urlsplit(redirect).port
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            page = await client.get(
+                redirect, params={"code": "c", "state": "good-state"}
+            )
+        started = time.monotonic()
+        await listener.close()
+        took = time.monotonic() - started
+        left = await asyncio.wait_for(reader.read(), 2)
+    finally:
+        writer.close()
+
+    assert page.status_code == 200
+    assert took < 3
+    assert left == b""
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,9 @@
 
 OAuth 2 authorization code with PKCE (S256). The provider's sign-in page opens
 in the user's browser, and the answer comes back to a one-time listener on
-127.0.0.1, the loopback redirect desktop apps use (RFC 8252 §7.3).
+this computer, the loopback redirect desktop apps use (RFC 8252 §7.3): at
+``http://localhost:<port>`` for Microsoft, at ``http://127.0.0.1:<port>/callback``
+for Google and Slack.
 
 - **Client ids** come from the connector's configuration: a value passed in,
   or ``FLOW_MS_CLIENT_ID``, ``FLOW_GOOGLE_CLIENT_ID``, ``FLOW_SLACK_CLIENT_ID``.
@@ -23,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import errno
 import json
 import os
 import re
@@ -36,7 +39,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 
 from ..audit import register_secret
-from ..mcp.oauth import SecretKeeper, pkce_pair
+from ..mcp.oauth import SecretKeeper, close_listener, pkce_pair
 from .base import ApiError, ConnectorError, NeedsSetup, NotSignedIn, SignInFailed
 
 #: How long the user has to finish signing in.
@@ -45,8 +48,12 @@ SIGN_IN_TIMEOUT_S = 300.0
 REFRESH_MARGIN_S = 60.0
 #: How long a token request may take.
 TOKEN_TIMEOUT_S = 20.0
-#: Where the provider sends the browser back to, on 127.0.0.1.
+#: Where the provider sends the browser back to, unless it says otherwise.
 CALLBACK_PATH = "/callback"
+#: How many ports are tried for one that is free on 127.0.0.1 and ::1 alike.
+_PORT_TRIES = 5
+#: What binding a port says when another program has it.
+_PORT_TAKEN = frozenset({errno.EADDRINUSE, errno.EACCES})
 
 Status = Literal["needs_setup", "signed_out", "signed_in"]
 
@@ -77,6 +84,9 @@ class Provider:
     #: port of a loopback redirect. Slack matches it exactly, so it is fixed.
     default_port: int = 0
     port_env: str = ""
+    #: The redirect address, which must be the one registered but for the port.
+    redirect_host: Literal["127.0.0.1", "localhost"] = "127.0.0.1"
+    redirect_path: str = CALLBACK_PATH
     #: Slack's token answers carry the user token under ``authed_user``.
     slack_tokens: bool = False
 
@@ -88,12 +98,17 @@ MICROSOFT = Provider(
     token_url="https://login.microsoftonline.com/common/oauth2/v2.0/token",
     client_id_env="FLOW_MS_CLIENT_ID",
     setup=(
-        "register an app in Microsoft Entra ID (App registrations), add the "
-        "platform 'Mobile and desktop applications' with the redirect URI "
-        "http://127.0.0.1/callback, and allow public client flows"
+        "register an app in Microsoft Entra ID (App registrations) for accounts "
+        "in any organisational directory and personal Microsoft accounts, add "
+        "the platform 'Mobile and desktop applications' with the redirect URI "
+        "http://localhost, and allow public client flows"
     ),
     extra=(("prompt", "select_account"),),
     scope_on_token=True,
+    # Entra's form refuses an http address on 127.0.0.1. It takes
+    # http://localhost, and ignores the port of that one only.
+    redirect_host="localhost",
+    redirect_path="",
 )
 GOOGLE = Provider(
     id="google",
@@ -284,27 +299,58 @@ _STALE = "This is not the sign-in Flow is waiting for. Start it again from Flow.
 
 
 class LoopbackListener:
-    """A one-time listener on 127.0.0.1 for the sign-in answer.
+    """A one-time listener on this computer for the sign-in answer.
 
     It accepts only an answer carrying the ``state`` Flow sent, so another
     program on the computer cannot end or spoil a sign-in by calling first.
+    Nothing outside the computer reaches it: it listens on 127.0.0.1, and for
+    a redirect to ``localhost`` on ::1 too, where some computers look first.
     """
 
-    def __init__(self, *, port: int = 0, path: str = CALLBACK_PATH) -> None:
+    def __init__(
+        self,
+        *,
+        port: int = 0,
+        host: Literal["127.0.0.1", "localhost"] = "127.0.0.1",
+        path: str = CALLBACK_PATH,
+    ) -> None:
         self._port = port
+        self._host = host
         self._path = path
         self._state = ""
-        self._server: asyncio.Server | None = None
+        self._servers: list[asyncio.Server] = []
+        self._connections: set[asyncio.Task[Any]] = set()
         self._answer: asyncio.Future[dict[str, str]] | None = None
         self.redirect_uri = ""
 
     async def start(self, state: str) -> str:
         self._state = state
         self._answer = asyncio.get_running_loop().create_future()
-        self._server = await asyncio.start_server(self._handle, "127.0.0.1", self._port)
-        port = self._server.sockets[0].getsockname()[1]
-        self.redirect_uri = f"http://127.0.0.1:{port}{self._path}"
+        port = await self._listen()
+        self.redirect_uri = f"http://{self._host}:{port}{self._path}"
         return self.redirect_uri
+
+    async def _listen(self) -> int:
+        tries = _PORT_TRIES
+        while True:
+            tries -= 1
+            server = await asyncio.start_server(self._handle, "127.0.0.1", self._port)
+            self._servers.append(server)
+            port = int(server.sockets[0].getsockname()[1])
+            if self._host != "localhost":
+                return port
+            try:
+                self._servers.append(
+                    await asyncio.start_server(self._handle, "::1", port)
+                )
+            except OSError as exc:
+                if exc.errno in _PORT_TAKEN and self._port == 0 and tries:
+                    # Another program has this port on ::1, and could be given
+                    # the answer in Flow's place.
+                    await self.close()
+                    continue
+                # Else the computer has no IPv6, and localhost is 127.0.0.1.
+            return port
 
     async def wait(self, timeout_s: float) -> dict[str, str]:
         if self._answer is None:
@@ -318,15 +364,16 @@ class LoopbackListener:
             ) from None
 
     async def close(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            with contextlib.suppress(Exception):
-                await self._server.wait_closed()
-            self._server = None
+        servers, self._servers = self._servers, []
+        await close_listener(servers, self._connections)
 
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._connections.add(task)
+            task.add_done_callback(self._connections.discard)
         try:
             async with asyncio.timeout(10):
                 line = await reader.readline()
@@ -336,7 +383,7 @@ class LoopbackListener:
                         break
             parts = line.decode("latin-1").split(" ")
             target = urlsplit(parts[1]) if len(parts) >= 3 else None
-            if target is None or target.path != self._path:
+            if target is None or target.path != (self._path or "/"):
                 self._reply(writer, 404, "Not found.")
                 return
             if parts[0] != "GET":
@@ -549,16 +596,19 @@ class ConnectorAuth:
         client_id = self.client_id()
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(24)
-        listener = LoopbackListener(port=self._port())
+        listener = LoopbackListener(
+            port=self._port(),
+            host=self.provider.redirect_host,
+            path=self.provider.redirect_path,
+        )
         try:
-            redirect_uri = await listener.start(state)
-        except OSError as exc:
-            await listener.close()
-            raise SignInFailed(
-                f"Flow could not listen on 127.0.0.1:{self._port()} for the "
-                f"sign-in answer ({exc.strerror or type(exc).__name__})."
-            ) from None
-        try:
+            try:
+                redirect_uri = await listener.start(state)
+            except OSError as exc:
+                raise SignInFailed(
+                    f"Flow could not listen on 127.0.0.1:{self._port()} for the "
+                    f"sign-in answer ({exc.strerror or type(exc).__name__})."
+                ) from None
             query = {
                 "response_type": "code",
                 "client_id": client_id,

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.services import reset_services
+from app.tools.research.fetch_page import ResponseTooLarge
 
 _TOKEN = "test-local-auth-token"
 
@@ -376,3 +378,30 @@ def test_document_routes_open_the_library_off_the_event_loop(api_client, monkeyp
     api_client.delete("/api/v1/documents/whatever", headers=_headers())
 
     assert on_loop == [False, False, False]
+
+
+@pytest.mark.parametrize(
+    ("raised", "said"),
+    [
+        (httpx.ReadTimeout(""), "did not answer in time"),
+        (httpx.RemoteProtocolError(""), "could not be read"),
+        (httpx.ConnectError("no route"), "no route"),
+        (ResponseTooLarge(2_000_000), "larger than 2 MB"),
+    ],
+)
+def test_a_page_that_cannot_be_added_always_says_why(
+    api_client, enabled, monkeypatch, raised, said
+):
+    async def refuse(_url):
+        raise raised
+
+    monkeypatch.setattr("app.api_v1.read_public_page", refuse)
+
+    response = api_client.post(
+        "/api/v1/documents/url",
+        headers=_headers(),
+        json={"url": "https://example.com/report.pdf"},
+    )
+
+    assert response.status_code == 422
+    assert said in response.json()["detail"]["message"]

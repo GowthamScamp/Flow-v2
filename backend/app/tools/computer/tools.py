@@ -45,6 +45,7 @@ if TYPE_CHECKING:
         ActionName,
         ActResult,
         Desktop,
+        Element,
         WindowRef,
         WindowState,
     )
@@ -147,10 +148,34 @@ def _type_needs_element(state: WindowState) -> str:
     )
 
 
+def _described(
+    action: str,
+    app: str,
+    found: Element | None,
+    target: Target | None,
+    text: str | None,
+    keys: str | None,
+) -> tuple[str, str]:
+    """What the approval card says of a step: its title, and all of what the step
+    types or presses. ``MAX_TEXT`` is what keeps that short enough to show."""
+
+    what = f'"{found.name}"' if found is not None and found.name else "the window"
+    verb = action.replace("_", " ").capitalize()
+    if action == "type":
+        return f"Type into {what} in {app}", f"Text to type:\n{text}" if text else ""
+    if action == "key" and keys:
+        pressed = " ".join(keys.split())
+        known = target is not None and not target.guessed and target.name
+        aimed = f"\nIn: {target.name}" if target is not None and known else ""
+        return f"Press {pressed[:40]} in {app}", f"Key: {pressed}{aimed}"
+    return f"{verb} {what} in {app}", ""
+
+
 #: "Waiting for the screen" notes on their way to the window.
 _NOTES: set[asyncio.Future[None]] = set()
 _MARKER = re.compile(r"([<>])(?=\1)")
 MAX_TEXT = 5_000
+MAX_APP_NAME = 80
 
 
 #: Whose step was the last one in each window: only that task knows where its
@@ -169,6 +194,24 @@ class Memory:
         #: own click, focus or type on an element, forgotten after a key press
         #: (Tab and the like move it unseen). Absent means not known.
         self.focus: dict[str, Target] = {}
+        #: The control in each window that it would matter to press (Delete,
+        #: Send), for a key whose focus is not known.
+        self.risky: dict[str, Target] = {}
+
+    def saw(self, state: WindowState, *, whole: bool = True) -> None:
+        """Remember a window's latest state. A look narrowed to some words does
+        not show that a control seen before has gone."""
+
+        from ...access.risk import Target, is_consequential_control
+
+        window = state.window.window_id
+        self.states[window] = state
+        if whole and not state.truncated:
+            self.risky.pop(window, None)
+        for element in state.elements:
+            if element.enabled and is_consequential_control(element.role, element.name):
+                self.risky[window] = Target(element.role, element.name, guessed=True)
+                break
 
 
 def identify_app(hwnd: int) -> AppIdentity:
@@ -452,7 +495,7 @@ async def _on_screen(ctx: ToolContext, label: str) -> AsyncIterator[str | None]:
             said.add_done_callback(_NOTES.discard)
 
     async with SCREEN.hold(ctx.session_id or "flow", on_wait=waiting):
-        set_using_app(label)
+        set_using_app(label, ctx.session_id)
         try:
             for _ in range(int(INDICATOR_WAIT_S / 0.05)):
                 if indicator_visible():
@@ -611,7 +654,7 @@ class ComputerLookTool(Tool):
                 )
             except DriverError as exc:
                 return _failure(exc)
-        self._memory.states[window.window_id] = state
+        self._memory.saw(state, whole=find is None)
         _taint(ctx).mark("screen", app.label)
         output = _state_text(window, app, state)
         images: tuple[str, ...] = ()
@@ -675,6 +718,11 @@ class ComputerActTool(Tool):
 
         if not name.strip():
             return ToolResult.failure("open_app needs text: the app's name.")
+        if len(name.strip()) > MAX_APP_NAME:
+            # The question names what is opened, so it must fit there whole.
+            return ToolResult.failure(
+                "That is too long for an app's name. Give the name alone, e.g. Notepad."
+            )
         if _mode(ctx) == "deny":
             ctx.current_decision = "denied"
             return ToolResult.failure(
@@ -683,7 +731,7 @@ class ComputerActTool(Tool):
         answer = await ctx.approve(
             ApprovalRequest(
                 kind=CAPABILITY,
-                summary=f"Let Flow open {name.strip()[:80]}",
+                summary=f"Let Flow open {name.strip()}",
                 detail="Flow starts the app; it asks again before using it.",
                 tool_call_id=ctx.current_tool_call_id,
                 tool_name=self.name,
@@ -703,7 +751,7 @@ class ComputerActTool(Tool):
             return _failure(exc)
         # Opening an app brings a window up: like every other step it waits its
         # turn on the screen, and is done only with the indicator showing.
-        async with _on_screen(ctx, name.strip()[:80]) as blocked:
+        async with _on_screen(ctx, name.strip()) as blocked:
             if blocked is not None:
                 return ToolResult.failure(blocked)
             try:
@@ -794,6 +842,8 @@ class ComputerActTool(Tool):
                 target = self._memory.focus.get(window.window_id)
             if target is None and any(e.is_password for e in latest.elements):
                 target = Target(name="the focused element", is_password=True)
+            if target is None:
+                target = self._memory.risky.get(window.window_id)
         kind = action
         decision = _decide(
             ctx,
@@ -804,14 +854,13 @@ class ComputerActTool(Tool):
             keys=keys,
             foreground=action == "focus",
         )
-        what = f'"{found.name}"' if found is not None and found.name else "the window"
-        detail = f"Text to type:\n{text[:2_000]}" if action == "type" and text else ""
+        summary, detail = _described(action, app.label, found, target, text, keys)
         refused = await _gate(
             ctx,
             self.name,
             decision,
             app,
-            f"{action.replace('_', ' ').capitalize()} {what} in {app.label}",
+            summary,
             detail,
             self._memory.shots.get(window.window_id),
         )
@@ -869,13 +918,13 @@ class ComputerActTool(Tool):
                 front,
                 app,
                 f"Bring {app.label} to the front to finish this step",
-                result.message,
+                "\n\n".join(p for p in (summary, detail, result.message) if p),
                 self._memory.shots.get(window.window_id),
             )
             if refused is not None:
                 return refused
             foreground = True
-        self._memory.states[window.window_id] = fresh
+        self._memory.saw(fresh)
         self._memory.shots.pop(window.window_id, None)
         if found is not None and action in _FOCUSING:
             self._memory.focus[window.window_id] = Target(

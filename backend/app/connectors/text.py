@@ -3,13 +3,14 @@
 The model reads text, not markup: a mail's HTML is mostly layout tables, styles
 and tracking. ``html_to_text`` keeps the words, line breaks, list items, image
 descriptions and link targets, and drops scripts, styles and anything the
-sender hid (``display:none`` and the like), where injected instructions are
-most often put. The result is bounded.
+sender hid (``display:none``, a text size of 0 and the like), where injected
+instructions are most often put. The result is bounded.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from html.parser import HTMLParser
 
 from .base import BODY_CHARS, clip
@@ -47,10 +48,21 @@ _VOID = frozenset(
     | {"param", "source", "track", "wbr"}
 )
 _HIDDEN = re.compile(
-    r"display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all"
-    r"|(?:max-height|font-size|opacity)\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?\s*(?:;|!|$)",
+    r"display\s*:\s*none|visibility\s*:\s*hidden"
+    r"|(?:max-height|opacity)\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?\s*(?:;|!|$)",
     re.IGNORECASE,
 )
+#: Hidden in Outlook on Windows only.
+_OUTLOOK_HIDDEN = re.compile(r"mso-hide\s*:\s*all", re.IGNORECASE)
+#: ``font-size: 0``, or the size in ``font: 14px/20px Arial``.
+_FONT = re.compile(r"(?:^|;)\s*font(?P<size>-size)?\s*:\s*([^;!]*)", re.IGNORECASE)
+_LENGTH = re.compile(r"(\d*\.?\d+)([a-z]+|%)?")
+_SIZE_WORDS = frozenset(
+    {"xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large"}
+    | {"xxx-large", "initial"}
+)
+#: Units that count from the size of the text around: nothing stays nothing.
+_RELATIVE = frozenset({"em", "%", "ex", "ch"})
 #: Characters mail uses to pad previews or hide text: zero widths, soft hyphens.
 _INVISIBLE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u034f\u00ad\u180e]")
 _RUNS = re.compile(r"[ \t\r\f\v]+")
@@ -58,11 +70,40 @@ _WHITE = re.compile(r"\s+")
 _BLANKS = re.compile(r"\n{3,}")
 
 
-def _hidden(attrs: dict[str, str | None]) -> bool:
+def _hidden(tag: str, attrs: dict[str, str | None]) -> bool:
     if "hidden" in attrs:
         return True
     style = attrs.get("style") or ""
-    return bool(_HIDDEN.search(style))
+    if _HIDDEN.search(style):
+        return True
+    # On a link this marks the button every other program shows, beside a drawn
+    # one for Outlook.
+    button = tag == "a" and bool(attrs.get("href"))
+    return not button and bool(_OUTLOOK_HIDDEN.search(style))
+
+
+def _no_size(style: str, around: bool) -> bool:
+    """Whether text in an element of this style has the size 0. ``around`` is
+    whether the text around the element has."""
+
+    none = around
+    for found in _FONT.finditer(style):
+        for word in found[2].lower().replace("/", " /").split():
+            length = _LENGTH.fullmatch(word)
+            if word in _SIZE_WORDS:
+                none = False
+            elif length is None:
+                continue
+            elif float(length[1]) == 0:
+                none = True
+            elif length[2] in _RELATIVE:
+                none = around
+            elif length[2] is None and not found["size"]:
+                continue  # A weight: "font: 700 14px Arial".
+            else:
+                none = False
+            break
+    return none
 
 
 class _Text(HTMLParser):
@@ -74,6 +115,12 @@ class _Text(HTMLParser):
         self._skip_tag: str | None = None
         self._skip_depth = 0
         self._links: list[tuple[str | None, int]] = []
+        #: The open elements, and whether text in each has the size 0. Mail
+        #: builders wrap a whole mail in that and set the real size further in.
+        self._open: list[tuple[str, bool]] = []
+        self._open_tags: Counter[str] = Counter()
+        #: Whether text was dropped for its size since the last link began.
+        self._unseen = False
         #: How many line breaks the text ends with, so blocks next to each
         #: other share theirs rather than stack them.
         self._breaks = 0
@@ -105,10 +152,14 @@ class _Text(HTMLParser):
                 self._skip_depth += 1
             return
         found = dict(attrs)
-        if tag in _SKIP or _hidden(found):
+        if tag in _SKIP or _hidden(tag, found):
             if tag not in _VOID:
                 self._skip_tag, self._skip_depth = tag, 1
             return
+        if tag not in _VOID:
+            around = self._open[-1][1] if self._open else False
+            self._open.append((tag, _no_size(found.get("style") or "", around)))
+            self._open_tags[tag] += 1
         if tag == "br":
             self._break(1)
         elif tag in _PARAGRAPH:
@@ -129,6 +180,7 @@ class _Text(HTMLParser):
             href = (found.get("href") or "").strip()
             keep = href.lower().startswith(("http://", "https://", "mailto:"))
             self._links.append((href if keep else None, len(self._out)))
+            self._unseen = False
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
@@ -142,6 +194,12 @@ class _Text(HTMLParser):
                 if self._skip_depth <= 0:
                     self._skip_tag = None
             return
+        if self._open_tags[tag]:
+            # What was left open inside it ends with it.
+            closed = ""
+            while closed != tag:
+                closed = self._open.pop()[0]
+                self._open_tags[closed] -= 1
         if tag in _PARAGRAPH:
             self._break(2)
         elif tag in _LINE:
@@ -151,6 +209,8 @@ class _Text(HTMLParser):
             if href is None:
                 return
             label = " ".join("".join(self._out[start:]).split())
+            if not label and self._unseen:
+                return
             target = href.removeprefix("mailto:")
             if target and target != label and target not in label:
                 self._write(f" <{clip(target, _LINK_CHARS)}>")
@@ -160,6 +220,9 @@ class _Text(HTMLParser):
             return
         # In HTML every run of white space, line breaks too, is one space.
         text = _WHITE.sub(" ", _INVISIBLE.sub("", data))
+        if self._open and self._open[-1][1]:
+            self._unseen = self._unseen or bool(text.strip())
+            return
         if text.strip() or (self._out and not self._breaks):
             self._write(text)
 

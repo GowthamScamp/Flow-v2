@@ -116,3 +116,22 @@ def test_the_pipelines_source_list_wins_over_one_the_model_wrote():
     report = "## Sources\n\n[1] Made up — web. <https://made.up/a>\n\n## Sources\n\n"
     [source] = listed_sources(report + "[1] Real — web. <https://real.org/a>\n")
     assert source.url == "https://real.org/a"
+
+
+@pytest.mark.parametrize("columns", [41, 120])
+def test_a_very_wide_table_does_not_stop_a_pdf(columns: int):
+    def row(value: str) -> str:
+        return "|" + "|".join([value] * columns) + "|"
+
+    assert render_pdf("R", f"{row('a')}\n{row('---')}\n{row('1')}")
+
+
+@pytest.mark.parametrize("render", [render_pdf, render_docx, markdown_to_html])
+def test_half_a_character_pair_does_not_stop_an_export(render):
+    made = render("Title", "half \ud83d here")
+    assert made if isinstance(made, bytes) else made.encode("utf-8")
+
+
+def test_the_pdf_footer_names_what_was_exported():
+    assert "Flow research report - 1" in _pdf_words(render_pdf("R", "Text."))
+    assert "Mine - 1" in _pdf_words(render_pdf("R", "Text.", footer="Mine"))

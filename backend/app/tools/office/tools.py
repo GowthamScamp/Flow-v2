@@ -19,6 +19,7 @@ document that is written over is copied first (previous.py).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -115,9 +116,17 @@ async def _land(
             return _changed_meanwhile(place)
         kept = copy
     try:
-        landed = await asyncio.to_thread(
-            atomic_write_bytes, place.path, data, expected=expected, root=place.root
-        )
+        try:
+            landed = await asyncio.to_thread(
+                atomic_write_bytes, place.path, data, expected=expected, root=place.root
+            )
+        except Exception:
+            # The document is as it was, so its copy is of no use, and trying
+            # again and again would push out real earlier versions (previous.py).
+            if kept is not None:
+                with contextlib.suppress(OSError):
+                    kept.unlink(missing_ok=True)
+            raise
     except WriteConflictError:
         return _changed_meanwhile(place)
     except PermissionError:
@@ -313,7 +322,7 @@ class OfficeEditTool(Tool):
         except PlaceRefused as exc:
             return _refused(ctx, exc)
         from .files import check_package
-        from .writers import edit_docx
+        from .writers import also_in, edit_docx
 
         try:
             before = await asyncio.to_thread(snapshot, place.path)
@@ -333,6 +342,7 @@ class OfficeEditTool(Tool):
                 replace_all=args.get("all") is True,
                 append=append,
             )
+            left = await asyncio.to_thread(also_in, edited, find) if find else []
         except ContentError as exc:
             return ToolResult.failure(f"{place.shown} was not changed: {exc}")
         except WriteConflictError:
@@ -355,10 +365,16 @@ class OfficeEditTool(Tool):
             done.append(f"replaced {count} match{'es' if count != 1 else ''}")
         if appended:
             done.append(f"added {appended} line{'s' if appended != 1 else ''}")
+        still = (
+            f" The old text is still in its {', '.join(left)}, which Flow cannot "
+            "change: tell the user."
+            if left
+            else ""
+        )
         return ToolResult(
             ok=True,
             output=f"Changed {place.shown}: {' and '.join(done) or 'no change'}."
-            f"{landed.note}",
+            f"{still}{landed.note}",
             wrote=(_written(place, landed.sha256),),
             details={"path": place.shown, "replaced": count, "appended": appended},
         )

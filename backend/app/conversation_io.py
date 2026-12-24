@@ -1,7 +1,8 @@
 """Conversations out of and back into the app.
 
 Markdown is for reading: the branch on screen, prompts and answers, with tool
-calls named but not dumped. JSON is for moving a conversation between installs:
+calls named but not dumped. Word, PDF and HTML files are made from it
+(``reports.py``). JSON is for moving a conversation between installs:
 format ``flow/1`` keeps every branch, which one was active, the kept
 thinking, and the names and sizes of attached files (never their bytes, and
 never anything secret: provider snapshots and credentials are not exported).
@@ -19,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .agent.content import TextPart, content_text
 from .agent.events import ChatMessage, ToolCall
+from .agent.verify import is_feedback
 from .attachments import display_text, references_in
 from .memory.catalog import AttachmentRow
 from .memory.db import SessionRow
@@ -140,16 +142,33 @@ def export_json(
     ).model_dump(mode="json")
 
 
+def export_title(session: SessionRow) -> str:
+    return session.title or ("Session" if session.mode == "coding" else "Task")
+
+
 def export_markdown(
     session: SessionRow,
     path: list[PathEntry],
     attachments: dict[str, AttachmentRow],
 ) -> str:
-    untitled = "Session" if session.mode == "coding" else "Task"
-    lines = [f"# {session.title or untitled}", ""]
+    return f"# {export_title(session)}\n\n{export_body(path, attachments)}"
+
+
+def export_body(path: list[PathEntry], attachments: dict[str, AttachmentRow]) -> str:
+    """The conversation in Markdown without its title, which a document sets itself."""
+
+    lines: list[str] = []
+    answering = False
     for entry in path:
         message = entry.message
+        if isinstance(message.content, str) and (
+            message.role == "user" and is_feedback(message.content)
+        ):
+            # The project's checks, sent back to the model: nobody typed them, and
+            # the answer goes on after them, as it does on screen.
+            continue
         if message.role == "user":
+            answering = False
             lines += ["## You", ""]
             text = display_text(message.content) or ""
             lines += [text.strip(), ""]
@@ -162,7 +181,9 @@ def export_markdown(
                 lines += ["Attached: " + ", ".join(f"`{name}`" for name in names), ""]
         elif message.role == "assistant":
             text = content_text(message.content).strip()
-            if text or message.tool_calls:
+            if (text or message.tool_calls) and not answering:
+                # Once for the whole answer: a session has a message for each step.
+                answering = True
                 lines += ["## Flow", ""]
             if text:
                 lines += [text, ""]

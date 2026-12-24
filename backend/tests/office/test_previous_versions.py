@@ -110,6 +110,29 @@ async def test_a_file_saved_meanwhile_is_not_written_over(
     assert _copies(kept) == []
 
 
+@pytest.mark.parametrize("error", [PermissionError("open in Word"), OSError("disk")])
+async def test_a_save_that_fails_leaves_no_copy(
+    tmp_path: Path, kept: Path, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    """Tries with a file open in Word used up the space real versions need."""
+
+    file = make_docx(tmp_path / "plan.docx")
+    before = file.read_bytes()
+
+    def refuse(*args: object, **options: object) -> str:
+        raise error
+
+    monkeypatch.setattr(office, "atomic_write_bytes", refuse)
+    ctx, _ = context(tmp_path, "edit")
+    result = await OfficeEditTool().execute(
+        {"path": str(file), "find": "We ship", "replace": "We send"}, ctx
+    )
+
+    assert not result.ok and "could not be written" in (result.error or "")
+    assert file.read_bytes() == before
+    assert _copies(kept) == []
+
+
 def test_old_copies_go_by_age_then_by_size_and_the_newest_stays(
     tmp_path: Path, kept: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

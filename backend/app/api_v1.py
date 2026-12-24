@@ -14,6 +14,7 @@ import threading
 import time
 import weakref
 from collections import deque
+from collections.abc import Coroutine
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -131,6 +132,10 @@ from .usage import (
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _log = logging.getLogger(__name__)
 _last_retention_maintenance: tuple[str, float] | None = None
+#: The clean-up at work now, if any: one at a time, and stopped when Flow closes.
+_maintenance: asyncio.Task[None] | None = None
+#: How many tasks past the history limit one transaction deletes.
+_PRUNED_AT_ONCE = 100
 _client_error_times: deque[float] = deque()
 
 
@@ -284,46 +289,112 @@ def _http_error(exc: Exception) -> HTTPException:
     )
 
 
+async def _forget_vectors(store: SessionStore, session_id: str | None = None) -> int:
+    """Remove the memories of deleted tasks; how many tasks are still to do."""
+
+    while True:
+        cleanup = await flush_vector_deletions(store, limit=100)
+        if cleanup["error"]:
+            await get_audit_log().record(
+                "vector_cleanup_degraded",
+                session_id,
+                pending=cleanup["pending"],
+                error=cleanup["error"],
+            )
+        if cleanup["error"] or not cleanup["pending"] or not cleanup["completed"]:
+            return int(cleanup["pending"])
+
+
+def _clean_up(work: Coroutine[Any, Any, None]) -> None:
+    """Do this beside the answer, or leave it to the next time while one is going."""
+
+    global _maintenance
+    if _maintenance is None or _maintenance.done():
+        _maintenance = asyncio.create_task(work, name="flow-clean-up")
+    else:
+        work.close()
+
+
+async def _forget_purged_vectors(store: SessionStore) -> None:
+    """The memories of tasks whose undo window has passed. They used to wait for a
+    later launch; the answer to the delete does not wait for them."""
+
+    with reported_failure("removing memories of deleted tasks"):
+        settings = await asyncio.to_thread(get_settings_service().get_settings)
+        if settings.memory.enabled:
+            await _forget_vectors(store)
+
+
+async def _retention_maintenance(
+    store: SessionStore, settings: AppSettings, key: str
+) -> None:
+    """What the user's limits remove, once the window has its first answer.
+
+    Deleting the rest of a long history and writing out a month of audit log take
+    longer than the window waits for that answer. Each part is tried whatever
+    became of the one before it.
+    """
+
+    global _last_retention_maintenance
+    now = time.time()
+    privacy = settings.privacy
+    with reported_failure("history retention", expected=(sqlite3.Error,)):
+        cutoff = now - privacy.history_retention_days * 86_400
+        while True:
+            if not await store.prune_older_than(cutoff, limit=_PRUNED_AT_ONCE):
+                break
+            # A write that waits for the database asks again within this time.
+            await asyncio.sleep(0.1)
+    # Whether or not something went just now: Flow may have closed, the last time,
+    # between deleting tasks and deleting their files.
+    await _forget_files(store, True)
+    with reported_failure("trimming finished runs", expected=(sqlite3.Error,)):
+        await store.prune_run_events()
+    if settings.memory.enabled:
+        with reported_failure("memory retention", expected=(OSError, sqlite3.Error)):
+            await _forget_vectors(store)
+    with reported_failure("audit retention", expected=(OSError, UnicodeError)):
+        await get_audit_log().prune_older_than(
+            now - privacy.audit_retention_days * 86_400
+        )
+    with reported_failure("tool output retention", expected=(OSError, UnicodeError)):
+        await asyncio.to_thread(
+            ToolOutputStore(config_module.config.data_dir).prune,
+            now - privacy.tool_output_retention_days * 86_400,
+        )
+    # Mark success only after maintenance completes. Keying by the data directory
+    # prevents one embedded/test instance from throttling a different database, and
+    # monotonic time is immune to wall-clock jumps.
+    _last_retention_maintenance = (key, time.monotonic())
+
+
+async def stop_maintenance() -> None:
+    """End the clean-up when Flow closes: it goes on at the next launch, and must
+    not hold up saving what is still running."""
+
+    task = _maintenance
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.wait({task})
+
+
 @router.get("/bootstrap")
 async def bootstrap() -> dict[str, Any]:
-    global _last_retention_maintenance
     service = get_settings_service()
     settings = await asyncio.to_thread(service.get_settings)
-    now = time.time()
-    monotonic_now = time.monotonic()
     maintenance_key = str(config_module.config.data_dir.resolve())
     last_key, last_run = _last_retention_maintenance or ("", float("-inf"))
     # Maintenance is intentionally lazy and at most hourly: the desktop app has
     # no always-on scheduler, while bootstrap is guaranteed to run on launch.
-    if maintenance_key != last_key or monotonic_now - last_run >= 3600:
-        session_cutoff = now - settings.privacy.history_retention_days * 86_400
-        audit_cutoff = now - settings.privacy.audit_retention_days * 86_400
+    if maintenance_key != last_key or time.monotonic() - last_run >= 3600:
         maintenance_store = _store()
-        expired = await maintenance_store.prune_older_than(session_cutoff)
-        await _forget_files(maintenance_store, expired)
-        with reported_failure("trimming finished runs", expected=(sqlite3.Error,)):
-            await maintenance_store.prune_run_events()
-        if settings.memory.enabled:
-            cleanup = await flush_vector_deletions(maintenance_store, limit=100)
-            if cleanup["error"]:
-                await get_audit_log().record(
-                    "vector_cleanup_degraded",
-                    pending=cleanup["pending"],
-                    error=cleanup["error"],
-                )
-        with reported_failure("audit retention", expected=(OSError, UnicodeError)):
-            await get_audit_log().prune_older_than(audit_cutoff)
-        with reported_failure(
-            "tool output retention", expected=(OSError, UnicodeError)
-        ):
-            await asyncio.to_thread(
-                ToolOutputStore(config_module.config.data_dir).prune,
-                now - settings.privacy.tool_output_retention_days * 86_400,
-            )
-        # Mark success only after session maintenance completes. Keying by the
-        # data directory prevents one embedded/test instance from throttling a
-        # different database, and monotonic time is immune to wall-clock jumps.
-        _last_retention_maintenance = (maintenance_key, time.monotonic())
+        # The first of them now, so the list below does not offer what is about to
+        # go; usually that is all there is.
+        await maintenance_store.prune_older_than(
+            time.time() - settings.privacy.history_retention_days * 86_400,
+            limit=_PRUNED_AT_ONCE,
+        )
+        _clean_up(_retention_maintenance(maintenance_store, settings, maintenance_key))
     providers, search_profiles, workspaces, sessions = await asyncio.gather(
         asyncio.to_thread(service.list_providers),
         asyncio.to_thread(service.list_search_profiles),
@@ -1502,8 +1573,8 @@ async def _require_library(store: SessionStore) -> LibraryService:
             detail={
                 "code": "library_unavailable",
                 "message": (
-                    "The document library needs semantic memory, which is "
-                    "switched off. Enable it in Settings > Vector memory."
+                    "The document library needs Memory, which is off. Turn it on "
+                    "in Settings > Memory."
                 ),
             },
         )
@@ -1514,7 +1585,7 @@ async def _require_library(store: SessionStore) -> LibraryService:
 async def list_documents() -> dict[str, Any]:
     """Every document in the library, newest first.
 
-    Reading is allowed even with semantic memory off: the panel should render
+    Reading is allowed even with Memory off: the panel should render
     an empty library rather than an error the user cannot act on from there.
     """
 
@@ -1570,9 +1641,16 @@ async def add_document_from_url(request: DocumentUrlCreate) -> dict[str, Any]:
     try:
         page = await read_public_page(request.url)
     except (UrlError, httpx.HTTPError, ResponseTooLarge) as exc:
+        # A time-out, among others, has no words of its own, and the window then
+        # said that adding the page had failed and nothing more.
+        message = str(exc) or (
+            "the page did not answer in time. Try again later."
+            if isinstance(exc, httpx.TimeoutException)
+            else "the page could not be read."
+        )
         raise HTTPException(
             status_code=422,
-            detail={"code": "document_unreadable", "message": str(exc)[:2_000]},
+            detail={"code": "document_unreadable", "message": message[:2_000]},
         ) from exc
     try:
         document = await library.add_text(
@@ -1967,7 +2045,10 @@ async def delete_session(
     if undoable:
         # Hidden now, purged once the undo window has passed (and at startup).
         await store.soft_delete(session_id)
-        await _forget_files(store, await store.purge_deleted())
+        purged = await store.purge_deleted()
+        await _forget_files(store, purged)
+        if purged:
+            _clean_up(_forget_purged_vectors(store))
         return deleted_payload(session_id, time.time())
     try:
         vector_memory_enabled = (
@@ -1981,20 +2062,13 @@ async def delete_session(
         vector_memory_enabled = None
     await store.delete(session_id)
     await _forget_files(store, True)
-    cleanup = {"pending": 1, "error": None}
+    pending = 1
     if vector_memory_enabled:
-        cleanup = await flush_vector_deletions(store, limit=100)
-        if cleanup["error"]:
-            await get_audit_log().record(
-                "vector_cleanup_degraded",
-                session_id,
-                pending=cleanup["pending"],
-                error=cleanup["error"],
-            )
+        pending = await _forget_vectors(store, session_id)
     return {
         "status": "deleted",
         "id": session_id,
-        "memory_cleanup": "pending" if cleanup["pending"] else "completed",
+        "memory_cleanup": "pending" if pending else "completed",
     }
 
 

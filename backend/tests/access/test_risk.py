@@ -170,3 +170,35 @@ def test_a_class_only_goes_up_and_keeps_every_reason_tag() -> None:
 def test_keys_are_compared_as_a_set_with_their_aliases() -> None:
     assert key_chord("Control+Alt+Del") == frozenset({"ctrl", "alt", "delete"})
     assert key_chord("Return") == frozenset({"enter"})
+
+
+def test_enter_with_no_known_focus_is_judged_by_what_it_could_press() -> None:
+    delete = Target("button", "Delete", guessed=True)
+    for keys in ("enter", "space"):
+        risk = classify(Action("key", NOTEPAD, delete, keys=keys))
+        assert risk.level == "consequential"
+        assert "cannot tell what this key would press" in risk.reason
+        assert "Delete" in risk.reason
+    assert classify(Action("key", NOTEPAD, delete, keys="tab")).level == "act"
+
+
+OUTLOOK = _app("OUTLOOK.EXE")
+NEW_OUTLOOK = _app("olk.exe", aumid="Microsoft.OutlookForWindows_8wekyb3d8bbwe!App")
+
+
+@pytest.mark.parametrize("app", [OUTLOOK, NEW_OUTLOOK, _app("thunderbird.exe")])
+@pytest.mark.parametrize("keys", ["alt+s", "Alt-S", "delete", "Del", "shift+delete"])
+def test_the_mail_shortcuts_that_send_and_delete_are_r3(
+    app: AppIdentity, keys: str
+) -> None:
+    assert classify(Action("key", app, keys=keys)).level == "consequential"
+    # Anywhere else they are ordinary keys.
+    assert classify(Action("key", NOTEPAD, keys=keys)).level == "act"
+
+
+def test_delete_in_a_message_being_written_only_takes_text_out() -> None:
+    body = Target("Edit", "Message body")
+
+    assert classify(Action("key", OUTLOOK, body, keys="delete")).level == "act"
+    assert classify(Action("key", OUTLOOK, body, keys="alt+s")).level == "consequential"
+    assert classify(Action("key", OUTLOOK, body, keys="ctrl+s")).level == "act"

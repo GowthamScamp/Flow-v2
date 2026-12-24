@@ -27,6 +27,9 @@ from .docker_sandbox import (
 )
 from .local_sandbox import LocalSandbox
 
+#: Where the user changes what the messages here are about.
+WHERE_COMMANDS_RUN = "Settings → Permissions & sandbox → “Where commands run”"
+
 
 def build_sandbox(workspace_dir: str | os.PathLike[str] | None = None) -> Sandbox:
     ws = Path(workspace_dir) if workspace_dir else default_config.workspace_dir
@@ -63,8 +66,9 @@ def workspace_sandbox(
     if execution_profile == "trusted_host":
         if not bool(profile.get("trusted", False)):
             raise ValueError(
-                "trusted host execution requires a trusted workspace. Mark it trusted, "
-                "or choose another execution profile, in Settings > Workspaces"
+                "This folder is set to run commands on this computer, but is not "
+                f"trusted to. In {WHERE_COMMANDS_RUN}, choose “Commands off” and "
+                "then “On this computer”."
             )
         return (
             LocalSandbox(workspace, allow_host_execution=True, use_pty=True),
@@ -74,9 +78,8 @@ def workspace_sandbox(
         look_again_if_down()
         if not docker_available():
             raise ValueError(
-                "Docker is selected for this workspace, but Docker is not running. "
-                "Start Docker Desktop, or choose another execution profile in "
-                "Settings > Workspaces"
+                "This folder runs commands in Docker, but Docker is not running. Start "
+                f"Docker Desktop, or choose another place in {WHERE_COMMANDS_RUN}."
             )
         image = project_runtime_image(workspace)
         if not docker_image_available(image):

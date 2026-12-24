@@ -207,8 +207,8 @@ class CodingRun:
 
         if not setup.sandbox.can_execute:
             await skipped(
-                "Command execution is off for this workspace, so its checks did not "
-                "run. Choose an execution profile in Settings > Workspaces."
+                "Commands are off for this folder, so its checks did not run. Turn "
+                "them on in Settings → Permissions & sandbox → “Where commands run”."
             )
             return None
         if setup.decision == "deny":

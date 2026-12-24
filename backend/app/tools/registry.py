@@ -23,6 +23,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any, Literal
 
+from ..text_safety import well_formed
 from .base import (
     ApprovalDecision,
     ApprovalRequest,
@@ -492,7 +493,14 @@ class ToolRegistry:
         ctx.current_tool_name = name
         token = CURRENT_TOOL_CALL.set(tool_call_id)
         try:
-            return await tool.execute(parsed.value, ctx)
+            result = await tool.execute(parsed.value, ctx)
+            # A connected app, a page or a file name can hold half a character
+            # pair, which can be neither sent to the model nor stored.
+            if result.output is not None:
+                result.output = well_formed(result.output)
+            if result.error is not None:
+                result.error = well_formed(result.error)
+            return result
         except Exception as exc:  # a tool bug shouldn't kill the turn
             return ToolResult.failure(f"{name} raised an unexpected error: {exc}")
         finally:

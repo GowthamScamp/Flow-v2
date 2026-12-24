@@ -411,6 +411,11 @@ class _Scripted:
         self.session = 1
         self.list_fails = False
         self.calls = 0
+        #: What it answers to a session it does not know, and what it says.
+        self.unknown = 404
+        self.unknown_text = ""
+        #: Refuse a call only after it has been carried out.
+        self.refuses_after = False
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         if req.method == "DELETE":
@@ -424,13 +429,15 @@ class _Scripted:
             headers["mcp-session-id"] = str(self.session)
             result: dict[str, Any] = {"protocolVersion": "2025-06-18"}
         elif req.headers.get("mcp-session-id") != str(self.session):
-            return httpx.Response(404)
+            return httpx.Response(self.unknown, text=self.unknown_text)
         elif method == "tools/list":
             if self.list_fails:
                 return httpx.Response(503)
             result = {"tools": self.tools}
         else:
             self.calls += 1
+            if self.refuses_after:
+                return httpx.Response(400, text="Bad Request")
             result = {"content": [{"type": "text", "text": f"call {self.calls}"}]}
         reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
         return httpx.Response(200, json=reply, headers=headers)
@@ -464,15 +471,47 @@ def _remote_manager(
 
 @pytest.mark.asyncio
 @guarded()
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (404, ""),
+        # The SDKs' own examples answer 400, and say why.
+        (400, "Bad Request: No valid session ID provided"),
+        (400, "Bad Request: Server not initialized"),
+    ],
+)
 async def test_a_server_that_restarted_is_called_again_on_a_new_session(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, status: int, text: str
 ) -> None:
     server = _Scripted([NOTES])
+    server.unknown, server.unknown_text = status, text
     manager, _ = _remote_manager(server, monkeypatch)
     try:
         assert (await manager.call("notes__read", {})).text == "call 1"
         server.session = 2
         assert (await manager.call("notes__read", {})).text == "call 2"
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_call_refused_for_another_reason_is_not_sent_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # It may have sent the message before it answered 400.
+    server = _Scripted([NOTES])
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        await manager.call("notes__read", {})
+        server.refuses_after = True
+        with pytest.raises(McpError, match="HTTP 400"):
+            await manager.call("notes__read", {})
+        assert server.calls == 2
+        # The next call is not stuck with a session the server may have lost.
+        server.refuses_after = False
+        server.session = 2
+        assert (await manager.call("notes__read", {})).text == "call 3"
     finally:
         await manager.aclose()
 

@@ -8,7 +8,9 @@ Under ``/api/v1/apps``:
   with its reason (access/blocklist.py), read-only;
 - ``mcp/servers``: the servers the user added, each tool's Always / Ask /
   Block, the Sending switch, and the review a server needs when its tools
-  change (mcp/catalog.py).
+  change (mcp/catalog.py);
+- ``skills``: the installed skills and the ones that could not be read
+  (skills/library.py), read-only.
 
 The ``apps`` settings section (computer use, cloud screenshots, the browser,
 MCP) and the stop key travel with the other settings (``/api/v1/settings``).
@@ -35,9 +37,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -91,6 +94,11 @@ _SECRET_NAME = re.compile(
 RESERVED_IDS = frozenset({"outlook", "teams", "slack", "gmail"})
 #: Connecting to a server and listing its tools may take this long in all.
 DISCOVER_TIMEOUT_S = 30.0
+#: The same for a server Flow starts: the first run of one through ``npx`` or
+#: ``uvx`` downloads it.
+START_TIMEOUT_S = 90.0
+#: How much of each of a failed server's last lines its message holds.
+_LAST_LINE_CHARS = 150
 
 ServerId = Annotated[str, ApiPath(pattern=_SERVER_ID)]
 GrantId = Annotated[str, ApiPath(pattern=_GRANT_ID)]
@@ -623,7 +631,12 @@ def _add_server(service: SettingsService, request: McpServerCreate) -> McpServer
 
 
 class _Unreachable(Exception):
-    """The server could not be checked, for a reason the user can act on."""
+    """The server could not be checked, for a reason the user can act on.
+    ``said`` is what it last wrote to its error output."""
+
+    def __init__(self, message: str, said: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.said = said or []
 
 
 def _secret_env(record: McpServerRecord, secrets: SecretStore) -> dict[str, str]:
@@ -659,9 +672,11 @@ async def _list_tools(
     """
 
     from .mcp.http import HttpTransport
+    from .mcp.protocol import McpError
     from .mcp.session import ClientSession, Transport
     from .mcp.stdio import StdioTransport
 
+    limit = START_TIMEOUT_S if record.transport == "stdio" else DISCOVER_TIMEOUT_S
     client: httpx.AsyncClient | None = None
     transport: Transport
     if record.transport == "stdio":
@@ -686,14 +701,22 @@ async def _list_tools(
         raise _Unreachable(
             f"{record.name} is built into Flow; there is nothing to check."
         )
-    session = ClientSession(
-        transport, name=record.name, request_timeout_s=DISCOVER_TIMEOUT_S
-    )
+    session = ClientSession(transport, name=record.name, request_timeout_s=limit)
     try:
-        async with asyncio.timeout(DISCOVER_TIMEOUT_S):
+        async with asyncio.timeout(limit):
             await session.open()
             tools = await session.list_tools()
         return tools, session.server_name
+    except (McpError, TimeoutError) as exc:
+        said: list[str] = []
+        if isinstance(transport, StdioTransport):
+            # Asked before it is closed, which ends its error output.
+            said = await transport.last_words()
+        elif isinstance(exc, McpError):
+            raise
+        late = f"{record.name} did not answer in {limit:g} s."
+        message = late if isinstance(exc, TimeoutError) else str(exc)
+        raise _Unreachable(message, said) from None
     finally:
         try:
             await asyncio.wait_for(session.close(), 10)
@@ -711,6 +734,18 @@ def _clean(message: str, secret_values: list[str]) -> str:
     for value in secret_values:
         message = message.replace(value, "[secret]")
     return str(redact_sensitive(message))[:500]
+
+
+def _why_unreachable(exc: Exception, secret_values: list[str]) -> str:
+    """What went wrong, and what the server itself last said of it: a server
+    that needs a key prints so, and ends."""
+
+    message = _clean(str(exc), secret_values)
+    said = exc.said if isinstance(exc, _Unreachable) else []
+    lines = [_clean(line, secret_values)[:_LAST_LINE_CHARS] for line in said]
+    if not lines:
+        return message
+    return "\n".join([f"{message} It last said:", *lines])
 
 
 def _accepted_permission(
@@ -860,11 +895,9 @@ async def discover_mcp_server(server_id: ServerId) -> McpDiscovery:
                     "in your browser, then check the server again."
                 ),
             )
-        except TimeoutError:
-            message = f"{record.name} did not answer in {DISCOVER_TIMEOUT_S:g} s."
-            return McpDiscovery(ok=False, message=message)
         except (_Unreachable, McpError) as exc:
-            return McpDiscovery(ok=False, message=_clean(str(exc), secret_values))
+            message = _why_unreachable(exc, secret_values)
+            return McpDiscovery(ok=False, message=message)
         except SecretStoreError:
             message = (
                 f"Flow could not read {record.name}'s secret values from this "
@@ -887,8 +920,40 @@ async def discover_mcp_server(server_id: ServerId) -> McpDiscovery:
         return _discovery_view(record, discovery)
 
 
-#: Servers with a sign-in under way, so a second click opens no second page.
-_SIGNING_IN: set[str] = set()
+_T = TypeVar("_T")
+
+#: The sign-ins under way, by server.
+_SIGNING_IN: dict[str, asyncio.Task[Any]] = {}
+#: What the request of a sign-in says when another one took its place.
+_SIGN_IN_REPLACED = "This sign-in was ended because you started it again."
+
+
+async def _only_sign_in(
+    server_id: str, sign_in: Callable[[], Awaitable[_T]]
+) -> _T | None:
+    """Run a sign-in, ending one already under way for the server: its page may
+    be closed, and nothing tells Flow that. None when another one ended this."""
+
+    before = _SIGNING_IN.get(server_id)
+
+    async def run() -> _T:
+        if before is not None:
+            # First, as it may hold the one port the answer can come back to.
+            before.cancel()
+            await asyncio.wait({before})
+        return await sign_in()
+
+    task = asyncio.create_task(run())
+    _SIGNING_IN[server_id] = task
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if _SIGNING_IN.get(server_id) is task:
+            raise  # Flow itself is stopping.
+        return None
+    finally:
+        if _SIGNING_IN.get(server_id) is task:
+            del _SIGNING_IN[server_id]
 
 
 @router.post("/mcp/servers/{server_id}/sign-in", response_model=McpSignIn)
@@ -896,9 +961,10 @@ async def sign_in_mcp_server(server_id: ServerId) -> McpSignIn:
     """Sign in to a remote server.
 
     Flow asks the server where to sign in, opens that page in the user's own
-    browser, and waits (up to five minutes) for them to finish there. The
-    tokens are kept in the system's credential store, where the server's
-    connections find them; they are never returned or logged.
+    browser, and waits (up to five minutes) for them to finish there. Signing
+    in again meanwhile starts over. The tokens are kept in the system's
+    credential store, where the server's connections find them; they are never
+    returned or logged.
     """
 
     service = get_settings_service()
@@ -908,12 +974,16 @@ async def sign_in_mcp_server(server_id: ServerId) -> McpSignIn:
         raise _http_error(exc) from exc
     if record.transport != "http":
         raise _conflict(f"{record.name} is not a remote server, so it has no sign-in.")
-    if record.id in _SIGNING_IN:
-        raise _conflict(f"Signing in to {record.name} is already under way.")
+    result = await _only_sign_in(record.id, lambda: _sign_in_remote(service, record))
+    return result or McpSignIn(ok=False, message=_SIGN_IN_REPLACED)
+
+
+async def _sign_in_remote(
+    service: SettingsService, record: McpServerRecord
+) -> McpSignIn:
     from .mcp.oauth import SignInError
     from .mcp.protocol import CLIENT_INFO, PROTOCOL_VERSION, request
 
-    _SIGNING_IN.add(record.id)
     client = _remote_client()
     try:
         oauth = _oauth_client(record, service.secrets, client)
@@ -960,7 +1030,6 @@ async def sign_in_mcp_server(server_id: ServerId) -> McpSignIn:
                 ok=False, message=f"Flow could not reach the sign-in server: {exc}"
             )
     finally:
-        _SIGNING_IN.discard(record.id)
         with contextlib.suppress(Exception):
             await client.aclose()
     from .mcp.runtime import server_changed
@@ -1328,7 +1397,8 @@ async def update_connector(
 @router.post("/connectors/{connector_id}/sign-in", response_model=ConnectorSignIn)
 async def sign_in_connector(connector_id: ConnectorId) -> ConnectorSignIn:
     """Sign in to a connector's service in the user's own browser (up to five
-    minutes). The tokens are kept in the system's credential store."""
+    minutes). Signing in again meanwhile starts over. The tokens are kept in the
+    system's credential store."""
 
     from .connectors import sign_in
     from .connectors.base import ConnectorError
@@ -1339,21 +1409,22 @@ async def sign_in_connector(connector_id: ConnectorId) -> ConnectorSignIn:
         record = await asyncio.to_thread(_connector_record, service, connector_id)
     except Exception as exc:
         raise _http_error(exc) from exc
-    if connector_id in _SIGNING_IN:
-        raise _conflict(f"Signing in to {info.name} is already under way.")
-    _SIGNING_IN.add(connector_id)
-    ok, message = True, f"Signed in to {info.name}."
-    try:
+
+    async def run() -> bool:
         await sign_in(
             connector_id,
             service.secrets,
             client_id=record.client_id if record else None,
             open_browser=open_sign_in_page,
         )
+        return True
+
+    ok, message = True, f"Signed in to {info.name}."
+    try:
+        if await _only_sign_in(connector_id, run) is None:
+            ok, message = False, _SIGN_IN_REPLACED
     except ConnectorError as exc:
         ok, message = False, str(exc)
-    finally:
-        _SIGNING_IN.discard(connector_id)
     if ok:
         await _record_audit("connector_signed_in", connector=connector_id)
     view = await asyncio.to_thread(_connector_view, service, info)
@@ -1381,9 +1452,59 @@ async def sign_out_connector(connector_id: ConnectorId) -> ConnectorView:
     return view
 
 
+# ---- skills ------------------------------------------------------------------
+
+
+class SkillView(_Response):
+    """An installed skill as the model is told of it: never its instructions."""
+
+    name: str
+    description: str
+
+
+class SkillProblemView(_Response):
+    """A folder that looks like a skill and could not be used, and why."""
+
+    name: str
+    message: str
+
+
+class SkillList(_Response):
+    #: Where skills are installed. It need not exist yet.
+    folder: str
+    skills: list[SkillView]
+    problems: list[SkillProblemView]
+
+
+@router.get("/skills", response_model=SkillList)
+async def list_skills() -> SkillList:
+    """The skills in Flow's data folder, read now, as a new task reads them."""
+
+    from . import config as config_module
+    from .skills import SkillLibrary
+
+    folder = config_module.config.data_dir / "skills"
+    library = await asyncio.to_thread(SkillLibrary.load, folder)
+    return SkillList(
+        folder=str(folder),
+        skills=[
+            SkillView(name=skill.name, description=skill.summary)
+            for skill in library.list()
+        ],
+        problems=[
+            SkillProblemView(
+                name=os.path.basename(problem.folder),
+                message=f"{problem.reason[:1].upper()}{problem.reason[1:]}.",
+            )
+            for problem in library.problems
+        ],
+    )
+
+
 __all__ = [
     "DISCOVER_TIMEOUT_S",
     "RESERVED_IDS",
+    "START_TIMEOUT_S",
     "AccessGrantList",
     "Blocklist",
     "ConnectorList",
@@ -1396,6 +1517,7 @@ __all__ = [
     "McpServerList",
     "McpServerUpdate",
     "McpServerView",
+    "SkillList",
     "command_line",
     "forget_discoveries",
     "http_client",

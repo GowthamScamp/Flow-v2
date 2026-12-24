@@ -224,14 +224,16 @@ def _paragraphs(document: DocxDocument) -> list[Paragraph]:
     # A merged cell appears once per column it spans; its XML element is the
     # same each time (held here, so lxml keeps one proxy for it).
     seen: dict[int, object] = {}
-    for table in document.tables:
-        for row in table.rows:
+    tables = list(document.tables)
+    while tables:
+        for row in tables.pop(0).rows:
             for cell in row.cells:
                 element = cell._tc
                 if id(element) in seen:
                     continue
                 seen[id(element)] = element
                 found += cell.paragraphs
+                tables += cell.tables
     return found
 
 
@@ -300,6 +302,23 @@ def _replace_in(paragraph: Paragraph, find: str, new: str) -> None:
     for (part, old, _), text in zip(pieces, texts, strict=True):
         if part is not None and text != old:
             _put_text(part, text, paragraph)
+
+
+def also_in(data: bytes, text: str) -> list[str]:
+    """Where else a Word file holds ``text``: the parts ``edit_docx`` does not
+    change, such as a page header."""
+
+    from docx import Document
+
+    from .readers import unread_word
+
+    unread = unread_word(Document(io.BytesIO(data)))
+    wanted = {text, plain(text)} - {""}
+    return [
+        where
+        for where, paragraphs in unread.items()
+        if any(words in paragraph for words in wanted for paragraph in paragraphs)
+    ]
 
 
 def edit_docx(
@@ -412,6 +431,14 @@ def xlsx_bytes(lines: list[Line]) -> bytes:
             if line.kind == "row"
             else [plain(line.text)]
         )
+        for index, value in enumerate(values):
+            # Only a table's cell holds a formula, and none starts with "==". A
+            # line of text like "=== Q1 ===" would be a broken one, and any other
+            # would get past the check in _cell.
+            if str(value).startswith("=" if line.kind != "row" else "=="):
+                cell = openpyxl.cell.Cell(sheet, value=value)
+                cell.data_type = "s"
+                values[index] = cell
         sheet.append(values)
         used = True
     out = io.BytesIO()
@@ -463,6 +490,7 @@ def pptx_bytes(lines: list[Line]) -> bytes:
 
 __all__ = [
     "add_lines",
+    "also_in",
     "build",
     "docx_bytes",
     "edit_docx",

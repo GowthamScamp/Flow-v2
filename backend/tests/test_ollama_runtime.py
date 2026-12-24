@@ -183,7 +183,7 @@ async def test_a_missing_model_and_a_failed_load_say_why(tmp_path):
     fake.load_error = "model requires more system memory (6 GiB) than is available"
     with pytest.raises(ProviderConnectionError) as failed:
         await _runtime(tmp_path, fake).ensure_loaded(PROFILE, OPTIONS, reason="user")
-    assert failed.value.code == "ollama_error"
+    assert failed.value.code == "model_out_of_memory"
     assert "more system memory" in str(failed.value)
 
 
@@ -565,3 +565,28 @@ def _request():
     from app.llm.base import CompletionRequest
 
     return CompletionRequest(messages=[ChatMessage(role="user", content="hi")])
+
+
+# -- a server Flow starts ends with Flow ------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Job Objects")
+async def test_a_server_flow_starts_is_tied_to_flow_without_a_memory_limit(
+    tmp_path, monkeypatch
+):
+    import win32job
+
+    monkeypatch.chdir(tmp_path)
+    runtime, _ = _discovering_runtime(tmp_path, monkeypatch)
+    _discovering_server(tmp_path, discrete=False)
+    await runtime.ensure_server(PROFILE, start=True)
+
+    [server] = runtime._servers.values()
+    try:
+        limits = win32job.QueryInformationJobObject(
+            server.tie, win32job.JobObjectExtendedLimitInformation
+        )["BasicLimitInformation"]["LimitFlags"]
+        # A model may rightly take most of the memory: only the ending is tied.
+        assert limits == win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    finally:
+        await runtime.shutdown(unload=False)

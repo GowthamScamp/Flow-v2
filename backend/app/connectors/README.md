@@ -14,5 +14,7 @@ are planned for 3.1.
 | `text.py`    | Mail and chat bodies as plain text, from HTML, with the standard library only |
 
 Outlook and Teams need a Microsoft Entra app (client) id, entered in Settings → Apps &
-connectors, until Flow ships its own. Tools that send stay blocked until the user turns on
-Sending. Tests are in [`../../tests/connectors/`](../../tests/connectors/).
+connectors, until Flow ships its own. The app is registered for accounts in any organisational
+directory and personal Microsoft accounts, on the platform "Mobile and desktop applications" with
+the redirect URI `http://localhost`, and with public client flows allowed. Tools that send stay
+blocked until the user turns on Sending. Tests are in [`../../tests/connectors/`](../../tests/connectors/).

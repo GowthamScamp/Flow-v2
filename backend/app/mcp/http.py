@@ -134,12 +134,18 @@ class HttpTransport:
             ):
                 if reply.status_code == 401:
                     return str(reply.headers.get("www-authenticate", ""))
-                if reply.status_code == 404 and self._session_id is not None:
-                    # The server forgot the session: this connection is over,
-                    # and the next call starts another.
+                if reply.status_code in (400, 404) and self._session_id is not None:
+                    # The spec says a forgotten session is a 404; many servers,
+                    # the SDKs' own examples too, answer 400 instead. Either way
+                    # this connection is over, and the next call starts another.
+                    # Only an answer that is about the session has surely done
+                    # nothing with the call, which may then be sent again.
                     self._session_id = None
                     self._closed = True
-                    raise SessionEnded(f"{self._name} ended the session.")
+                    said = f"HTTP {reply.status_code}"
+                    if reply.status_code == 404 or await _about_session(reply):
+                        raise SessionEnded(f"{self._name} ended the session ({said}).")
+                    raise McpClosed(f"{self._name} answered {said}.")
                 if reply.status_code >= 400:
                     raise McpError(f"{self._name} answered HTTP {reply.status_code}.")
                 session = reply.headers.get(_SESSION_HEADER)
@@ -215,6 +221,14 @@ class HttpTransport:
                     return
             return
         raise McpError(f"{self._name} answered with {kind[:60]}, not JSON.")
+
+
+async def _about_session(reply: httpx.Response) -> bool:
+    """Whether a refusal says that the session is unknown, as in "No valid
+    session ID provided" or "Server not initialized"."""
+
+    said = (await _bounded(reply)).decode("utf-8", "replace").lower()
+    return "session" in said or "not initialized" in said
 
 
 async def _bounded(reply: httpx.Response) -> bytes:

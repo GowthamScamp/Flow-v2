@@ -15,13 +15,14 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
 from ...logging_security import reported_failure
+from ...rag.limits import MAX_DOCUMENT_BYTES
 from ...research.quality import normalize_url
 from ...research.web import USER_AGENT, CachedPage, current_policy
 from ..base import Tool, ToolContext, ToolResult
@@ -95,6 +96,15 @@ WEB_PDF_LIMITS = PdfLimits(
     queue_timeout_s=_PDF_QUEUE_TIMEOUT_S,
     refuse_truncation=False,
 )
+#: A PDF the user named in a research question. They chose it, so it may be as
+#: large and as long as one added to the library; research searches its first
+#: ``max_chars`` characters, as it does with an attached file.
+NAMED_PDF_LIMITS = replace(
+    WEB_PDF_LIMITS, max_input_bytes=MAX_DOCUMENT_BYTES, max_pages=2_000
+)
+#: How long a page added to the library may take to arrive: a 20 MB report on an
+#: ordinary connection needs more than a web page's 15 seconds.
+_LIBRARY_FETCH_TIMEOUT_S = 45.0
 _PDF_WORKER_ENVIRONMENT = frozenset(
     {
         # Interpreter/OS discovery and dynamic-library lookup.
@@ -119,7 +129,13 @@ _PDF_WORKER_ENVIRONMENT = frozenset(
 
 
 class ResponseTooLarge(Exception):
-    pass
+    """A response past its limit; the message says so to whoever asked for it."""
+
+    def __init__(self, limit: int, *, pdf: bool = False) -> None:
+        super().__init__(
+            f"this {'PDF' if pdf else 'page'} is larger than "
+            f"{limit / (1024 * 1024):.0f} MB, the most Flow reads here."
+        )
 
 
 class RetryableFetchError(Exception):
@@ -195,13 +211,16 @@ class FetchPageTool(Tool):
         policy = ctx.source_policy
         if policy is not None and not policy.active:
             policy = None
-        chosen = {normalize_url(url) for url in ctx.user_source_urls}
-        if policy is not None and normalize_url(requested_url) in chosen:
+        named = normalize_url(requested_url) in {
+            normalize_url(url) for url in ctx.user_source_urls
+        }
+        pdf_limits = NAMED_PDF_LIMITS if named else WEB_PDF_LIMITS
+        if named:
             policy = None
         if policy is not None and (refused := policy.refusal(requested_url)):
             return ToolResult.failure(refused)
         host = (urlsplit(requested_url).hostname or "").lower()
-        if normalize_url(requested_url) not in chosen and any(
+        if not named and any(
             host == item or host.endswith("." + item) for item in NO_TEXT_HOSTS
         ):
             # A video or a feed is mostly script: reading it costs the full
@@ -233,12 +252,10 @@ class FetchPageTool(Tool):
                 body, content_type = await ctx.page_fetcher(requested_url)
                 raw = body.encode("utf-8")
                 if len(raw) > _MAX_BYTES:
-                    raise ResponseTooLarge
+                    raise ResponseTooLarge(_MAX_BYTES)
                 fetched = _Fetched(requested_url, body, content_type.lower())
-            except ResponseTooLarge:
-                return ToolResult.failure(
-                    f"page exceeded the {_MAX_BYTES}-byte download limit."
-                )
+            except ResponseTooLarge as exc:
+                return ToolResult.failure(str(exc))
             except Exception as exc:
                 return ToolResult.failure(f"could not fetch page: {exc}")
         else:
@@ -246,11 +263,10 @@ class FetchPageTool(Tool):
                 fetched = await _fetch_network(
                     requested_url,
                     timeout_s=ctx.fetch_timeout_seconds or _TIMEOUT_S,
+                    **({"max_pdf_bytes": MAX_DOCUMENT_BYTES} if named else {}),
                 )
-            except ResponseTooLarge:
-                return ToolResult.failure(
-                    f"page exceeded the {_MAX_BYTES}-byte download limit."
-                )
+            except ResponseTooLarge as exc:
+                return ToolResult.failure(str(exc))
             except (httpx.HTTPError, UrlError) as exc:
                 return ToolResult.failure(f"could not fetch page: {exc}")
 
@@ -272,7 +288,7 @@ class FetchPageTool(Tool):
                 # A thread cannot be forcibly stopped when a malformed parser
                 # input hangs. Parse in a disposable child process so timeout,
                 # cancellation, and resource-limit failures are killable.
-                text, title = await _pdf_to_text_isolated(raw_pdf)
+                text, title = await _pdf_to_text_isolated(raw_pdf, limits=pdf_limits)
             except Exception as exc:
                 return ToolResult.failure(f"could not extract PDF text: {exc}")
             meta = SourceMeta(kind="document")
@@ -351,7 +367,10 @@ class FetchPageTool(Tool):
 
 
 async def _fetch_network(
-    initial_url: str, *, timeout_s: float = _TIMEOUT_S
+    initial_url: str,
+    *,
+    timeout_s: float = _TIMEOUT_S,
+    max_pdf_bytes: int | None = None,
 ) -> _Fetched:
     cached = _FETCH_CACHE.get(initial_url)
     if cached is not None and time.monotonic() - cached[0] <= _CACHE_TTL_S:
@@ -371,11 +390,18 @@ async def _fetch_network(
             for attempt in range(3):
                 try:
                     fetched = await _fetch_network_once(
-                        initial_url, timeout_s=total_timeout
+                        initial_url,
+                        timeout_s=total_timeout,
+                        max_pdf_bytes=max_pdf_bytes,
                     )
                     _FETCH_CACHE[initial_url] = (time.monotonic(), fetched)
                     _trim_fetch_cache()
-                    if policy is not None and policy.cache is not None and fetched.body:
+                    if (
+                        policy is not None
+                        and policy.cache is not None
+                        # The cache on disk is for web pages, not whole books.
+                        and 0 < len(fetched.body) <= _MAX_BYTES
+                    ):
                         await policy.cache.put(
                             CachedPage(
                                 initial_url,
@@ -415,7 +441,10 @@ def _trim_fetch_cache() -> None:
 
 
 async def _fetch_network_once(
-    initial_url: str, *, timeout_s: float = _TIMEOUT_S
+    initial_url: str,
+    *,
+    timeout_s: float = _TIMEOUT_S,
+    max_pdf_bytes: int | None = None,
 ) -> _Fetched:
     current = initial_url
     async with httpx.AsyncClient(
@@ -443,6 +472,7 @@ async def _fetch_network_once(
                 client,
                 current,
                 connect_addresses=getattr(validated, "addresses", ()),
+                max_pdf_bytes=max_pdf_bytes,
             )
             if response.status_code in _REDIRECT_CODES:
                 location = response.headers.get("location")
@@ -523,9 +553,20 @@ class PublicPage:
 
 
 async def read_public_page(url: str) -> PublicPage:
-    """Fetch and extract one public page the user asked to keep (library ingest)."""
+    """Fetch and extract one public page the user asked to keep (library ingest).
 
-    fetched = await _fetch_network(validate_url(url))
+    A PDF gets the limits of one uploaded to the library: the same size, and a
+    refusal, never a part of it that looks complete.
+    """
+
+    # The library reads its uploads through this module, so not at the top.
+    from ...rag.ingest import DOCUMENT_PDF_LIMITS
+
+    fetched = await _fetch_network(
+        validate_url(url),
+        timeout_s=_LIBRARY_FETCH_TIMEOUT_S,
+        max_pdf_bytes=DOCUMENT_PDF_LIMITS.max_input_bytes,
+    )
     if _is_unsupported_binary(fetched.content_type):
         raise UrlError(
             f"unsupported content type '{fetched.content_type}' "
@@ -533,7 +574,10 @@ async def read_public_page(url: str) -> PublicPage:
         )
     if _is_pdf(fetched.content_type):
         raw = fetched.body if isinstance(fetched.body, bytes) else fetched.body.encode()
-        text, title = await _pdf_to_text_isolated(raw)
+        try:
+            text, title = await _pdf_to_text_isolated(raw, limits=DOCUMENT_PDF_LIMITS)
+        except PdfExtractionError as exc:
+            raise UrlError(f"this PDF could not be read: {exc}") from exc
         return PublicPage(fetched.url, title, text, "application/pdf")
     body = (
         fetched.body.decode("utf-8", errors="replace")
@@ -636,6 +680,7 @@ async def _request_streaming(
     url: str,
     *,
     connect_addresses: tuple[str, ...] = (),
+    max_pdf_bytes: int | None = None,
 ) -> tuple[Any, bytes]:
     """Stream from an approved IP while preserving the original Host and TLS SNI.
 
@@ -665,7 +710,7 @@ async def _request_streaming(
                     else client.stream("GET", request_url, headers=headers)
                 )
                 async with stream as response:
-                    return response, await _read_limited_body(response)
+                    return response, await _read_limited_body(response, max_pdf_bytes)
             except httpx.TransportError as exc:
                 last_transport_error = exc
                 continue
@@ -684,21 +729,23 @@ async def _request_streaming(
     content = getattr(response, "content", None)
     body = bytes(content) if content is not None else str(response.text).encode("utf-8")
     if len(body) > _MAX_BYTES:
-        raise ResponseTooLarge
+        raise ResponseTooLarge(_MAX_BYTES)
     return response, body
 
 
-async def _read_limited_body(response: Any) -> bytes:
+async def _read_limited_body(response: Any, max_pdf_bytes: int | None = None) -> bytes:
     # Requests ask for `identity`, so Content-Length describes the bytes we are
     # about to read. Under a content-coding it would measure the *compressed*
     # body instead and could not be compared against a decoded budget, so the
     # header is ignored and the running total below does the enforcing.
     encoding = (response.headers.get("content-encoding") or "").strip().lower()
     content_length = response.headers.get("content-length")
+    pdf = _is_pdf(response.headers.get("content-type", "").lower())
+    limit = max_pdf_bytes if pdf and max_pdf_bytes is not None else _MAX_BYTES
     if content_length and (not encoding or encoding == "identity"):
         try:
-            if int(content_length) > _MAX_BYTES:
-                raise ResponseTooLarge
+            if int(content_length) > limit:
+                raise ResponseTooLarge(limit, pdf=pdf)
         except ValueError:
             logging.getLogger(__name__).debug(
                 "Handled failure in _read_limited_body", exc_info=True
@@ -713,8 +760,8 @@ async def _read_limited_body(response: Any) -> bytes:
     # HTTPX one transport chunk that expands past the ceiling in a single read.
     async for chunk in response.aiter_bytes(chunk_size=_READ_CHUNK_BYTES):
         size += len(chunk)
-        if size > _MAX_BYTES:
-            raise ResponseTooLarge
+        if size > limit:
+            raise ResponseTooLarge(limit, pdf=pdf)
         chunks.append(chunk)
     return b"".join(chunks)
 

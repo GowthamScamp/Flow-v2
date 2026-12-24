@@ -32,6 +32,8 @@ class SimpleCommand:
     #: A variable or a command's output decides part of it, so its words cannot be
     #: taken at face value.
     expands: bool = False
+    #: What the command before it prints is read in here.
+    piped: bool = False
 
 
 @dataclass
@@ -252,6 +254,10 @@ class _Parser:
                 self.at = end + 1
             elif char == '"':
                 self.double_quoted()
+            elif char == "$" and text[self.at + 1 : self.at + 2] in {"'", '"'}:
+                # $'\x2eenv' is .env: Bash works out what the quotes hold.
+                self.current.expands = True
+                self.at += 1
             elif char == "$":
                 self.dollar()
             elif char == "`":
@@ -270,9 +276,11 @@ class _Parser:
                 self.redirect(char)
             elif two in {"&&", "||", "|&"}:
                 self.end_command()
+                self.current.piped = two == "|&"
                 self.at += 2
             elif char in ";&|":
                 self.end_command()
+                self.current.piped = char == "|"
                 self.at += 1
             elif char == "(":
                 self.end_command()

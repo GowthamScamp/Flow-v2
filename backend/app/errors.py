@@ -53,6 +53,7 @@ class ErrorCode(StrEnum):
     MEMORY_UNAVAILABLE = "memory_unavailable"
     MODEL_INSPECTION_UNSUPPORTED = "model_inspection_unsupported"
     MODEL_MISSING = "model_missing"
+    MODEL_OUT_OF_MEMORY = "model_out_of_memory"
     NOT_FOUND = "not_found"
     OLLAMA_ERROR = "ollama_error"
     OLLAMA_UNAVAILABLE = "ollama_unavailable"
@@ -180,6 +181,11 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
         "The selected model is not available.",
         "Choose an installed model in Settings, or download it there first.",
     ),
+    ErrorCode.MODEL_OUT_OF_MEMORY: (
+        "This computer does not have enough free memory for the model.",
+        "Close other apps, lower the context size in Settings, or choose a smaller "
+        "model.",
+    ),
     ErrorCode.OLLAMA_UNAVAILABLE: (
         "Ollama is not running.",
         "Start Ollama, then try again. Flow can start an installed Ollama itself: "
@@ -232,6 +238,10 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
 
 def _recovery_hint(code: ErrorCode) -> str:
     value = code.value
+    if value == "workspace_busy":
+        return "Wait for the work in this folder to finish, or stop it, then try again."
+    if value == "session_busy":
+        return "Wait for the active run to finish or stop it before continuing."
     if value.startswith(("provider_", "ollama_", "model_")):
         return "Check the provider and model in Settings, then test the connection."
     if "persistence" in value or value.startswith(("settings_", "privacy_")):
@@ -254,8 +264,6 @@ def _recovery_hint(code: ErrorCode) -> str:
         return "Check the memory service in Settings; continue with local history."
     if value.endswith("_too_large"):
         return "Reduce the input size and try again."
-    if value in {"session_busy", "workspace_busy"}:
-        return "Wait for the active run to finish or stop it before continuing."
     if value.endswith("_not_found") or code == ErrorCode.NOT_FOUND:
         return "Refresh the view and select an available item."
     return "Try again. Collect diagnostics and include the request ID if it repeats."
@@ -287,11 +295,13 @@ _REPORTED_AS: Mapping[str, ErrorCode] = MappingProxyType(
         "checkpoint_workspace_changed": ErrorCode.CHECKPOINT_CONFLICT,
         "import_invalid": ErrorCode.DOCUMENT_UNREADABLE,
         "message_not_found": ErrorCode.NOT_FOUND,
+        "nothing_to_undo": ErrorCode.NOT_FOUND,
         "ollama_not_installed": ErrorCode.OLLAMA_UNAVAILABLE,
         "ollama_start_failed": ErrorCode.OLLAMA_UNAVAILABLE,
         "preview_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
         "rewind_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
         "rollback_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
+        "undo_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
     }
 )
 

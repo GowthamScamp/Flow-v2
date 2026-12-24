@@ -39,6 +39,7 @@ from .api_chat import router as api_chat_router
 from .api_code import router as api_code_router
 from .api_graph import router as api_graph_router
 from .api_v1 import router as api_v1_router
+from .api_v1 import stop_maintenance
 from .auth import auth_required
 from .codegraph.runtime import shutdown_codegraph
 from .desktop_control import router as desktop_control_router
@@ -123,6 +124,7 @@ async def _shut_down(preload: asyncio.Task[None]) -> None:
 
     steps: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
         ("stopping the model preload", stop_preload),
+        ("stopping the clean-up", stop_maintenance),
         # Reap process-owned work before closing its diagnostic handlers.
         ("stopping running tasks", shutdown_session_runs),
         ("stopping connected apps", _stop_connected_apps),
@@ -364,6 +366,11 @@ if _FRONTEND is not None:
 # shell. `full_path` arrives without its leading slash.
 _RESERVED_API_PREFIXES = re.compile(r"^(api|health|ws)(/|$)")
 
+# Paths that name another place than the bundle: from a root, a network share or a
+# drive. Only looking at `\\host\share` makes Windows sign in to that host, and any web
+# page can ask for this one, which needs no login. No file here has such a name.
+_ELSEWHERE = re.compile(r"^[/\\]|[:\0]")
+
 if _FRONTEND is not None:
     # Hashed asset files: safe to serve straight from disk.
     app.mount("/assets", StaticFiles(directory=_FRONTEND / "assets"), name="assets")
@@ -393,11 +400,14 @@ if _FRONTEND is not None:
         # launches. Without `no-cache` the window could show the page of the
         # version before an update, which asks for assets that are gone.
         headers = {**_SPA_HEADERS, "Cache-Control": "no-cache"}
+        shell = frontend / "index.html"
+        if not full_path or _ELSEWHERE.search(full_path):
+            return FileResponse(shell, headers=headers)
         candidate = (frontend / full_path).resolve()
         # Keep the traversal guard: only serve files genuinely inside the bundle.
-        if full_path and candidate.is_file() and candidate.is_relative_to(frontend):
+        if candidate.is_file() and candidate.is_relative_to(frontend):
             return FileResponse(candidate, headers=headers)
-        return FileResponse(frontend / "index.html", headers=headers)
+        return FileResponse(shell, headers=headers)
 
 
 def frontend_is_bundled() -> bool:

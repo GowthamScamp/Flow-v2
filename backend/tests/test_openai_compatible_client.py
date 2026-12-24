@@ -12,6 +12,7 @@ from app.llm.errors import ProviderConfigurationError
 from app.llm.factory import build_provider_client
 from app.llm.http_utils import ProviderProtocolError, ToolCallAccumulator
 from app.llm.openai_compatible_client import OpenAICompatibleClient
+from app.llm.openrouter_client import OpenRouterClient
 from app.settings import MemorySecretStore, ProviderProfile
 
 
@@ -461,3 +462,26 @@ async def test_openai_compatible_bounds_reasoning_held_until_stream_finish():
 
     assert events[-1].result.stop_reason == "error"
     assert "completion limit" in (events[-1].result.error or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client_type", [OpenAICompatibleClient, OpenRouterClient])
+async def test_the_model_check_passes_where_16_tokens_is_the_least(client_type):
+    """OpenAI's endpoints answer 400 below 16: asked for 8, the check failed for
+    a working model, and a model that failed its check cannot be used."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["max_tokens"] < 16:
+            return httpx.Response(
+                400, json={"error": {"code": 400, "message": "Provider returned error"}}
+            )
+        return httpx.Response(
+            200,
+            content=(
+                'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}'
+                "\n\ndata: [DONE]\n\n"
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        await client_type(api_key="key", model="openai/gpt", client=http).probe_chat()

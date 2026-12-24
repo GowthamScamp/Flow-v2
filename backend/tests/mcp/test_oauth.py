@@ -9,6 +9,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
@@ -382,6 +383,23 @@ async def test_the_listener_answers_only_its_callback_path() -> None:
         assert await listener.wait(1) == {"code": "x", "state": "s"}
     finally:
         await listener.close()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_spare_connection_does_not_hold_up_the_sign_in() -> None:
+    listener = oauth_module._Callback()
+    await listener.start()
+    port = urlsplit(listener.redirect_uri).port
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await _get(port or 0, "/callback?code=x&state=s")
+        started = time.monotonic()
+        await listener.close()
+        assert time.monotonic() - started < 3
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+    finally:
+        writer.close()
 
 
 @pytest.mark.asyncio

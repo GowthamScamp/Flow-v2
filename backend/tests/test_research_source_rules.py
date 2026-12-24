@@ -299,7 +299,7 @@ def _fake_network(monkeypatch, final_url: str, body: str) -> list[str]:
     async def approve(url: str) -> str:
         return fp.validate_url(url)
 
-    async def network(url: str, *, timeout_s: float) -> fp._Fetched:
+    async def network(url: str, **_options: object) -> fp._Fetched:
         requested.append(url)
         return fp._Fetched(final_url, body, "text/html")
 

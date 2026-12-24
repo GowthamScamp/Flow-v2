@@ -12,6 +12,7 @@ from contextlib import closing
 import pytest
 
 from app.agent.events import ChatMessage
+from app.attachments import AttachmentService
 from app.memory.db import SessionStore
 
 
@@ -49,3 +50,23 @@ async def test_only_old_untitled_sessions_with_nothing_in_them_are_removed(tmp_p
     assert await store.get_session(orphan) is None
     for kept in (recent, titled, talked, private):
         assert await store.get_session(kept) is not None
+
+
+@pytest.mark.asyncio
+async def test_a_task_with_a_file_attached_is_not_empty(tmp_path):
+    """The prompt it was attached to waits in the window, under the task's id."""
+
+    path = tmp_path / "prune.db"
+    store = SessionStore(path)
+    waiting = await store.create_session("chat")
+    files = AttachmentService(store, tmp_path / "attachments")
+    row = await files.add(filename="notes.txt", data=b"notes", session_id=waiting)
+    _age(path, waiting, 7_200)
+
+    assert await store.prune_empty_sessions(older_than_seconds=3_600) == 0
+    assert await store.get_session(waiting) is not None
+    assert await store.attachment(row.id) is not None
+
+    # With the file taken off again, nothing is left to keep it for.
+    await store.delete_attachment(row.id)
+    assert await store.prune_empty_sessions(older_than_seconds=3_600) == 1

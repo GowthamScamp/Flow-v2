@@ -306,7 +306,7 @@ async def test_openrouter_probe_verifies_streaming_and_requires_tool_parameters(
         client = OpenRouterClient(api_key="key", model="vendor/model", client=http)
         await client.probe_chat()
 
-    assert seen_payload["max_tokens"] == 8
+    assert seen_payload["max_tokens"] == 32
     assert seen_payload["provider"] == {
         "allow_fallbacks": True,
         "require_parameters": True,

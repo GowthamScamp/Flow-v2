@@ -20,6 +20,7 @@ workspace always asks.
 | `command_status.py`  | `command_status`: check on or stop a background command                |
 | `execution.py`       | Command execution with live output                                     |
 | `policy.py`          | The command policy every shell-running tool shares                     |
+| `secret_reads.py`    | Which secret file a command would print without naming it              |
 | `shell_parse.py`     | Reads a shell command far enough to judge each part                    |
 | `gate.py`            | The approval gate for tools that change or run things                  |
 | `git_tool.py`        | `git`: inspect the repository; branch or commit with approval          |

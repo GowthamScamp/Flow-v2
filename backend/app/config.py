@@ -275,13 +275,26 @@ class Config(BaseModel):
 ENVIRONMENT_VARIABLES = frozenset(
     _environment_name(name) for name in Config.model_fields
 )
+#: Set by the installed app's shell (desktop/electron/main.cjs). There a
+#: LOG_LEVEL or QDRANT_URL on the user's computer is another program's, and one
+#: that Flow does not know used to keep it from starting. Only what is plainly
+#: meant for Flow is read; the rest is chosen in Settings.
+INSTALLED_MARK = "FLOW_INSTALLED"
+_READ_WHEN_INSTALLED = frozenset(
+    name
+    for name in ENVIRONMENT_VARIABLES
+    if name.startswith("FLOW_")
+    or name in {"DATA_DIR", "FRONTEND_DIR", "FASTEMBED_CACHE_PATH"}
+)
+_KEY_VARIABLES = ("TAVILY_API_KEY", "OPENROUTER_API_KEY", "QDRANT_API_KEY")
 
 
 def load_config(environment: Mapping[str, str] | None = None) -> Config:
     """Validate known variables; empty values retain documented defaults."""
     source = os.environ if environment is None else environment
     values: dict[str, str] = {}
-    for name in ENVIRONMENT_VARIABLES:
+    installed = source.get(INSTALLED_MARK, "").strip() == "1"
+    for name in _READ_WHEN_INSTALLED if installed else ENVIRONMENT_VARIABLES:
         raw = source.get(name, "").strip()
         if not raw and name.startswith("FLOW_"):
             # Set before the product was renamed; still honoured.
@@ -330,6 +343,8 @@ def load_config(environment: Mapping[str, str] | None = None) -> Config:
         cfg.openrouter_api_key,
         cfg.qdrant_api_key,
         cfg.auth_token,
+        # Redacted even when they are not used: a command could print one.
+        *(source.get(name, "").strip() or None for name in _KEY_VARIABLES),
     ):
         register_secret(secret)
     return cfg

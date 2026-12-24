@@ -20,7 +20,9 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.rag.ingest import (
@@ -30,8 +32,11 @@ from app.rag.ingest import (
     IngestError,
     extract_text,
 )
+from app.tools.base import ToolContext
 from app.tools.research import fetch_page
+from app.tools.research.extract import UrlError
 from app.tools.research.fetch_page import WEB_PDF_LIMITS, PdfExtractionError, PdfLimits
+from app.tools.research.notes import NotesStore
 
 
 def _pdf(pages: int = 1, *, text: str = "Evidence line", noise_bytes: int = 0) -> bytes:
@@ -191,3 +196,90 @@ async def test_a_long_document_parse_does_not_starve_research_fetches(monkeypatc
     assert web == ("ok", None)
     release.set()
     await asyncio.gather(*documents)
+
+
+# -- a PDF read by its address ------------------------------------------------
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """One address that serves whatever ``body`` is set to."""
+
+    page = SimpleNamespace(body=b"", content_type="application/pdf")
+    real = httpx.AsyncClient
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=page.body, headers={"content-type": page.content_type}
+        )
+
+    async def public(url: str) -> str:
+        return url
+
+    monkeypatch.setattr(
+        fetch_page.httpx,
+        "AsyncClient",
+        lambda **_options: real(transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setattr(fetch_page, "validate_public_destination", public)
+    monkeypatch.setattr(fetch_page, "_FETCH_CACHE", {})
+    return page
+
+
+PAPER = "https://papers.example/pdf/2401.1"
+
+
+async def _read(url: str = PAPER) -> fetch_page.PublicPage:
+    try:
+        return await fetch_page.read_public_page(url)
+    except PermissionError:
+        pytest.skip("managed sandbox does not permit multiprocessing pipes")
+
+
+async def test_a_large_pdf_added_by_its_address_is_read_whole(web):
+    # Past both of the web's limits: 2 MB, and 200 pages, after which the rest
+    # was left out without a word.
+    web.body = _pdf(pages=201, text="Evidence", noise_bytes=3_000_000)
+    assert len(web.body) > WEB_PDF_LIMITS.max_input_bytes
+
+    page = await _read()
+
+    assert "Evidence on page 1\n" in page.text and "page 201" in page.text
+
+
+async def test_a_pdf_past_the_librarys_limits_is_refused_with_the_reason(
+    web, monkeypatch
+):
+    small = PdfLimits(**{**DOCUMENT_PDF_LIMITS.__dict__, "max_pages": 3})
+    monkeypatch.setattr("app.rag.ingest.DOCUMENT_PDF_LIMITS", small)
+    web.body = _pdf(pages=5)
+
+    with pytest.raises(UrlError, match="could not be read: this PDF has 5 pages"):
+        await _read()
+
+
+async def test_a_page_or_pdf_that_is_too_large_says_so(web, monkeypatch):
+    web.body = b"%PDF" + b"x" * (MAX_DOCUMENT_BYTES + 1)
+    with pytest.raises(fetch_page.ResponseTooLarge, match="PDF is larger than 20 MB"):
+        await _read()
+
+    web.body, web.content_type = b"x" * 2_000_001, "text/html"
+    with pytest.raises(fetch_page.ResponseTooLarge, match="page is larger than 2 MB"):
+        await _read("https://papers.example/huge")
+
+
+async def test_only_a_pdf_the_user_named_gets_the_larger_limit(web):
+    web.body = _pdf(text="Scaled attention", noise_bytes=2_600_000)
+
+    async def fetch(*named: str):
+        fetch_page._FETCH_CACHE.clear()
+        context = ToolContext(notes=NotesStore(), user_source_urls=frozenset(named))
+        return await fetch_page.FetchPageTool().execute({"url": PAPER}, context)
+
+    found = await fetch()
+    assert not found.ok and "this PDF is larger than 2 MB" in (found.error or "")
+
+    chosen = await fetch(PAPER)
+    if not chosen.ok and "PermissionError" in (chosen.error or ""):
+        pytest.skip("managed sandbox does not permit multiprocessing pipes")
+    assert chosen.ok and "Scaled attention" in (chosen.output or "")

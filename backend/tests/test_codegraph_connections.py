@@ -169,6 +169,37 @@ def test_a_call_through_an_external_module_never_lands_on_a_local_name(
     assert not index.snapshot().has_edge("sym:app.py#save", "sym:codec.py#dumps")
 
 
+def test_the_standard_library_is_not_a_project_file_of_the_same_name(tmp_path: Path):
+    """app/utils/logging.py is ``app.utils.logging``; ``import logging`` is Python's."""
+    for name, text in {
+        "app/utils/logging.py": "def getLogger(name):\n    return name\n",
+        "app/main.py": "import logging\n\nlog = logging.getLogger('a')\n",
+        "app/setup.py": "from app.utils.logging import getLogger\ngetLogger('b')\n",
+        # At the top of the project a file does stand in for the library's own.
+        "queue.py": "def put(item):\n    return item\n",
+        "worker.py": "import queue\n\nqueue.put(1)\n",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+    index = WorkspaceIndex(tmp_path, tmp_path.parent / f"{tmp_path.name}-index")
+    index.build()
+    graph = index.snapshot()
+
+    def uses(source: str) -> set[str]:
+        return {
+            str(target)
+            for _, target, data in graph.out_edges(f"file:{source}", data=True)
+            if data.get("kind") in {"imports", "calls"}
+        }
+
+    own = "file:app/utils/logging.py"
+    assert "pkg:logging" in uses("app/main.py")
+    assert not any("app/utils/logging.py" in str(item) for item in uses("app/main.py"))
+    assert own in uses("app/setup.py")
+    assert "file:queue.py" in uses("worker.py")
+
+
 def test_from_package_import_submodule_binds_the_module(tmp_path: Path):
     index = _index(
         tmp_path,

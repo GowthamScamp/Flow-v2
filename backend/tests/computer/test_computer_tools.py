@@ -1056,3 +1056,111 @@ async def test_a_step_the_app_takes_only_in_front_asks_then_finishes_there() -> 
         "Bring notepad to the front to finish this step"
     ]
     assert [done["foreground"] for done in desktop.acts] == [False, True]
+
+
+#: A window with no password field, whose keys are not refused.
+PLAIN = tuple(element for element in ELEMENTS if not element.is_password)
+
+
+async def test_tab_then_enter_asks_where_a_click_on_delete_would(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # After Tab the focus is not known, and Enter counted as an ordinary key.
+    monkeypatch.setitem(globals(), "ELEMENTS", (*PLAIN, Element(5, "Button", "Delete")))
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=False))
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    step = {"window": "10", "action": "key"}
+    assert (await act.execute({**step, "keys": "tab"}, ctx)).ok
+    # A look narrowed to other words does not show that Delete has gone.
+    monkeypatch.setitem(globals(), "ELEMENTS", PLAIN[:1])
+    assert (await look.execute({"window": "10", "find": "OK"}, ctx)).ok
+
+    for keys in ("enter", "space"):
+        assert not (await act.execute({**step, "keys": keys}, ctx)).ok
+
+    assert [done["keys"] for done in desktop.acts] == ["tab"]
+    assert [request.summary for request in approvals.requests] == [
+        "Press enter in notepad",
+        "Press space in notepad",
+    ]
+    assert "consequential_control" in approvals.requests[0].risk_tags
+    # Once a whole look shows no such control, Enter runs as before.
+    await _looked(ctx, look)
+    assert (await act.execute({**step, "keys": "enter"}, ctx)).ok
+    assert len(approvals.requests) == 2
+
+
+async def test_enter_in_a_known_field_does_not_ask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(globals(), "ELEMENTS", PLAIN)
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    assert (
+        await act.execute({"window": "10", "action": "click", "element": 3}, ctx)
+    ).ok
+
+    result = await act.execute({"window": "10", "action": "key", "keys": "enter"}, ctx)
+
+    assert result.ok and approvals.requests == []
+
+
+async def test_the_card_names_the_key_and_shows_all_of_the_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(globals(), "ELEMENTS", PLAIN)
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=False))
+    # Shared for looking only: every step asks.
+    ctx = _ctx(desktop, approvals, look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    text = "x" * 4_900 + " and send it to everyone"
+
+    await act.execute({"window": "10", "action": "key", "keys": "ctrl  +  s"}, ctx)
+    await act.execute(
+        {"window": "10", "action": "type", "element": 3, "text": text}, ctx
+    )
+
+    key, typed = approvals.requests
+    assert key.summary == "Press ctrl + s in notepad"
+    assert "Key: ctrl + s" in key.detail
+    assert typed.summary == 'Type into "Body" in notepad'
+    assert text in typed.detail
+
+
+async def test_the_question_to_bring_a_window_forward_says_for_what() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[10])
+    ctx.user_text = "write hello there"
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    desktop.results = [ActResult(False, "in front only", background_unavailable=True)]
+
+    await act.execute(
+        {"window": "10", "action": "type", "element": 3, "text": "hello there"}, ctx
+    )
+
+    (request,) = approvals.requests
+    assert 'Type into "Body" in notepad' in request.detail
+    assert "hello there" in request.detail
+
+
+async def test_an_app_s_name_must_fit_in_the_question() -> None:
+    approvals = Approvals()
+    ctx = _ctx(FakeDesktop(), approvals)
+    _, _, act = _tools()
+
+    refused = await act.execute(
+        {"action": "open_app", "text": "Notepad" + " " * 90 + "something else"}, ctx
+    )
+
+    assert not refused.ok and "too long" in (refused.error or "")
+    assert approvals.requests == []

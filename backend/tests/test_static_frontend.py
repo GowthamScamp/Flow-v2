@@ -114,6 +114,60 @@ def test_path_traversal_cannot_escape_the_bundle(path):
 
 
 @needs_frontend
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/%5C%5Chost%5Cshare%5Cx",
+        "/%2F%2Fhost%2Fshare%2Fx",
+        "/%5C%5C%3F%5CUNC%5Chost%5Cshare%5Cx",
+        "/%5Cwindows%5Cwin.ini",
+        "/C:%5Cwindows%5Cwin.ini",
+        "/c:win.ini",
+        "/index.html::$DATA",
+    ],
+)
+def test_a_path_to_another_place_never_reaches_the_file_system(path, monkeypatch):
+    r"""Asking Windows about `\\host\share` signs the user in to that host, and any
+    web page can make a browser ask for this address."""
+    from pathlib import Path
+
+    from app import main
+
+    asked: list[str] = []
+    resolve = Path.resolve
+
+    def watched(self: Path, strict: bool = False) -> Path:
+        asked.append(str(self))
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", watched)
+    response = TestClient(app).get(path)
+
+    assert asked == []
+    assert main._FRONTEND is not None
+    assert response.status_code == 200
+    assert "<!doctype html>" in response.text.lower()
+
+
+@needs_frontend
+def test_a_file_of_the_bundle_is_still_served():
+    from app.main import _FRONTEND
+
+    name = next(
+        (
+            item.name
+            for item in _FRONTEND.iterdir()
+            if item.is_file() and item.suffix in {".svg", ".png", ".ico", ".js"}
+        ),
+        None,
+    )
+    if name is None:
+        pytest.skip("this bundle has no file beside its page")
+    response = TestClient(app).get(f"/{name}")
+    assert response.content == (_FRONTEND / name).read_bytes()
+
+
+@needs_frontend
 def test_app_shell_carries_a_restrictive_csp():
     """The shell renders model-authored Markdown, so it ships a policy that
     denies the page any egress route even if injection ever became possible."""

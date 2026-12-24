@@ -465,6 +465,13 @@ def _label(node: PageNode | None) -> str:
     return f'the {node.role} "{name}"' if name else f"the {node.role or 'element'}"
 
 
+def _key(text: str | None) -> str:
+    """The key as the card names it: spaces around a "+" count for nothing, and
+    enough of them would push the key itself out of the title."""
+
+    return "+".join(part.strip() for part in (text or "").split("+"))
+
+
 def _summary(action: BrowserAction, node: PageNode | None, text: str | None) -> str:
     what = _label(node)
     if action == "click":
@@ -474,7 +481,7 @@ def _summary(action: BrowserAction, node: PageNode | None, text: str | None) -> 
     if action == "select":
         return f'Choose "{(text or "")[:60]}" in {what}'
     if action == "press":
-        return f"Press {(text or '')[:20]} in {what}"
+        return f"Press {_key(text)[:40]} in {what}"
     return f"{action.capitalize()} in Flow's browser"
 
 
@@ -490,8 +497,10 @@ def _detail(
         parts.append(f"Page: {url[:300]}")
     if node is not None and node.form_submit:
         parts.append(f"Form buttons: {node.form_submit[:160]}")
-    if action == "type" and text is not None:
-        parts.append(f"Text to type:\n{text[:2_000]}")
+    # All of it: MAX_TYPED is what keeps it short enough to show.
+    if text is not None and action in ("type", "select", "press"):
+        what = {"type": "Text to type:\n", "select": "Option: "}.get(action, "Key: ")
+        parts.append(what + (_key(text) if action == "press" else text))
     return "\n\n".join(parts)
 
 

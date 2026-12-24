@@ -85,7 +85,9 @@ def locate(ctx: ToolContext, requested: str) -> Path:
     text = requested.strip().strip('"')
     if not text:
         raise PlaceRefused("Give the path of the file.", denied=False)
-    if text.startswith(("\\\\", "//")):
+    # Windows reads "\\/" and "/\\" as the start of a network path too, and
+    # resolving one contacts that computer.
+    if text.replace("/", "\\").startswith("\\\\"):
         raise PlaceRefused(
             "Flow works with files on this computer; network paths are not supported.",
             denied=False,

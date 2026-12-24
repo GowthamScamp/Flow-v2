@@ -136,6 +136,22 @@ class SettingsService:
             self.store.save_settings(settings)
         return self.get_settings()
 
+    def allow_workspace_command(self, workspace_id: str, prefix: str) -> bool:
+        """Keep a command prefix "Always allow" was chosen for; False if it was kept.
+
+        Read, changed and saved in one go: two answers given at the same moment
+        each read the list without the other's, and one of them was lost.
+        """
+
+        with self._saving:
+            settings = self.get_settings()
+            kept = settings.permissions.workspace_commands.setdefault(workspace_id, [])
+            if prefix in kept:
+                return False
+            kept.append(prefix)
+            self.save_settings(settings)
+        return True
+
     def _check_selections(self, settings: AppSettings) -> None:
         if settings.selected_provider_id is not None:
             profile = self.store.get_provider(settings.selected_provider_id)

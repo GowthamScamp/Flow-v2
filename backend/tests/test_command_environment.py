@@ -178,6 +178,23 @@ def test_commands_get_plain_output_and_no_secrets(
     assert env["CI"] == "1"
 
 
+def test_commands_get_nothing_the_desktop_app_sets_for_flow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Flow's own tests, run by Flow, used the user's real database.
+    ours = ("DATA_DIR", "FRONTEND_DIR", "FLOW_DESKTOP_LOG_PATH")
+    for name in ours:
+        monkeypatch.setenv(name, "C:/somewhere")
+    monkeypatch.setenv("FLOW_INSTALLED", "1")
+
+    env = command_environment()
+
+    assert not {*ours, "FLOW_INSTALLED"} & set(env)
+    # Run from source, what the developer set stays.
+    monkeypatch.delenv("FLOW_INSTALLED")
+    assert command_environment()["DATA_DIR"] == "C:/somewhere"
+
+
 def test_long_output_keeps_its_start_and_its_end() -> None:
     output = BoundedText(limit=30)
     output.append("START-of-the-output-")

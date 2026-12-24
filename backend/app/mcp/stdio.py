@@ -92,6 +92,14 @@ class StdioTransport:
 
         return list(self._stderr)[-lines:]
 
+    async def last_words(self, lines: int = 3) -> list[str]:
+        """``stderr_tail`` of a server that is ending: what it says of why can
+        still be on its way when its stdout has closed."""
+
+        if self._stderr_task is not None:
+            await asyncio.wait({self._stderr_task}, timeout=1)
+        return self.stderr_tail(lines)
+
     async def start(self) -> None:
         if self._process is not None:
             return

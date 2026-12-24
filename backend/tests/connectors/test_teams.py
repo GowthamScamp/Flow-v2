@@ -18,12 +18,14 @@ def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(base, "LOCAL_TIMEZONE", UTC)
 
 
-def _chat(chat_id: str, updated: str, **changes: object) -> dict[str, object]:
+def _chat(chat_id: str, last: str | None, **changes: object) -> dict[str, object]:
     chat: dict[str, object] = {
         "id": chat_id,
         "chatType": "group",
         "topic": None,
-        "lastUpdatedDateTime": updated,
+        # When it was made, renamed or joined: long before its last message.
+        "lastUpdatedDateTime": "2026-01-02T08:00:00Z",
+        "lastMessagePreview": {"createdDateTime": last} if last else None,
         "members": [{"displayName": "Ana Silva"}, {"displayName": "Ben Ode"}],
     }
     chat.update(changes)
@@ -50,6 +52,12 @@ async def test_list_chats_names_them_latest_first_with_their_ids() -> None:
     chats = {
         "value": [
             _chat("19:old@thread.v2", "2026-11-20T08:00:00Z", topic="Budget"),
+            _chat(
+                "19:quiet@thread.v2",
+                None,
+                topic="New team",
+                lastUpdatedDateTime="2026-11-30T08:00:00Z",
+            ),
             _chat("19:new@thread.v2", "2026-11-29T10:00:00Z", chatType="oneOnOne"),
         ]
     }
@@ -58,16 +66,20 @@ async def test_list_chats_names_them_latest_first_with_their_ids() -> None:
 
     request = r.requests[0]
     assert request.url.path == "/v1.0/me/chats"
-    assert request.url.params["$expand"] == "members"
+    assert request.url.params["$expand"] == "members,lastMessagePreview"
+    assert request.url.params["$orderby"] == ("lastMessagePreview/createdDateTime desc")
     assert request.url.params["$top"] == "50"
     assert bearer(request) == f"Bearer {TOKEN}"
     assert result.text == (
         "Teams chats, latest first:\n"
-        "1. Ana Silva, Ben Ode (chat, last active Sun 29 Nov 2026 10:00)\n"
+        "1. Ana Silva, Ben Ode (chat, last message Sun 29 Nov 2026 10:00)\n"
         "   chat id: 19:new@thread.v2\n"
-        "2. Budget (group chat, last active Fri 20 Nov 2026 08:00)\n"
+        "2. Budget (group chat, last message Fri 20 Nov 2026 08:00)\n"
         "   With Ana Silva, Ben Ode\n"
-        "   chat id: 19:old@thread.v2"
+        "   chat id: 19:old@thread.v2\n"
+        "3. New team (group chat, no messages)\n"
+        "   With Ana Silva, Ben Ode\n"
+        "   chat id: 19:quiet@thread.v2"
     )
 
 

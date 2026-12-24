@@ -8,12 +8,37 @@ means retrieval happens because the model decided it was needed.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+import asyncio
+from typing import TYPE_CHECKING, Any, ClassVar
 
+from ... import config as config_module
 from ..base import Tool, ToolContext, ToolResult
+
+if TYPE_CHECKING:
+    from ...memory.vector import Recollection
 
 _MAX_LIMIT = 10
 _DEFAULT_LIMIT = 5
+
+
+#: How many times as many to ask for when some may have to be left out.
+_SPARE = 4
+
+
+async def _of_kept_tasks(found: list[Recollection], limit: int) -> list[Recollection]:
+    """Leave out what was said in a task that is deleted, or in its undo window.
+
+    Its memories go a while after it does. Quoting them in the meantime showed the
+    user something they had just asked Flow to forget.
+    """
+
+    from ...memory.db import SessionStore
+
+    store = await asyncio.to_thread(SessionStore, config_module.config.db_path)
+    kept = await store.live_sessions(
+        {str(item.metadata.get("session_id") or "") for item in found}
+    )
+    return [item for item in found if item.metadata.get("session_id") in kept][:limit]
 
 
 class RecallMemoryTool(Tool):
@@ -47,8 +72,8 @@ class RecallMemoryTool(Tool):
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.recall_memory is None:
             return ToolResult.failure(
-                "no conversation memory is available for this run. Semantic "
-                "memory is switched off in Settings > Vector memory."
+                "no conversation memory is available for this run. Memory is "
+                "switched off in Settings > Memory."
             )
         query = str(args.get("query") or "").strip()
         if not query:
@@ -71,7 +96,8 @@ class RecallMemoryTool(Tool):
         try:
             recalled = await ctx.recall_memory.recall(
                 query,
-                limit=limit,
+                # Some of what is found may be from a deleted task (below).
+                limit=limit if session_id else limit * _SPARE,
                 session_id=session_id,
                 # Library documents are search_documents' job. Returning one
                 # here would present a document as something the user had said.
@@ -80,6 +106,8 @@ class RecallMemoryTool(Tool):
                 # requiring it made every one of them unfindable.
                 exclude_source_type="document",
             )
+            if session_id is None and recalled:
+                recalled = await _of_kept_tasks(recalled, limit)
         except Exception as exc:
             return ToolResult.failure(f"memory recall failed: {exc}")
 

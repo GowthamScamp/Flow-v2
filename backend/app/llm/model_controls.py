@@ -14,8 +14,47 @@ from ..agent.content import (
 from ..agent.events import ChatMessage
 from ..settings.models import ProviderCapabilities
 from .base import CompletionRequest
-from .controls import ReasoningOptions
+from .controls import ReasoningEffort, ReasoningOptions
 from .errors import ProviderConfigurationError
+from .model_metadata import EFFORTS
+
+#: Output tokens kept for thinking, on top of a call's own limit, by effort.
+#: Providers that turn an effort into a share of the whole limit (OpenRouter
+#: gives Anthropic's models 20% of it for low, 80% for high and 95% for xhigh)
+#: must still leave a short answer its own few hundred.
+_THINKING_ROOM: dict[ReasoningEffort | None, int] = {
+    "medium": 8_000,
+    "high": 16_000,
+    "xhigh": 32_000,
+    "max": 32_000,
+}
+LEAST_THINKING_ROOM = 4_000
+
+
+def thinking_for(
+    capabilities: ProviderCapabilities, chosen: ReasoningOptions | None
+) -> tuple[ReasoningOptions | None, int]:
+    """The reasoning of a call with a small limit, and the tokens to add to it.
+
+    Thinking counts against the output limit, so a model that thinks before
+    each answer spent all of a small one and wrote nothing. ``chosen`` is what
+    the user asked for; without it such a call takes the lowest effort the
+    model supports. A model that cannot think is asked as before.
+    """
+
+    if not (capabilities.reasoning or capabilities.reasoning_mandatory):
+        return chosen, 0
+    if chosen is None:
+        efforts = capabilities.reasoning_efforts
+        lowest = min(efforts, key=EFFORTS.index) if efforts else None
+        if efforts is None:
+            # Not reported: "low" is the one every thinking model has.
+            lowest = "low"
+        chosen = ReasoningOptions(effort=lowest) if lowest is not None else None
+    if chosen is not None and chosen.thinking_budget is not None:
+        return chosen, chosen.thinking_budget
+    effort = chosen.effort if chosen is not None else None
+    return chosen, _THINKING_ROOM.get(effort, LEAST_THINKING_ROOM)
 
 
 def prepare_request(

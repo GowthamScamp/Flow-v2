@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from datetime import datetime
@@ -40,7 +41,7 @@ from .http_utils import (
     to_openai_tools,
     token_count,
 )
-from .model_controls import prepare_request
+from .model_controls import LEAST_THINKING_ROOM, prepare_request, thinking_for
 from .model_metadata import ollama_capabilities, token_limit
 from .reasoning import ReasoningSplitter
 from .retry import (
@@ -59,6 +60,26 @@ _MAX_STREAM_BYTES = 16_000_000
 #: prompt, and on a CPU a long conversation takes minutes to read; the old 90 s
 #: read timeout ended such a turn as a failure, then retried it from scratch.
 STREAM_SILENCE_SECONDS = 600.0
+
+#: How Ollama, and the runner it starts, say that a model does not fit in the
+#: memory there is, on the processor or a graphics card. Its "may be due to
+#: resource limitations or an internal error" is left out: that one is a guess.
+_OUT_OF_MEMORY = re.compile(
+    r"requires more (?:system |gpu )?memory|out ?of ?(?:device|host)? ?memory|"
+    r"(?:unable|failed) to allocate|cannot be allocated|"
+    r"(?:insufficient|not enough) memory|bad_alloc|paging file is too small",
+    re.IGNORECASE,
+)
+
+
+def ollama_error_code(message: str, status: int | None = None) -> str:
+    """The code for a failure Ollama described, from its status and its words."""
+
+    if status == 404:
+        return "model_missing"
+    if _OUT_OF_MEMORY.search(message):
+        return "model_out_of_memory"
+    return "ollama_error"
 
 
 class OllamaClient:
@@ -114,6 +135,25 @@ class OllamaClient:
     async def aclose(self) -> None:
         if self._owns_client:
             await self._client.aclose()
+
+    def bounded_thinking(
+        self, chosen: ReasoningOptions | None
+    ) -> tuple[ReasoningOptions | None, int]:
+        """The reasoning for a call with a small limit, and tokens to add to it.
+
+        A local model is told not to think unless the user wants it to
+        (``_chat_payload``), so most calls stay exactly as they were.
+        """
+
+        choice = chosen or self._reasoning
+        efforts = self._capabilities.reasoning_efforts
+        if not self._supports_reasoning or (
+            choice is not None and choice.effort == "none"
+        ):
+            return chosen, 0
+        if choice is None and (not efforts or "none" in efforts):
+            return None, LEAST_THINKING_ROOM if self._think_by_default else 0
+        return thinking_for(self._capabilities, choice)
 
     async def list_models(self) -> list[ModelInfo]:
         payload = await self._request_json("GET", "/api/tags")
@@ -196,7 +236,10 @@ class OllamaClient:
             if event.result.stop_reason == "error":
                 raise ProviderConnectionError(
                     event.result.error or "Ollama inference health check failed.",
-                    code="provider_inference_probe_failed",
+                    # Memory is something the user can do something about.
+                    code="model_out_of_memory"
+                    if event.result.error_code == "model_out_of_memory"
+                    else "provider_inference_probe_failed",
                 )
             return
         raise ProviderConnectionError(
@@ -444,15 +487,16 @@ class OllamaClient:
                     body, fallback=f"Ollama returned HTTP {response.status_code}"
                 )
                 error_message = details.message
-                code = (
-                    "model_missing" if response.status_code == 404 else "ollama_error"
-                )
+                code = ollama_error_code(error_message, response.status_code)
                 raise ProviderConnectionError(
                     error_message,
                     kind=failure_kind(response.status_code, details.provider_code),
                     provider_message=error_message,
                     code=code,
-                    retryable=retryable_response(response.status_code),
+                    # Asked again, it reads the weights from the disk again and
+                    # runs out of the same memory.
+                    retryable=code != "model_out_of_memory"
+                    and retryable_response(response.status_code),
                     retry_after=retry_after_seconds(response.headers),
                 )
             stream_chars = 0
@@ -484,10 +528,8 @@ class OllamaClient:
                         "Ollama returned a non-object stream event"
                     )
                 if chunk.get("error"):
-                    raise ProviderConnectionError(
-                        provider_error_message(chunk, fallback="Ollama chat failed"),
-                        code="ollama_error",
-                    )
+                    said = provider_error_message(chunk, fallback="Ollama chat failed")
+                    raise ProviderConnectionError(said, code=ollama_error_code(said))
                 message = chunk.get("message")
                 if isinstance(message, dict):
                     thinking = message.get("thinking")
@@ -604,17 +646,13 @@ class OllamaClient:
                 ) as response:
                     if response.status_code >= 400:
                         body = await _bounded_response_json(response)
-                        code = (
-                            "model_missing"
-                            if response.status_code == 404
-                            else "ollama_error"
+                        said = provider_error_message(
+                            body,
+                            fallback=f"Ollama returned HTTP {response.status_code}",
                         )
                         raise ProviderConnectionError(
-                            provider_error_message(
-                                body,
-                                fallback=f"Ollama returned HTTP {response.status_code}",
-                            ),
-                            code=code,
+                            said,
+                            code=ollama_error_code(said, response.status_code),
                             kind=failure_kind(response.status_code),
                             retryable=retryable_response(response.status_code),
                             retry_after=retry_after_seconds(response.headers),
@@ -731,4 +769,4 @@ def _error_result(message: str, *, code: str = "provider_error") -> StreamDone:
     )
 
 
-__all__ = ["OllamaClient"]
+__all__ = ["OllamaClient", "ollama_error_code"]

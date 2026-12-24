@@ -18,7 +18,7 @@ showing a literal tag.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 Segment = tuple[Literal["reasoning", "content"], str]
 
@@ -115,4 +115,76 @@ class ReasoningSplitter:
         return [("reasoning", emit)] if emit else []
 
 
-__all__ = ["ReasoningSplitter", "Segment"]
+#: Where a ``reasoning_details`` entry keeps its readable text, by type. A
+#: ``reasoning.encrypted`` entry has none: its ``data`` is sealed.
+_DETAIL_TEXT = {"reasoning.text": "text", "reasoning.summary": "summary"}
+
+
+def detail_text(detail: dict[str, Any]) -> str:
+    """The words in one ``reasoning_details`` entry; "" for a sealed one."""
+
+    value = detail.get(_DETAIL_TEXT.get(str(detail.get("type")), ""))
+    return value if isinstance(value, str) else ""
+
+
+class ReasoningDetails:
+    """The ``reasoning_details`` of one reply, put together from its stream.
+
+    OpenRouter sends a thought as many small fragments of one entry, a word or
+    two each, and expects the whole entry back in the next tool round. Kept
+    apart, a few hundred of them outgrew the reply's limit and the context
+    window on their JSON alone. So consecutive fragments of one type and index
+    become one entry: their text joined, and the signature, id and format from
+    whichever fragment carried them (Anthropic's signature comes last, with no
+    text). A sealed entry is never joined, and an entry that came whole is
+    returned exactly as it was sent.
+    """
+
+    def __init__(self) -> None:
+        self._entries: list[dict[str, Any]] = []
+        #: The text fragments of each entry, joined once at the end.
+        self._parts: list[list[str]] = []
+        #: Characters of readable text so far, which the reply's limit counts.
+        self.chars = 0
+
+    def add(self, detail: dict[str, Any]) -> str:
+        """Take the next fragment; returns the readable text in it."""
+
+        text = detail_text(detail)
+        self.chars += len(text)
+        if self._continues(detail):
+            entry = self._entries[-1]
+            for key, value in detail.items():
+                if entry.get(key) in (None, "unknown"):
+                    entry[key] = value
+            self._parts[-1].append(text)
+        else:
+            self._entries.append(dict(detail))
+            self._parts.append([text])
+        return text
+
+    def _continues(self, detail: dict[str, Any]) -> bool:
+        """Whether this is more of the last entry, not one of its own."""
+
+        if not self._entries or detail.get("type") not in _DETAIL_TEXT:
+            return False
+        last = self._entries[-1]
+        if any(last.get(key) != detail.get(key) for key in ("type", "index")):
+            return False
+        if last.get("signature") and len(self._parts[-1]) > 1 and detail_text(detail):
+            # A signature after the text seals it: more text is a new thought,
+            # and joined to this one it would make the signature wrong.
+            return False
+        return all(
+            not detail.get(key) or last.get(key) in (None, detail[key])
+            for key in ("id", "signature")
+        )
+
+    def finish(self) -> list[dict[str, Any]]:
+        for entry, parts in zip(self._entries, self._parts, strict=True):
+            if len(parts) > 1:
+                entry[_DETAIL_TEXT[entry["type"]]] = "".join(parts)
+        return self._entries
+
+
+__all__ = ["ReasoningDetails", "ReasoningSplitter", "Segment", "detail_text"]

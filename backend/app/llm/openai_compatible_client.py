@@ -44,9 +44,9 @@ from .http_utils import (
     to_openai_tools,
     token_count,
 )
-from .model_controls import prepare_request
+from .model_controls import prepare_request, thinking_for
 from .model_metadata import reasoning_metadata, token_limit
-from .reasoning import ReasoningSplitter
+from .reasoning import ReasoningDetails, ReasoningSplitter
 from .retry import (
     RetryPolicy,
     failure_kind,
@@ -115,6 +115,17 @@ class OpenAICompatibleClient:
         if self._owns_client:
             await self._client.aclose()
 
+    def bounded_thinking(
+        self, chosen: ReasoningOptions | None
+    ) -> tuple[ReasoningOptions | None, int]:
+        """The reasoning for a call with a small limit, and tokens to add to it."""
+
+        choice = chosen or self._reasoning
+        # Options that name neither an effort nor a budget are sent as nothing.
+        return thinking_for(
+            self._capabilities, None if choice == ReasoningOptions() else choice
+        )
+
     async def list_models(self) -> list[ModelInfo]:
         try:
             async with asyncio.timeout(self._total_timeout):
@@ -174,7 +185,9 @@ class OpenAICompatibleClient:
                 }
             ],
             temperature=0.0,
-            max_tokens=8,
+            # OpenAI's models refuse a request for fewer than 16 tokens, and a
+            # failed check keeps a working model from being used at all.
+            max_tokens=32,
             reasoning=ReasoningOptions(),
         )
         if self._supports_tools is False:
@@ -275,10 +288,9 @@ class OpenAICompatibleClient:
 
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
-        reasoning_details: list[dict[str, Any]] = []
+        reasoning_details = ReasoningDetails()
         content_chars = 0
         reasoning_chars = 0
-        reasoning_detail_chars = 0
         splitter = ReasoningSplitter()
         content_limit = _content_limit(request.max_tokens or self._default_max_tokens)
         tool_calls = ToolCallAccumulator(id_prefix="openai_call")
@@ -287,6 +299,8 @@ class OpenAICompatibleClient:
         saw_terminal = False
         # The answer ran into max_tokens: the loop continues it (B-124).
         truncated = False
+        # The provider's content filter ended the answer.
+        filtered = False
         async with self._client.stream(
             "POST",
             self._url("/chat/completions"),
@@ -381,30 +395,17 @@ class OpenAICompatibleClient:
                             for detail in raw_details:
                                 if not isinstance(detail, dict):
                                     continue
-                                detail_size = len(
-                                    json.dumps(
-                                        detail,
-                                        ensure_ascii=False,
-                                        separators=(",", ":"),
-                                    )
+                                # Signed and sealed entries are kept for the
+                                # next tool round; only readable text is shown.
+                                detail_text += reasoning_details.add(detail)
+                            # The text alone: the JSON around each fragment is
+                            # not the model's output, and the stream's own size
+                            # limit already bounds what is sealed.
+                            if reasoning_details.chars > content_limit:
+                                raise ProviderProtocolError(
+                                    "provider reasoning details exceeded the "
+                                    "configured completion limit"
                                 )
-                                reasoning_detail_chars += detail_size
-                                if reasoning_detail_chars > content_limit:
-                                    raise ProviderProtocolError(
-                                        "provider reasoning details exceeded the "
-                                        "configured completion limit"
-                                    )
-                                # Retain signed/encrypted entries for the next
-                                # tool round, but only render human-readable
-                                # text or summary entries in the chat.
-                                reasoning_details.append(dict(detail))
-                                if detail.get("type") in {
-                                    "reasoning.text",
-                                    "reasoning.summary",
-                                }:
-                                    value = detail.get("text") or detail.get("summary")
-                                    if value:
-                                        detail_text += str(value)
                         if raw_reasoning:
                             thought = str(raw_reasoning)
                             reasoning_chars += len(thought)
@@ -424,7 +425,9 @@ class OpenAICompatibleClient:
                                 )
                             reasoning_parts.append(detail_text)
                             yield StreamReasoningDelta(delta=detail_text)
-                        text = delta.get("content")
+                        # A refusal is the model's answer: it arrives in a
+                        # field of its own, with the content empty.
+                        text = delta.get("content") or delta.get("refusal")
                         if text:
                             # A raw endpoint has nowhere to put reasoning but the
                             # content stream, so split a leading <think> block
@@ -455,6 +458,7 @@ class OpenAICompatibleClient:
                     if choice.get("finish_reason") is not None:
                         saw_terminal = True
                         truncated = choice.get("finish_reason") == "length"
+                        filtered = choice.get("finish_reason") == "content_filter"
 
         for kind, part in splitter.finish():
             if kind == "reasoning":
@@ -482,6 +486,15 @@ class OpenAICompatibleClient:
             )
 
         calls = tool_calls.finish()
+        if filtered and not calls and not "".join(content_parts).strip():
+            # Told as an empty answer, it was asked again and then blamed on
+            # Think and the output limit, which have nothing to do with it.
+            raise ProviderConnectionError(
+                f"'{self._model}' refused to answer this: the provider's content "
+                "filter stopped it. Rephrase the message, or choose another model.",
+                kind="invalid_request",
+                code="provider_refused",
+            )
         yield StreamDone(
             result=CompletionResult(
                 message=ChatMessage(
@@ -489,7 +502,7 @@ class OpenAICompatibleClient:
                     content="".join(content_parts) or None,
                     tool_calls=calls,
                     provider_reasoning="".join(reasoning_parts) or None,
-                    provider_reasoning_details=reasoning_details,
+                    provider_reasoning_details=reasoning_details.finish(),
                 ),
                 stop_reason=(
                     "tool_calls" if calls else "max_tokens" if truncated else "end_turn"

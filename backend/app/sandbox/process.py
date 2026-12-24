@@ -113,10 +113,15 @@ def command_environment() -> dict[str, str]:
     pager and credential prompts would wait the same way. ``PYTHONIOENCODING``
     stops Python writing cp1252 on a Windows pipe, where a test printing a check
     mark raises for a reason that has nothing to do with what is being tested.
+    Nor what the desktop app sets for Flow alone: with its ``DATA_DIR``, Flow's own
+    tests, run in Flow, would use the user's real database.
     """
 
     env = scrubbed_environment()
     env.pop("FORCE_COLOR", None)
+    if env.pop("FLOW_INSTALLED", None):
+        for name in ("DATA_DIR", "FRONTEND_DIR", "FLOW_DESKTOP_LOG_PATH"):
+            env.pop(name, None)
     return {
         **env,
         "CI": "1",

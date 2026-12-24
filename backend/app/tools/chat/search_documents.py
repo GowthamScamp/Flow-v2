@@ -50,8 +50,8 @@ class SearchDocumentsTool(Tool):
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.library is None:
             return ToolResult.failure(
-                "no document library is available for this run. Semantic memory "
-                "is switched off in Settings > Vector memory."
+                "no document library is available for this run. Memory is "
+                "switched off in Settings > Memory."
             )
         query = str(args.get("query") or "").strip()
         if not query:

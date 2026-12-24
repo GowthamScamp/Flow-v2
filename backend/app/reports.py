@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from .text_safety import well_formed
+
 if TYPE_CHECKING:
     from docx.document import Document as DocxDocument
 
@@ -56,7 +58,8 @@ def _cells(line: str) -> list[str]:
 
 
 def _printable(text: str) -> str:
-    return _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    text = well_formed(text).replace("\r\n", "\n").replace("\r", "\n")
+    return _CONTROL.sub("", text)
 
 
 def parse_blocks(markdown: str) -> list[Block]:
@@ -450,8 +453,11 @@ _SHAPING_NOTE = (
 _CODE_COLUMNS = 94
 
 
-def render_pdf(title: str, markdown: str) -> bytes:
-    """Render a paginated PDF report with safe built-in fonts."""
+def render_pdf(
+    title: str, markdown: str, *, footer: str = "Flow research report"
+) -> bytes:
+    """Render a paginated PDF with safe built-in fonts. ``footer`` stands before the
+    number on every page."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -565,6 +571,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
             story.append(XPreformatted(_pdf_text(wrapped), code_style))
         elif block.kind == "table":
             columns = max(len(row) for row in block.rows)
+            side = min(6, width / columns / 4)
             data = [
                 [Paragraph(_inline_pdf(value), cell) for value in row]
                 for row in block.rows
@@ -585,21 +592,23 @@ def render_pdf(title: str, markdown: str) -> bytes:
                         ("VALIGN", (0, 0), (-1, -1), "TOP"),
                         ("TOPPADDING", (0, 0), (-1, -1), 3),
                         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                        # The usual 6 points leave no room at all in the cells
+                        # of a table with some forty columns.
+                        ("LEFTPADDING", (0, 0), (-1, -1), side),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), side),
                     ]
                 )
             )
             story.extend([table, Spacer(1, 3 * mm)])
 
-    def footer(canvas: Canvas, doc: BaseDocTemplate) -> None:
+    def number_page(canvas: Canvas, doc: BaseDocTemplate) -> None:
         canvas.saveState()
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.HexColor("#777980"))
-        canvas.drawCentredString(
-            A4[0] / 2, 9 * mm, f"Flow research report - {doc.page}"
-        )
+        canvas.drawCentredString(A4[0] / 2, 9 * mm, f"{footer} - {doc.page}")
         canvas.restoreState()
 
-    document.build(story, onFirstPage=footer, onLaterPages=footer)
+    document.build(story, onFirstPage=number_page, onLaterPages=number_page)
     return output.getvalue()
 
 

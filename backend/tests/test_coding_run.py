@@ -154,7 +154,9 @@ async def test_checks_that_may_not_run_say_why(tmp_path: Path) -> None:
     await _events(run, "Write the note.")
 
     assert [item["status"] for item in reports] == ["skipped"]
-    assert "execution is off" in reports[0]["reason"]
+    # The switch by the name and in the place the window has it.
+    assert "Commands are off" in reports[0]["reason"]
+    assert "Permissions & sandbox → “Where commands run”" in reports[0]["reason"]
 
 
 async def test_the_bare_loop_runs_a_repeated_call_the_harness_refuses(

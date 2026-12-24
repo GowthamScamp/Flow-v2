@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 
+from app import config as config_module
+from app.memory.db import SessionStore
 from app.memory.vector import Recollection, VectorStoreUnavailable
 from app.rag.service import LibraryHit
 from app.tools.base import ToolContext
@@ -172,6 +174,50 @@ def test_recall_memory_can_reach_across_conversations_when_asked():
     _run(RecallMemoryTool(), {"query": "x", "scope": "all"}, ctx)
 
     assert memory.calls[0]["session_id"] is None
+
+
+def test_recall_memory_leaves_out_what_was_said_in_a_deleted_task(
+    tmp_path, monkeypatch
+):
+    """Its memories go a while after it does, and were quoted in the meantime."""
+
+    config = config_module.config.model_copy(update={"data_dir": tmp_path})
+    monkeypatch.setattr(config_module, "config", config)
+    store = SessionStore(config.db_path)
+
+    async def seed() -> tuple[str, str, str]:
+        kept, hidden, gone = [
+            await store.create_session("chat", title=name) for name in "abc"
+        ]
+        await store.soft_delete(hidden)
+        await store.delete(gone)
+        return kept, hidden, gone
+
+    kept, hidden, gone = asyncio.run(seed())
+    memory = _FakeMemory(
+        [
+            Recollection(text=f"said in {name}", metadata=metadata, distance=0.2)
+            for name, metadata in (
+                ("hidden", {"session_id": hidden}),
+                ("gone", {"session_id": gone}),
+                ("nowhere", {}),
+                ("kept", {"session_id": kept}),
+                ("kept too", {"session_id": kept}),
+            )
+        ]
+    )
+    ctx = ToolContext(recall_memory=memory, session_id="s1")
+
+    result = _run(RecallMemoryTool(), {"query": "x", "scope": "all", "limit": 1}, ctx)
+
+    assert "said in kept" in result.output
+    assert "too" not in result.output
+    for name in ("hidden", "gone", "nowhere"):
+        assert name not in result.output
+
+    asyncio.run(store.delete(kept))
+    result = _run(RecallMemoryTool(), {"query": "x", "scope": "all"}, ctx)
+    assert result.ok and "Nothing in any conversation" in result.output
 
 
 def test_recall_memory_never_returns_library_documents():

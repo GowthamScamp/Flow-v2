@@ -16,7 +16,8 @@ ten idle minutes.
   link, a redirect, a frame) and lets it go on only to a public http or https
   address (urls.py).
 - **Downloads are refused** unless the tool names a folder the user granted;
-  then they go there and nowhere else.
+  then they go there and nowhere else, and never over a file that is there
+  (downloads.py).
 - **Dialogs** a page shows are dismissed and noted.
 - **Refs** (``e12``) belong to one page of one task and are never given out
   twice. An act names one from a look since the page last navigated; the
@@ -42,6 +43,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import downloads
 from .cdp import DEFAULT_TIMEOUT_S, CdpClient
 from .errors import (
     BlockedUrlError,
@@ -71,7 +73,7 @@ from .snapshot import (
     ref_for,
     secret_label,
 )
-from .urls import Resolver, check_url, resolve_host
+from .urls import Resolver, check_url, host_of, resolve_host
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +100,8 @@ _NO_PAGE = "No page is open in Flow's browser. Open one with browser_open."
 ACTIVATION_S = 5.0
 #: How soon a new tab follows the page's asking for it.
 ASKED_FOR_S = 2.0
+#: How long closing waits for a finished download to reach the user's folder.
+SAVE_TIMEOUT_S = 10.0
 #: The most notes kept between looks.
 MAX_NOTES = 10
 #: Who the approval cards say acts.
@@ -428,7 +432,10 @@ class EdgeBrowser:
         self._downloads_to: str | None = None
         #: The tab ``_downloads_to`` was granted for: no other may use it.
         self._downloads_for: _Tab | None = None
-        self._downloading: dict[str, tuple[_Tab, str]] = {}
+        #: Each download under way: its tab, its folder and the page's name for it.
+        self._downloading: dict[str, tuple[_Tab, str, str]] = {}
+        #: Finished downloads on their way to the user's folder.
+        self._saving: set[asyncio.Task[None]] = set()
         self._offs: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -497,9 +504,10 @@ class EdgeBrowser:
             )
             loaded = client.expect("Page.loadEventFired", session_id=tab.session)
             tab.acted_at = float("inf")
+            tab.download_began = False
             try:
                 message = await self._do(client, tab, ref, action, text)
-                await self._settle(started, loaded)
+                await self._settle(tab, started, loaded)
             finally:
                 tab.acted_at = asyncio.get_running_loop().time()
                 started.cancel()
@@ -530,7 +538,7 @@ class EdgeBrowser:
     async def aclose(self) -> None:
         self.stop()
         self._cancel_idle()
-        for task in list(self._tasks):
+        for task in self._tasks - self._saving:
             task.cancel()
         await self._shutdown()
 
@@ -564,6 +572,7 @@ class EdgeBrowser:
                 await self._shutdown()
                 if not start:
                     raise BrowserClosedError(_NO_PAGE)
+                await asyncio.to_thread(downloads.clear, self._staging())
                 process = await self._start()
                 self._process = process
                 try:
@@ -681,6 +690,9 @@ class EdgeBrowser:
             except Exception:
                 logger.warning("Flow's browser did not close cleanly", exc_info=True)
                 process.kill()
+            if self._saving:
+                await asyncio.wait(self._saving, timeout=SAVE_TIMEOUT_S)
+            await asyncio.to_thread(downloads.clear, self._staging())
         if client is not None:
             await client.close()
 
@@ -721,7 +733,7 @@ class EdgeBrowser:
                 logger.info("Flow's browser closes after %g s idle", self._idle_close_s)
                 await self._shutdown()
 
-    def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
+    def _spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.get_running_loop().create_task(work)
         self._tasks.add(task)
 
@@ -734,6 +746,7 @@ class EdgeBrowser:
                 )
 
         task.add_done_callback(done)
+        return task
 
     # -- Events ----------------------------------------------------------------
 
@@ -806,7 +819,8 @@ class EdgeBrowser:
             if tab is not None:
                 tab.download_began = True
             if folder is not None and tab is not None and tab is self._downloads_for:
-                self._downloading[guid] = (tab, folder)
+                suggested = str(params.get("suggestedFilename") or "")
+                self._downloading[guid] = (tab, folder, suggested)
                 tab.note(f"Downloading {name} to {folder}.")
                 return
             if folder is not None and guid:
@@ -823,9 +837,14 @@ class EdgeBrowser:
             state = params.get("state")
             if state not in ("completed", "canceled"):
                 return
-            known = self._downloading.pop(str(params.get("guid") or ""), None)
+            guid = str(params.get("guid") or "")
+            known = self._downloading.pop(guid, None)
             if known is not None and state == "completed":
-                known[0].note(f"A download finished in {known[1]}.")
+                task = self._spawn(self._save_download(guid, *known))
+                self._saving.add(task)
+                task.add_done_callback(self._saving.discard)
+            elif guid:
+                self._spawn(self._drop_download(guid))
 
         self._offs += [
             client.on("Target.targetCreated", created),
@@ -884,6 +903,33 @@ class EdgeBrowser:
         with contextlib.suppress(BrowserError):
             await client.send("Browser.cancelDownload", {"guid": guid})
 
+    def _staging(self) -> Path:
+        """Flow's own folder for downloads under way, beside the profile."""
+
+        from .launcher import default_profile_dir
+
+        return (self._profile_dir or default_profile_dir()).parent / "downloads"
+
+    async def _save_download(
+        self, guid: str, tab: _Tab, folder: str, suggested: str
+    ) -> None:
+        file = downloads.staged(self._staging(), guid)
+        try:
+            saved = await asyncio.to_thread(downloads.move_in, file, folder, suggested)
+        except OSError as exc:
+            logger.warning("Flow's browser: a download was not saved: %s", exc)
+            tab.note(
+                f"A download finished, but it could not be saved in {folder}. The "
+                "disk may be full, or the folder may not allow it."
+            )
+        else:
+            tab.note(f"A download finished: {saved.name} in {folder}.")
+
+    async def _drop_download(self, guid: str) -> None:
+        file = downloads.staged(self._staging(), guid)
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(file.unlink, missing_ok=True)
+
     async def _close_target(self, client: CdpClient, target: str) -> None:
         with contextlib.suppress(BrowserError):
             await client.send("Target.closeTarget", {"targetId": target})
@@ -920,7 +966,8 @@ class EdgeBrowser:
         except NavigationError:
             # A name that does not resolve fails in the browser as well: let it
             # report that itself.
-            logger.debug("Flow's browser could not resolve %s", url[:200])
+            # The host alone: an address carries what was searched for.
+            logger.debug("Flow's browser could not resolve %s", host_of(url))
         with contextlib.suppress(BrowserError):
             await client.send(
                 "Fetch.continueRequest", {"requestId": request_id}, session_id=session
@@ -931,7 +978,7 @@ class EdgeBrowser:
     async def _set_downloads(
         self, client: CdpClient, tab: _Tab | None, folder: str | None
     ) -> None:
-        """Refuse downloads, or send ``tab``'s to ``folder`` (a granted folder).
+        """Refuse downloads, or take ``tab``'s, for ``folder`` (a granted folder).
 
         The browser has one such setting for every tab, so whose it is is kept
         beside it, and another tab's download is cancelled as it begins.
@@ -943,9 +990,14 @@ class EdgeBrowser:
             return
         params: dict[str, Any] = {"behavior": "deny", "eventsEnabled": True}
         if folder is not None:
+            from ..file_security import ensure_private_directory
+
+            staging = await asyncio.to_thread(ensure_private_directory, self._staging())
+            # Under a name of its own: given the folder itself, the browser would
+            # replace a file of the same name there.
             params = {
-                "behavior": "allow",
-                "downloadPath": folder,
+                "behavior": "allowAndName",
+                "downloadPath": str(staging),
                 "eventsEnabled": True,
             }
         await client.send("Browser.setDownloadBehavior", params)
@@ -1454,10 +1506,14 @@ class EdgeBrowser:
 
     async def _settle(
         self,
+        tab: _Tab,
         started: asyncio.Future[dict[str, Any]],
         loaded: asyncio.Future[dict[str, Any]],
     ) -> None:
-        """Wait briefly for a page load the action started, then for its end."""
+        """Wait briefly for a page load the action started, then for its end.
+
+        An address that is a file starts a load that never ends: the page stays.
+        """
 
         try:
             async with asyncio.timeout(self._settle_s):
@@ -1466,7 +1522,10 @@ class EdgeBrowser:
             return
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(self._nav_timeout):
-                await loaded
+                while not loaded.done() and not tab.download_began:
+                    await asyncio.wait({loaded}, timeout=self._settle_s / 4)
+        if loaded.done():
+            loaded.result()
 
 
 __all__ = [

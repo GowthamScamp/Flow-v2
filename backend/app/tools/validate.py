@@ -48,7 +48,7 @@ def _type_of(v: Any) -> str:
 
 
 def _validate_node(
-    schema: dict[str, Any],
+    schema: Any,
     value: Any,
     path: str,
     errors: list[ValidationError],
@@ -60,12 +60,17 @@ def _validate_node(
     if depth > 20:
         errors.append(ValidationError(path, "maximum nesting depth is 20"))
         return
+    if not isinstance(schema, dict):
+        # A schema may be a plain yes or no: ``true`` takes anything.
+        if schema is False:
+            errors.append(ValidationError(path, "nothing is allowed here"))
+        return
 
     branches = schema.get("anyOf")
     if isinstance(branches, list) and branches:
         matched = False
         for branch in branches[:20]:
-            if not isinstance(branch, dict):
+            if not isinstance(branch, (dict, bool)):
                 continue
             branch_errors: list[ValidationError] = []
             _validate_node(branch, value, path, branch_errors, depth=depth + 1)
@@ -148,14 +153,16 @@ def _validate_node(
         _check_length(schema, value, path, errors)
         pattern = schema.get("pattern")
         if isinstance(pattern, str):
+            # Anywhere in the text, as JSON Schema has it: a pattern for the
+            # whole value says so with ^ and $. One written for JavaScript that
+            # Python cannot read is left to the server to check.
             try:
-                if re.fullmatch(pattern, value) is None:
-                    errors.append(
-                        ValidationError(path, "value does not match required pattern")
-                    )
+                matches = re.search(pattern, value) is not None
             except re.error:
+                matches = True
+            if not matches:
                 errors.append(
-                    ValidationError(path, "schema contains an invalid pattern")
+                    ValidationError(path, "value does not match required pattern")
                 )
         return
 

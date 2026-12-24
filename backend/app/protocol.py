@@ -18,6 +18,7 @@ from typing import Any
 from .agent.events import AgentEvent
 from .agent.serialize import usage_to_dict
 from .errors import error_fields
+from .text_safety import well_formed_json
 
 PROTOCOL_VERSION = "1.0"
 PROTOCOL_VERSION_V2 = "2.0"
@@ -48,7 +49,8 @@ class RunIdentity:
             "turn_id": self.turn_id,
             "sequence": self.sequence,
             "timestamp": time.time(),
-            "payload": payload,
+            # A frame that cannot be encoded ends the run that sends it.
+            "payload": well_formed_json(payload),
         }
 
 

@@ -17,6 +17,7 @@ from typing import Any
 
 from .agent.content import content_text
 from .agent.events import ChatMessage
+from .agent.verify import is_feedback
 from .attachments import attachment_wire, display_text, references_in
 from .harness.core import RAN_HINT
 from .memory.catalog import AttachmentRow
@@ -90,10 +91,24 @@ def message_wire(
     return wire
 
 
+def _typed_by_user(message: ChatMessage) -> bool:
+    """A prompt or something typed mid-run: what Edit and Rewind can go back to.
+
+    The checks' output goes to the model as a user message too. Taken for the
+    prompt, an edit started after it and left the original request in place.
+    """
+
+    return message.role == "user" and not (
+        isinstance(message.content, str) and is_feedback(message.content)
+    )
+
+
 def last_prompt_wire(path: list[PathEntry]) -> dict[str, Any] | None:
     """Where the newest prompt landed in the tree, for ``turn_persisted``."""
 
-    entry = next((item for item in reversed(path) if item.message.role == "user"), None)
+    entry = next(
+        (item for item in reversed(path) if _typed_by_user(item.message)), None
+    )
     if entry is None:
         return None
     payload: dict[str, Any] = {"user_seq": entry.seq}
@@ -123,5 +138,5 @@ def path_wire(
             run_id=entry.run_id,
         )
         for entry in path
-        if entry.message.role != "system"
+        if entry.message.role in ("assistant", "tool") or _typed_by_user(entry.message)
     ]

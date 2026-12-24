@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.connectors import CONNECTORS, builtin_servers, status
-from app.connectors.oauth import TokenVault
+from app.connectors.oauth import MICROSOFT, TokenVault
 from app.mcp.catalog import acts_outward
 from app.settings.secrets import MemorySecretStore
 from tests.connectors.fakes import CLIENT_ID, Keeper, Service, reply, tokens
@@ -49,7 +49,10 @@ def test_status_says_how_to_set_up_an_app_id_when_there_is_none() -> None:
     assert state.state == "needs_setup"
     assert state.message.startswith("Teams needs setup: Flow has no Microsoft app id")
     assert "App registrations" in state.message
-    assert "http://127.0.0.1/callback" in state.message
+    assert "personal Microsoft accounts" in state.message
+    # The address registered is the one Flow sends, but for the port.
+    assert "with the redirect URI http://localhost, and" in state.message
+    assert (MICROSOFT.redirect_host, MICROSOFT.redirect_path) == ("localhost", "")
     assert "FLOW_MS_CLIENT_ID" in state.message
 
 

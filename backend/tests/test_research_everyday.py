@@ -10,7 +10,7 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
@@ -27,9 +27,9 @@ from app.llm.base import (
     StreamEvent,
     StreamTextDelta,
 )
-from app.research.clock import RunClock
+from app.research.clock import RunClock, bounded
 from app.research.engine import Engine
-from app.research.evidence import floor_evidence, split_sentences
+from app.research.evidence import Evidence, floor_evidence, split_sentences
 from app.research.gate import Candidate, gate
 from app.research.pipeline import ResearchPipeline, UserFile
 from app.research.presets import PRESETS
@@ -207,6 +207,48 @@ def test_an_unconfirmed_sentence_is_marked_itself_not_its_paragraph():
     assert mark(draft, [], " (?)") == draft
 
 
+TOWER = [
+    Evidence(1, 1, "https://a.org", "A", "c", "The tower is 330 metres tall."),
+    Evidence(2, 2, "https://b.org", "B", "c", "It was built in 1889."),
+]
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "- The tower is 330 metres tall. [E1]\n- It was built in 1889. [E2]\n",
+        "The tower is 330 metres tall. [E1] It was built in 1889. [E2]",
+        "The tower is 330 metres tall.[E1] It was built in 1889.[E2]",
+        '"The tower is 330 metres tall." [E1] **It was built in 1889.** [E2]',
+        "The tower is 330 metres tall [E1]. It was built in 1889 [E2].",
+        "The tower is 330 metres tall [E1]. [E2] It was built in 1889.",
+        # Tags first, on every line or before every sentence, stay where they are.
+        "- [E1] The tower is 330 metres tall.\n- [E2] It was built in 1889.\n",
+        "[E1] The tower is 330 metres tall. [E2] It was built in 1889.",
+    ],
+)
+def test_a_citation_counts_for_its_own_sentence_wherever_it_is_written(draft):
+    found = check(draft, TOWER)
+
+    assert (found.sentences, found.cited, found.matched) == (2, 2, 2)
+    assert not found.unmatched_numbers
+
+
+def test_a_tag_that_begins_the_next_sentence_is_not_the_last_ones():
+    found = check("The tower is very tall indeed. [E2] gives 1889 for it.", TOWER)
+
+    assert (found.sentences, found.cited, found.matched) == (2, 1, 1)
+
+
+def test_an_unconfirmed_sentence_is_marked_after_its_late_citation():
+    draft = "The tower is 330 metres tall. [E1] It was built in 1889. [E2]\nEnd."
+    [(_, _), (second, _)] = check(draft, TOWER).risky
+
+    assert mark(draft, [second], " (?)") == (
+        "The tower is 330 metres tall [E1]. It was built in 1889 [E2]. (?)\nEnd."
+    )
+
+
 def test_the_source_list_is_not_a_claim_about_each_source():
     report = (
         "Found in 1963 [1].\n\n## Sources\n\n[1] Kerr — a.org. <https://a.org/>\n\n"
@@ -380,6 +422,220 @@ async def test_stop_keeps_the_part_of_the_answer_already_written():
     assert text.startswith("The Kerr metric was found in 1963 [1].")
     assert "## Sources" in text and "[1] " in text
     assert text.endswith("*Research stopped here, before the answer was finished.*")
+
+
+async def test_a_stopped_plain_reply_keeps_its_words_and_speaks_of_no_research():
+    # It used to read "Research stopped ... 0 evidence notes" when reopened.
+    cancel = CancelToken()
+    pipeline, loop, _ = _pipeline(RoleModel(route="chat"), FakeSearch(), _standard())
+
+    async def half(system, prompt, *, on_text=None, **_):
+        if on_text is None:
+            return '{"mode": "chat"}'
+        on_text("Hello, I can ")
+        cancel.cancel()
+        await asyncio.sleep(30)
+        return ""
+
+    pipeline._ask = half
+    events = [event async for event in pipeline.run_turn("hi", cancel=cancel)]
+
+    assert events[-1].type == "turn_end" and events[-1].stopped
+    kept = loop.history[-1]
+    assert content_text(kept.content) == "Hello, I can"
+    assert kept.incomplete and kept.error_code == "run_cancelled"
+
+
+class SlowWeb(FakeSearch):
+    """Ten seconds a search or a page read; says what is still running."""
+
+    def __init__(self, slow: str) -> None:
+        super().__init__()
+        self.slow = slow
+        self.running = 0
+        self.busy = asyncio.Event()
+
+    async def _wait(self) -> None:
+        self.running += 1
+        self.busy.set()
+        try:
+            await asyncio.sleep(10)
+        finally:
+            self.running -= 1
+
+    async def search(self, query, *, max_results=5, filters=None):
+        if self.slow == "search" or (self.slow == "early" and query == QUESTION):
+            await self._wait()
+        return await super().search(query, max_results=max_results, filters=filters)
+
+    async def extract(
+        self, urls, *, query=None, chunks_per_source=3, timeout_seconds=10.0
+    ):
+        if self.slow == "extract":
+            await self._wait()
+        return await super().extract(urls, query=query)
+
+
+@pytest.mark.parametrize("mode", ["standard", "deep"])
+@pytest.mark.parametrize("slow", ["early", "search", "extract"])
+async def test_stop_ends_a_search_or_a_page_read_at_once(mode: str, slow: str):
+    cancel = CancelToken()
+    web = SlowWeb(slow)
+    pipeline, loop, _ = _pipeline(RoleModel(), web, PRESETS[mode])
+    before = asyncio.all_tasks()
+    run = asyncio.ensure_future(_run(pipeline, cancel))
+    await asyncio.wait_for(web.busy.wait(), 5)
+    await asyncio.sleep(0.05)
+
+    stopped = time.monotonic()
+    cancel.cancel()
+    events = await asyncio.wait_for(run, 5)
+
+    assert time.monotonic() - stopped < 1.0
+    assert events[-1].type == "turn_end" and events[-1].stopped
+    assert web.running == 0, "no request goes on without the run"
+    assert asyncio.all_tasks() == before
+    assert loop.history[-1].error_code == "run_cancelled"
+
+
+async def test_a_page_read_whose_time_is_already_up_is_ended_too():
+    ended = asyncio.Event()
+
+    async def read() -> str:
+        try:
+            await asyncio.sleep(10)
+        finally:
+            ended.set()
+        return "late"
+
+    task = asyncio.ensure_future(read())
+    await asyncio.sleep(0)
+
+    assert await bounded(task, 0.0) is None
+    await asyncio.wait_for(ended.wait(), 1)
+
+
+# -- what the user types while it runs ---------------------------------------------
+
+
+class Listening(RoleModel):
+    """Keeps every prompt; runs ``during`` when a stage's call comes in."""
+
+    def __init__(self, stage: str, during: Callable[[], None]) -> None:
+        super().__init__()
+        self.stage, self.during = stage, during
+        self.prompts: list[tuple[str, str]] = []
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        system = content_text(request.messages[0].content)
+        self.prompts.append((system, content_text(request.messages[-1].content)))
+        if self.stage in system:
+            self.during()
+        async for event in super().stream(request):
+            yield event
+
+
+@pytest.mark.parametrize(
+    ("mode", "stage", "taken"),
+    [
+        ("standard", "extract evidence", True),
+        ("standard", "write a research answer", False),
+        ("deep", "plan deep research", True),
+        ("deep", "review research coverage", True),
+        ("deep", "outline a research report", False),
+    ],
+)
+async def test_a_message_is_taken_until_the_writing_starts(mode, stage, taken):
+    answers: list[bool] = []
+    model = Listening(stage, lambda: answers.append(pipeline.steer("focus on Texas")))
+    pipeline, _, _ = _pipeline(
+        model,
+        FakeSearch(),
+        _scaled(PRESETS[mode], 0.05),
+        style="detailed" if mode == "deep" else "chat",
+    )
+    assert not pipeline.steer("too early"), "no run is going yet"
+
+    events = await _run(pipeline)
+
+    assert answers and answers[0] is taken
+    written = [
+        prompt
+        for system, prompt in model.prompts
+        if "write a research answer" in system
+    ]
+    # Taken means used: whoever writes reads it, each section of a report too.
+    assert written and all(("focus on Texas" in prompt) is taken for prompt in written)
+    assert bool(_updates(events, "steer")) is taken
+    assert not pipeline.steer("too late")
+
+
+async def test_a_message_during_a_plain_reply_is_not_taken():
+    answers: list[bool] = []
+    model = RoleModel(route="chat")
+    pipeline, _, _ = _pipeline(model, FakeSearch(), _standard())
+    async for event in pipeline.run_turn(QUESTION):
+        if event.type == "text_delta":
+            answers.append(pipeline.steer("and Texas?"))
+
+    assert answers == [False]
+
+
+# -- how the answer says what it rests on ------------------------------------------
+
+
+def _source(url: str, *, read: bool = True, **fields: Any) -> Candidate:
+    return Candidate(url, "T", "text", extracted="text" if read else "", **fields)
+
+
+@pytest.mark.parametrize(
+    ("sources", "sentence"),
+    [
+        ([_source("https://a.org/1")], "Based on 1 source, read in full."),
+        (
+            [_source("https://a.org/1", read=False)],
+            "Based on 1 source, seen only as an excerpt.",
+        ),
+        (
+            [_source("https://a.org/1"), _source("https://b.org/1")],
+            "Based on 2 sources from 2 sites, all read in full.",
+        ),
+        (
+            [
+                _source("https://a.org/1", read=False),
+                _source("https://a.org/2", read=False),
+            ],
+            "Based on 2 sources from one site, seen only as excerpts.",
+        ),
+        (
+            [
+                *(_source(f"https://{n}.org/1") for n in "abc"),
+                _source("https://a.org/2", read=False),
+                _source("https://d.org/2", read=False),
+            ],
+            "Based on 5 sources from 4 sites: 3 read in full, 2 only as excerpts.",
+        ),
+        (
+            [
+                _source("attachment:f1", read=False, origin="user"),
+                _source("https://a.org/1", read=False),
+            ],
+            "Based on 2 sources from one site: 1 read in full, 1 only as an excerpt.",
+        ),
+        (
+            [_source("attachment:f1", read=False, origin="user")],
+            "Based on 1 source, read in full.",
+        ),
+    ],
+)
+def test_the_confidence_sentence_reads_as_one(sources, sentence):
+    engine = Engine.__new__(Engine)
+    ledger = [
+        Evidence(number, number, item.url, "T", "c", "q")
+        for number, item in enumerate(sources, start=1)
+    ]
+
+    assert engine._confidence(ledger, sources) == f"**Confidence:** {sentence}"
 
 
 class OneSectionFails(RoleModel):

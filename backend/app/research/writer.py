@@ -222,6 +222,12 @@ class CitationStream:
 # -- checking (S5 / D9) ---------------------------------------------------------
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9*\[(])|\n+|" + OTHER_SENTENCE_ENDS)
+#: Tags written after a sentence's full stop, with what may close it.
+_TAGS_AFTER_STOP = re.compile(
+    r"([.!?])([\"'\u201d\u2019)*_]*)[ \t]*((?:" + _TAG_GROUP.pattern + r"[ \t]*)+)"
+)
+#: A line that puts its tags before what they are for: "- [E1] The tower ...".
+_TAGS_FIRST = re.compile(r"[ \t>*+#-]*(?:\d+[.)][ \t]+)?" + _TAG_GROUP.pattern)
 _TIME_SENSITIVE = re.compile(
     r"\b(currently|now|latest|today|recent(ly)?|this year|as of|so far|to date|"
     r"price|costs?|ranked?|record|population)\b",
@@ -269,10 +275,34 @@ def _plain(sentence: str) -> str:
     return _TAG_GROUP.sub("", sentence).strip()
 
 
+def _tags_inside(draft: str) -> str:
+    """``draft`` with a tag written after a full stop moved in front of it.
+
+    "It is 330 metres tall. [E1]" is a common way to cite, and split at the
+    full stop the sentence had no source and the next one had a wrong one.
+    """
+
+    def move(match: re.Match[str]) -> str:
+        after = match.string[match.end() :].lstrip(" \t")
+        cited = match.string[: match.start()].endswith("]")
+        if after[:1].islower() or (cited and after.strip()):
+            # "[E3] reports a fall": the tag is the next sentence's subject. Or
+            # this sentence has its source already, and the tag is not for it.
+            return match.group(0)
+        space = " " if after[:1] not in {"", "\r", "\n"} else ""
+        stop, closers, tags = match.group(1), match.group(2), match.group(3)
+        return f"{closers} {tags.strip()}{stop}{space}"
+
+    return "".join(
+        line if _TAGS_FIRST.match(line) else _TAGS_AFTER_STOP.sub(move, line)
+        for line in draft.splitlines(keepends=True)
+    )
+
+
 def check(draft: str, ledger: list[Evidence]) -> Check:
     by_id = {item.id: item for item in ledger}
     result = Check()
-    for raw in _SENTENCE.split(draft):
+    for raw in _SENTENCE.split(_tags_inside(draft)):
         sentence = raw.strip()
         if len(sentence) < 15 or sentence.startswith(("#", "|")):
             continue
@@ -318,6 +348,7 @@ def mark(draft: str, sentences: list[str], note: str) -> str:
     wanted = set(sentences)
     if not wanted:
         return draft
+    draft = _tags_inside(draft)
     out: list[str] = []
     start = 0
     for end in [*_SENTENCE.finditer(draft), None]:

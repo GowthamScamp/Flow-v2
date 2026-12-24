@@ -87,6 +87,9 @@ def test_wire_errors_preserve_the_provider_failure_code():
         ("run_budget_reached", "Maximum agent turns"),
         ("run_tools_failed", "Permissions & sandbox"),
         ("empty_response", "Maximum output tokens"),
+        ("model_out_of_memory", "choose a smaller model"),
+        # Not the advice about paths and permissions that other workspace_ codes get.
+        ("workspace_busy", "Wait for the work in this folder to finish"),
     ],
 )
 def test_the_runs_own_stops_keep_their_codes_on_the_wire(code, advice):

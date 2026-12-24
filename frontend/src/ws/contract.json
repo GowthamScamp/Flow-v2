@@ -422,5 +422,855 @@
         "siblings": [0, 9]
       }
     }
+  },
+  {
+    "type": "ready",
+    "payload": {
+      "mode": "chat",
+      "demo": false,
+      "session_id": "id-1",
+      "history": [],
+      "context_summary": null,
+      "usage_totals": null,
+      "adapters": {
+        "llm": "name",
+        "search": "name",
+        "sandbox": "name",
+        "memory": "name"
+      },
+      "research": {
+        "basis": "model_knowledge",
+        "web_search_available": true,
+        "search_profile_id": null,
+        "warning": null,
+        "limited_sources": false,
+        "resumable": null
+      }
+    }
+  },
+  {
+    "type": "ready",
+    "payload": {
+      "mode": "coding",
+      "demo": false,
+      "session_id": "id-1",
+      "history": [],
+      "context_summary": null,
+      "usage_totals": null,
+      "adapters": {
+        "llm": "name",
+        "search": "name",
+        "sandbox": "name",
+        "memory": "name"
+      },
+      "research": {
+        "basis": "model_knowledge",
+        "web_search_available": true,
+        "search_profile_id": null,
+        "warning": null,
+        "limited_sources": false,
+        "resumable": null
+      }
+    }
+  },
+  {
+    "type": "ready",
+    "payload": {
+      "mode": "chat",
+      "demo": false,
+      "session_id": "id-1",
+      "history": [
+        {
+          "role": "user",
+          "content": "cite",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 0,
+          "run_id": "id-1"
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "call-1",
+              "name": "cite",
+              "arguments": "{}"
+            }
+          ],
+          "seq": 1
+        },
+        {
+          "role": "tool",
+          "content": "Handbook: ask first",
+          "name": "cite",
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": "call-1",
+          "tool_calls": [],
+          "seq": 2
+        },
+        {
+          "role": "assistant",
+          "content": "Done.",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 3
+        },
+        {
+          "role": "user",
+          "content": "hold",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 4,
+          "run_id": "id-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Done.",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 5
+        },
+        {
+          "role": "user",
+          "content": "and in metric",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 6,
+          "run_id": "id-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Done.",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 7
+        },
+        {
+          "role": "user",
+          "content": "hold",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 8,
+          "run_id": "id-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Turn stopped by the user.",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 9
+        }
+      ],
+      "context_summary": null,
+      "usage_totals": {
+        "calls": 1,
+        "prompt_tokens": 1,
+        "completion_tokens": 1,
+        "total_tokens": 1,
+        "reasoning_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "estimated_tokens": 1,
+        "unknown_usage_calls": 1,
+        "cost_usd": "0",
+        "unknown_cost_calls": 1,
+        "cost_estimated": true
+      },
+      "adapters": {
+        "llm": "name",
+        "search": "name",
+        "sandbox": "name",
+        "memory": "name"
+      },
+      "research": {
+        "basis": "model_knowledge",
+        "web_search_available": true,
+        "search_profile_id": null,
+        "warning": null,
+        "limited_sources": false,
+        "resumable": null
+      }
+    }
+  },
+  {
+    "type": "ready",
+    "payload": {
+      "mode": "research",
+      "demo": true,
+      "session_id": "id-1",
+      "history": [],
+      "context_summary": null,
+      "usage_totals": null,
+      "adapters": {
+        "llm": "name",
+        "search": "name",
+        "sandbox": "name",
+        "memory": "name"
+      },
+      "research": {
+        "basis": "model_knowledge",
+        "web_search_available": false,
+        "search_profile_id": null,
+        "warning": null,
+        "limited_sources": true,
+        "resumable": null
+      }
+    }
+  },
+  {
+    "type": "turn_report",
+    "payload": {
+      "run_id": "id-1",
+      "files": [
+        {
+          "path": "a.txt",
+          "added": 1,
+          "removed": 1
+        },
+        {
+          "path": "logo.png",
+          "added": null,
+          "removed": null
+        }
+      ],
+      "file_count": 2,
+      "added": 1,
+      "removed": 1,
+      "checks": "failed"
+    }
+  },
+  {
+    "type": "approval_required",
+    "payload": {
+      "id": "id-1",
+      "kind": "computer",
+      "summary": "Let Flow use Notepad",
+      "detail": "",
+      "proposed_content": null,
+      "original_content": null,
+      "tool_call_id": null,
+      "tool_name": "expire",
+      "scope_description": "expire requests",
+      "expires_at": 1700000000.0,
+      "allow_prefix": null,
+      "risk_tags": ["type"],
+      "target_app": "Notepad",
+      "preview_attachment_id": null,
+      "source": "computer",
+      "offers": ["look_task", "act_task"]
+    }
+  },
+  {
+    "type": "approval_required",
+    "payload": {
+      "id": "id-1",
+      "kind": "write_file",
+      "summary": "Edit a.txt",
+      "detail": "-one\n+two",
+      "proposed_content": "two\n",
+      "original_content": "one\n",
+      "tool_call_id": "call-1",
+      "tool_name": "change",
+      "scope_description": "change requests",
+      "expires_at": 1700000000.0,
+      "allow_prefix": null,
+      "risk_tags": [],
+      "target_app": null,
+      "preview_attachment_id": null,
+      "source": null,
+      "offers": []
+    }
+  },
+  {
+    "type": "approval_required",
+    "payload": {
+      "id": "id-1",
+      "kind": "external_apis",
+      "summary": "Read https://corpus.example/mona-lisa/location",
+      "detail": "Flow fetches this page from its site.",
+      "proposed_content": null,
+      "original_content": null,
+      "tool_call_id": "r6",
+      "tool_name": "fetch_page",
+      "scope_description": "fetch_page requests",
+      "expires_at": 1700000000.0,
+      "allow_prefix": null,
+      "risk_tags": [],
+      "target_app": null,
+      "preview_attachment_id": null,
+      "source": null,
+      "offers": []
+    }
+  },
+  {
+    "type": "approval_required",
+    "payload": {
+      "id": "id-1",
+      "kind": "verify",
+      "summary": "Run the project's checks on the agent's edits",
+      "detail": "run the checks",
+      "proposed_content": null,
+      "original_content": null,
+      "tool_call_id": null,
+      "tool_name": null,
+      "scope_description": null,
+      "expires_at": 1700000000.0,
+      "allow_prefix": null,
+      "risk_tags": [],
+      "target_app": null,
+      "preview_attachment_id": null,
+      "source": null,
+      "offers": []
+    }
+  },
+  {
+    "type": "using_app",
+    "payload": {
+      "app": "Notepad"
+    }
+  },
+  {
+    "type": "using_app",
+    "payload": {
+      "app": null
+    }
+  },
+  {
+    "type": "research_basis_changed",
+    "payload": {
+      "basis": "externally_verified",
+      "web_search_available": false
+    }
+  },
+  {
+    "type": "research_basis_changed",
+    "payload": {
+      "basis": "model_knowledge",
+      "web_search_available": false
+    }
+  },
+  {
+    "type": "usage_cumulative",
+    "payload": {
+      "call_id": "id-1",
+      "totals": {
+        "calls": 1,
+        "prompt_tokens": 1,
+        "completion_tokens": 1,
+        "total_tokens": 1,
+        "reasoning_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "estimated_tokens": 1,
+        "unknown_usage_calls": 1,
+        "cost_usd": "0",
+        "unknown_cost_calls": 1,
+        "cost_estimated": false
+      }
+    }
+  },
+  {
+    "type": "verification",
+    "payload": {
+      "status": "failed",
+      "round": 1,
+      "checks": [
+        {
+          "name": "run",
+          "command": "run the checks",
+          "ok": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "output": "1 failed",
+          "pre_existing": false
+        }
+      ]
+    }
+  },
+  {
+    "type": "verification",
+    "payload": {
+      "status": "running",
+      "round": 1,
+      "checks": [
+        {
+          "name": "run",
+          "command": "run the checks"
+        }
+      ]
+    }
+  },
+  {
+    "type": "error",
+    "payload": {
+      "code": "empty_prompt",
+      "message": "What happened.",
+      "fatal": false,
+      "retryable": false,
+      "hint": "What to do."
+    }
+  },
+  {
+    "type": "error",
+    "payload": {
+      "code": "invalid_message",
+      "message": "What happened.",
+      "hint": "What to do."
+    }
+  },
+  {
+    "type": "rewound",
+    "payload": {
+      "seq": 0,
+      "code": false,
+      "conversation": true
+    }
+  },
+  {
+    "type": "capabilities_updated",
+    "payload": {
+      "mode": "chat",
+      "workspace_available": true,
+      "web_search_available": true,
+      "search": "auto:duckduckgo",
+      "code_graph": "unavailable",
+      "provider": {
+        "tool_calling": true,
+        "vision": null,
+        "json_mode": null,
+        "reasoning": null,
+        "reasoning_mandatory": null,
+        "pdf": null,
+        "reasoning_efforts": null,
+        "thinking_budget": null,
+        "context_window": null,
+        "max_output_tokens": null,
+        "raw": []
+      },
+      "permissions": {
+        "filesystem_read": "allow",
+        "filesystem_write": "ask",
+        "filesystem_delete": "ask",
+        "terminal_access": "ask",
+        "shell_commands": "ask",
+        "code_execution": "ask",
+        "package_installation": "ask",
+        "git_read": "allow",
+        "git_write": "ask",
+        "git_remote": "ask",
+        "browser_automation": "ask",
+        "mcp_servers": "ask",
+        "external_apis": "ask",
+        "local_models": "allow",
+        "computer_use": "ask"
+      }
+    }
+  },
+  {
+    "type": "capabilities_updated",
+    "payload": {
+      "mode": "coding",
+      "workspace_available": true,
+      "web_search_available": true,
+      "search": "auto:duckduckgo",
+      "code_graph": "unavailable",
+      "provider": {
+        "tool_calling": true,
+        "vision": null,
+        "json_mode": null,
+        "reasoning": null,
+        "reasoning_mandatory": null,
+        "pdf": null,
+        "reasoning_efforts": null,
+        "thinking_budget": null,
+        "context_window": null,
+        "max_output_tokens": null,
+        "raw": []
+      },
+      "permissions": {
+        "filesystem_read": "allow",
+        "filesystem_write": "ask",
+        "filesystem_delete": "ask",
+        "terminal_access": "ask",
+        "shell_commands": "ask",
+        "code_execution": "ask",
+        "package_installation": "ask",
+        "git_read": "allow",
+        "git_write": "ask",
+        "git_remote": "ask",
+        "browser_automation": "ask",
+        "mcp_servers": "ask",
+        "external_apis": "ask",
+        "local_models": "allow",
+        "computer_use": "ask"
+      }
+    }
+  },
+  {
+    "type": "capabilities_updated",
+    "payload": {
+      "mode": "research",
+      "workspace_available": true,
+      "web_search_available": false,
+      "search": "corpus",
+      "code_graph": "unavailable",
+      "provider": {
+        "tool_calling": true,
+        "vision": null,
+        "json_mode": null,
+        "reasoning": null,
+        "reasoning_mandatory": null,
+        "pdf": null,
+        "reasoning_efforts": null,
+        "thinking_budget": null,
+        "context_window": null,
+        "max_output_tokens": null,
+        "raw": []
+      },
+      "permissions": {
+        "filesystem_read": "allow",
+        "filesystem_write": "ask",
+        "filesystem_delete": "ask",
+        "terminal_access": "ask",
+        "shell_commands": "ask",
+        "code_execution": "ask",
+        "package_installation": "ask",
+        "git_read": "allow",
+        "git_write": "ask",
+        "git_remote": "ask",
+        "browser_automation": "ask",
+        "mcp_servers": "ask",
+        "external_apis": "ask",
+        "local_models": "allow",
+        "computer_use": "ask"
+      }
+    }
+  },
+  {
+    "type": "artifact_upserted",
+    "payload": {
+      "id": "id-1",
+      "kind": "file_checkpoint",
+      "title": "Checkpoint · a.txt",
+      "content": "",
+      "metadata": {
+        "path": "a.txt",
+        "workspace_profile_id": "project",
+        "workspace_root": "/flow/project",
+        "before_exists": true,
+        "before_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "after_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "diff": "-one\n+two",
+        "tool_call_id": "call-1",
+        "reverted": false,
+        "revert_state": "ready"
+      }
+    }
+  },
+  {
+    "type": "artifact_upserted",
+    "payload": {
+      "id": "id-1",
+      "kind": "report",
+      "title": "Who painted the Mona Lisa, and where is it?",
+      "content": "Some long text.",
+      "metadata": {
+        "format": "markdown",
+        "grounded": true,
+        "citations_validated": true,
+        "source_count": 2,
+        "citation_numbers": [1, 2],
+        "citation_sources": [
+          {
+            "number": 1,
+            "source_id": "id-1"
+          },
+          {
+            "number": 2,
+            "source_id": "id-1"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "message_delta",
+    "payload": {
+      "delta": "# "
+    }
+  },
+  {
+    "type": "tool_output_delta",
+    "payload": {
+      "tool_call_id": "call-1",
+      "name": "change",
+      "delta": "Changed a.txt",
+      "stream": "result",
+      "output_run_id": "id-1"
+    }
+  },
+  {
+    "type": "document_citation_added",
+    "payload": {
+      "document_id": "document-1",
+      "title": "Handbook",
+      "ordinal": 1,
+      "tool_call_id": "call-1"
+    }
+  },
+  {
+    "type": "run_completed",
+    "payload": {
+      "status": "cancelled",
+      "outcome": "cancelled",
+      "stopped": true,
+      "error_code": null,
+      "error": null
+    }
+  },
+  {
+    "type": "run_completed",
+    "payload": {
+      "status": "completed",
+      "outcome": "success",
+      "stopped": false,
+      "error_code": null,
+      "error": null
+    }
+  },
+  {
+    "type": "history_replaced",
+    "payload": {
+      "history": []
+    }
+  },
+  {
+    "type": "approval_expired",
+    "payload": {
+      "id": "id-1",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "approval_resolved",
+    "payload": {
+      "id": "id-1"
+    }
+  },
+  {
+    "type": "notification",
+    "payload": {
+      "level": "info",
+      "title": "Older context will be shortened",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "notification",
+    "payload": {
+      "level": "warning",
+      "title": "Rolling back will not cover some large files",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "model_status",
+    "payload": {
+      "state": "loading",
+      "model": "scripted",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "model_status",
+    "payload": {
+      "state": "ready",
+      "model": "scripted",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "cancelled",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "executing",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "planning",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "verifying",
+      "message": "What happened."
+    }
+  },
+  {
+    "type": "research_source_added",
+    "payload": {
+      "source_id": "id-1",
+      "ordinal": 1,
+      "title": "Mona Lisa: the painter",
+      "url": "https://corpus.example/mona-lisa/painter",
+      "tool_call_id": "r2"
+    }
+  },
+  {
+    "type": "turn_persisted",
+    "payload": {
+      "user_seq": 0,
+      "run_id": "id-1"
+    }
+  },
+  {
+    "type": "run_snapshot",
+    "payload": {
+      "state": "planning",
+      "snapshot": {
+        "mode": "chat"
+      }
+    }
+  },
+  {
+    "type": "run_snapshot",
+    "payload": {
+      "state": "planning",
+      "snapshot": {
+        "mode": "coding"
+      }
+    }
+  },
+  {
+    "type": "run_snapshot",
+    "payload": {
+      "state": "planning",
+      "snapshot": {
+        "mode": "research"
+      }
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "awaiting_approval"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "calling_model"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "done"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "running_tool"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "stopped"
+    }
+  },
+  {
+    "type": "prompt_started",
+    "payload": {
+      "text": "Who painted the Mona Lisa?"
+    }
+  },
+  {
+    "type": "steer_accepted",
+    "payload": {
+      "text": "and in metric"
+    }
+  },
+  {
+    "type": "session_title",
+    "payload": {
+      "title": "Who painted the Mona Lisa?"
+    }
+  },
+  {
+    "type": "graph_status",
+    "payload": {
+      "state": "ready",
+      "progress": {
+        "phase": "ready",
+        "done": 1,
+        "total": 1
+      },
+      "error": null,
+      "files": 1,
+      "symbols": 1,
+      "packages": 0,
+      "edges": 2,
+      "loc": 2,
+      "version": 1,
+      "built_at": 1700000000.0
+    }
+  },
+  {
+    "type": "graph_progress",
+    "payload": {
+      "phase": "ready",
+      "done": 1,
+      "total": 1
+    }
+  },
+  {
+    "type": "graph_updated",
+    "payload": {
+      "files": ["a.py"],
+      "version": 2
+    }
   }
 ]

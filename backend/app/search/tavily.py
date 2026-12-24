@@ -31,6 +31,8 @@ _MAX_TITLE_CHARS = 500
 _MAX_URL_CHARS = 4_000
 _MAX_SNIPPET_CHARS = 20_000
 _MAX_EXTRACT_BYTES = 4_000_000
+#: Tavily's pages name 400 characters and, for newer keys, more.
+_MAX_QUERY_CHARS = 400
 
 
 class TavilySearchProvider(SearchProvider):
@@ -84,7 +86,7 @@ class TavilySearchProvider(SearchProvider):
         limit = max(1, min(int(max_results), self._max_results))
         payload: dict[str, object] = {
             "api_key": self._api_key,
-            "query": query,
+            "query": _short_query(query),
             "max_results": limit,
             "search_depth": (filters.depth if filters else None) or "basic",
         }
@@ -182,7 +184,7 @@ class TavilySearchProvider(SearchProvider):
             "timeout": timeout,
         }
         if query:
-            payload["query"] = query[:400]
+            payload["query"] = _short_query(query)
             payload["chunks_per_source"] = max(1, min(5, int(chunks_per_source)))
         try:
             # The service's own timeout, plus room for the response itself.
@@ -217,6 +219,17 @@ class TavilySearchProvider(SearchProvider):
             for item in (results if isinstance(results, list) else [])
             if isinstance(item, dict) and item.get("url") and item.get("raw_content")
         ]
+
+
+def _short_query(query: str) -> str:
+    """At most ``_MAX_QUERY_CHARS``, cut between words. Tavily answers 400 to a
+    longer one, and a working key was then shown as unhealthy."""
+
+    text = " ".join(query.split())
+    if len(text) <= _MAX_QUERY_CHARS:
+        return text
+    cut = text[: _MAX_QUERY_CHARS + 1]
+    return (cut.rpartition(" ")[0] or cut)[:_MAX_QUERY_CHARS]
 
 
 def _raise_for_status(status: int, body: str) -> None:

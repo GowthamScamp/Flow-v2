@@ -49,7 +49,14 @@ import sqlite3
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+)
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -72,7 +79,7 @@ if TYPE_CHECKING:
 from .agent.budget import Budget
 from .agent.cancel import CancelToken, until_cancelled
 from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
-from .agent.content import ContentPart, content_text
+from .agent.content import ContentPart, content_text, parts_json
 from .agent.events import AgentEvent, ChatMessage, ToolResultEvent
 from .agent.factory import (
     apply_reading_mode,
@@ -134,7 +141,7 @@ from .realtime import (
 
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
-from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
+from .realtime.schemas import CLIENT_MESSAGE_ADAPTER, MAX_STEER_CHARS
 from .research.gate import shared_reranker
 from .research.pipeline import (
     LibraryLookup,
@@ -195,6 +202,7 @@ from .settings import (
     SettingsStoreError,
     SettingsValidationError,
 )
+from .text_safety import well_formed
 from .tools.base import (
     ApprovalCallback,
     ApprovalDecision,
@@ -403,8 +411,41 @@ class _WorkApps:
     desktop: Desktop | None = None
 
 
+#: What each Work task may use and what it has read, by session, while Flow is
+#: open. Leaving a task and coming back makes a new connection, and "Allow for this
+#: task" means the task: without this it was asked again after every visit.
+_TASK_ACCESS: dict[str, tuple[Grants, Taint]] = {}
+
+
+async def remember_what_was_read(
+    apps: _WorkApps | None, store: SessionStore, session_id: str
+) -> None:
+    """Mark a reopened task that has read outside content (access/taint.py).
+
+    Every version of it counts, not only the one on screen: going back in an open
+    task does not clear the mark either.
+    """
+
+    if apps is None or apps.taint is None:
+        return
+    entries, _active = await store.export_tree(session_id)
+    apps.taint.restore(_tool_results(entry.message for entry in entries))
+
+
+def _tool_results(messages: Iterable[ChatMessage]) -> Iterator[tuple[str | None, str]]:
+    return (
+        (message.name, content_text(message.content))
+        for message in messages
+        if message.role == "tool"
+    )
+
+
 async def _work_apps(
-    mode: str, settings_service: SettingsService | None, *, demo: bool
+    mode: str,
+    settings_service: SettingsService | None,
+    *,
+    demo: bool,
+    session_id: str | None = None,
 ) -> _WorkApps | None:
     """Work's apps, made only for a Work conversation, and never in a demo.
 
@@ -450,6 +491,12 @@ async def _work_apps(
         from .computer.desktop import get_desktop
 
         desktop = get_desktop()
+    grants, taint = _TASK_ACCESS.get(session_id or "") or (
+        _Grants(settings_service.store),
+        _Taint(),
+    )
+    if session_id:
+        _TASK_ACCESS[session_id] = (grants, taint)
     return _WorkApps(
         mcp=get_mcp_manager(
             settings_service,
@@ -457,8 +504,8 @@ async def _work_apps(
                 settings_service.secrets, client_ids=client_id_for
             ),
         ),
-        grants=_Grants(settings_service.store),
-        taint=_Taint(),
+        grants=grants,
+        taint=taint,
         skills=skills,
         browser=browser,
         desktop=desktop,
@@ -949,12 +996,14 @@ def _title_from_prompt(text: str) -> str:
     return first[:80]
 
 
-def _report_title(markdown: str) -> str:
+def _report_title(markdown: str, question: str = "") -> str:
+    """The report's own title, or what was asked: most start at a ``##``."""
+
     for line in markdown.splitlines():
         stripped = line.strip()
-        if stripped.startswith("# "):
-            return stripped[2:].strip()[:200] or "Research report"
-    return "Research report"
+        if stripped.startswith("# ") and stripped[2:].strip():
+            return stripped[2:].strip()[:200]
+    return _title_from_prompt(question) or "Research report"
 
 
 def _citation_claims(markdown: str) -> list[tuple[int, str]]:
@@ -1274,8 +1323,8 @@ class _Connection:
         if not self.research_running:
             return False
         assert self._research_pipeline is not None
-        self._research_pipeline.steer(text)
-        return True
+        # False too once it is writing: nothing after that reads a direction.
+        return len(text) <= MAX_STEER_CHARS and self._research_pipeline.steer(text)
 
     def write_now_research(self) -> bool:
         if not self.research_running:
@@ -1594,6 +1643,8 @@ class _Connection:
 
         self._identity.run_id = uuid.uuid4().hex
         self._identity.turn_id = uuid.uuid4().hex
+        # From here a Stop belongs to this run, although its task has not begun.
+        self._cancel = CancelToken()
         self._run_identity_reserved = True
         self._run_recorded = False
         return self._identity.run_id
@@ -1646,6 +1697,12 @@ class _Connection:
         """Make ``path`` what the model sees and what is already stored."""
 
         self._loop.restore_history(_path_messages(path))
+        # The files it read may have been read in messages that are gone now.
+        self._loop.forget_tool_views()
+        taint = self._loop.tool_context.taint
+        if taint is not None:
+            # Another window's run may have read a page since.
+            taint.restore(_tool_results(entry.message for entry in path))
         self._persisted = len(self._loop.history)
         self.note_leaf(path)
 
@@ -1767,7 +1824,7 @@ class _Connection:
         if not self._retain_history or not call_id:
             return
         size = self._output_sizes.get(call_id, 0)
-        encoded = delta.encode("utf-8")
+        encoded = well_formed(delta).encode("utf-8")
         remaining = max(0, MAX_OUTPUT_BYTES - size)
         kept = encoded[:remaining].decode("utf-8", errors="ignore")
         if kept:
@@ -2085,19 +2142,13 @@ class _Connection:
         if self._settings_service is None or not isinstance(workspace_id, str):
             return
         service = self._settings_service
-
-        def save() -> None:
-            settings = service.get_settings()
-            kept = settings.permissions.workspace_commands.setdefault(workspace_id, [])
-            if prefix not in kept:
-                kept.append(prefix)
-                service.save_settings(settings)
-
         with reported_failure(
             "keeping an always-allowed command",
             expected=(OSError, sqlite3.Error, ValueError),
         ):
-            await asyncio.to_thread(save)
+            await asyncio.to_thread(
+                service.allow_workspace_command, workspace_id, prefix
+            )
 
     def stop(self) -> None:
         """Trip the current turn's cancel token (the UI's Stop button).
@@ -2205,6 +2256,8 @@ class _Connection:
                 f"{result.restored} file{'' if result.restored == 1 else 's'} restored"
                 f", {len(result.removed)} removed"
                 + (f", {len(result.skipped)} left unchanged" if result.skipped else "")
+                # Files the snapshot did not hold: kept, not taken for new ones.
+                + (f", {len(result.left_out)} kept" if result.left_out else "")
                 + "."
             )
         elif code:
@@ -2212,7 +2265,6 @@ class _Connection:
         if conversation:
             path = await self._store.begin_branch(self._session_id, seq)
             self._show(path)
-            self._loop.forget_tool_views()
             attachments = {
                 row.id: row
                 for row in await self._store.attachments(session_id=self._session_id)
@@ -2274,7 +2326,6 @@ class _Connection:
         prompt has files; ``text`` alone is what audit and titles see.
         """
         async with self._turn_lock:
-            self._cancel = CancelToken()
             if not self._run_identity_reserved:
                 self.reserve_run_identity()
             self._run_identity_reserved = False
@@ -2352,7 +2403,12 @@ class _Connection:
                 # its optimistic copy and deduplicates this first run event.
                 # Private completion purges it atomically.
                 if announce:
-                    await self.send("prompt_started", {"text": text})
+                    started: dict[str, Any] = {"text": text}
+                    if content is not None:
+                        # References only, never bytes: a run cut off by a crash
+                        # is put back together from this (memory/db.py).
+                        started["content_parts"] = parts_json(content)
+                    await self.send("prompt_started", started)
                     await self._title_untitled_session(text)
                 if self._vectors is not None:
                     try:
@@ -2499,6 +2555,10 @@ class _Connection:
                             await self.send(event_type, payload)
                     if event.type == "error" and turn_error is None:
                         turn_error = (event.code, event.message)
+                    elif event.type == "state" and event.state == "calling_model":
+                        # A message typed meanwhile started another pass: how the
+                        # run ends is for that one to say.
+                        turn_error = None
                     if (
                         event.type == "context_summary"
                         and self._retain_history
@@ -2617,14 +2677,17 @@ class _Connection:
                         await self._audit_event(audit, event)
 
                 await flush_deltas()
-                await self._finish_turn_snapshot()
-                await self._say_what_is_left()
                 # Persist on the *normal* path, not in `finally`. If the task is
                 # being cancelled (client vanished mid-turn), every `await` — including
                 # the thread hop SQLite needs — raises CancelledError immediately, so a
                 # `finally` save writes the first message and loses the rest. Shielding
                 # the save covers the cancel-during-save case.
+                #
+                # Before the snapshot: its Git commands can take minutes in a large
+                # folder, and Flow closed in between lost the whole turn.
                 await asyncio.shield(self._persist_tail())
+                await self._finish_turn_snapshot()
+                await self._say_what_is_left()
                 await self._complete_run(
                     status="cancelled"
                     if stopped
@@ -2733,7 +2796,7 @@ class _Connection:
                     self._session_id,
                     run_id=self._identity.run_id,
                     kind="report",
-                    title=_report_title(report.markdown),
+                    title=_report_title(report.markdown, self._turn_prompt),
                     content=report.markdown,
                     metadata=metadata,
                 )
@@ -2747,7 +2810,7 @@ class _Connection:
                     session_id=self._session_id,
                     run_id=self._identity.run_id,
                     kind="report",
-                    title=_report_title(report.markdown),
+                    title=_report_title(report.markdown, self._turn_prompt),
                     content=report.markdown,
                     metadata={**metadata, "ephemeral": True},
                     created_at=now,
@@ -2950,7 +3013,7 @@ class _Connection:
                                 self._session_id,
                                 run_id=self._identity.run_id,
                                 kind="report",
-                                title=_report_title(report_text),
+                                title=_report_title(report_text, self._turn_prompt),
                                 content=report_text,
                                 metadata=metadata,
                             )
@@ -2967,7 +3030,7 @@ class _Connection:
                                 session_id=self._session_id,
                                 run_id=self._identity.run_id,
                                 kind="report",
-                                title=_report_title(report_text),
+                                title=_report_title(report_text, self._turn_prompt),
                                 content=report_text,
                                 metadata={**metadata, "ephemeral": True},
                                 created_at=now,
@@ -3036,18 +3099,8 @@ class _Connection:
                             "Private run data could not be fully removed from local "
                             "storage. Close and restart Flow before continuing."
                         )
-        if status == "failed":
-            # Only a failure earns a toast. A completed or stopped run is
-            # already on screen in the conversation it belongs to, and the
-            # toast for it read "success" while covering the composer.
-            await self.send(
-                "notification",
-                {
-                    "level": "error",
-                    "title": "Flow task failed",
-                    "message": error_message or "The run did not finish.",
-                },
-            )
+        # No toast for any ending. The conversation shows a completed or a stopped
+        # run, and a failed one's error card, which said the same thing twice.
         text = "".join(self._message_text)
         if text:
             await self.send("message_completed", {"content": text})
@@ -3136,7 +3189,8 @@ class _Connection:
                 running = self._session_id is not None and session_run_active(
                     self._session_id
                 )
-                app = snapshot.using_app if running else None
+                mine = snapshot.using_session in (None, self._session_id)
+                app = snapshot.using_app if running and mine else None
                 if app != shown:
                     shown = app
                     with contextlib.suppress(WebSocketDisconnect, RuntimeError):
@@ -3352,7 +3406,7 @@ class _Connection:
         )
 
     async def _report_memory_degraded(self, phase: str, exc: Exception) -> None:
-        message = f"Qdrant memory is unavailable; continuing without {phase}."
+        message = "Memory is unavailable; continuing without it."
         with reported_failure("_report_memory_degraded"):
             await self.send(
                 "error",
@@ -3389,7 +3443,64 @@ class _Connection:
             )
 
 
+@dataclass
+class _Opening:
+    """How far opening a socket got, for the failure that ends it."""
+
+    mode: str = "chat"
+    conn: _Connection | None = None
+    #: Its messages are being read: from here each failure is answered by itself.
+    done: bool = False
+
+
+async def _end_failed_start(
+    ws: WebSocket, session_id: str | None, message: str
+) -> None:
+    """Say why this one cannot be opened, and close.
+
+    The window stops at this code and shows the reason. After a bare close it would
+    reconnect, fail again, and never say why.
+    """
+
+    # The client may already have gone; the failure is in the log.
+    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+        await ws.send_json(
+            RunIdentity(
+                session_id=session_id,
+                protocol_version=PROTOCOL_VERSION_V2,
+            ).envelope("error", {"code": "session_start_failed", "message": message})
+        )
+        await ws.close()
+
+
+def _start_failure(mode: str, exc: Exception) -> str:
+    """Why it could not start, in the exception's own words only if it has any."""
+
+    if isinstance(exc, (ValueError, ProviderError)):
+        return str(redact_sensitive(f"This {item_noun(mode)} could not start: {exc}"))
+    return (
+        f"This {item_noun(mode)} could not start. Check its model and folder "
+        "in Settings, then try again. Settings > Diagnostics has the log."
+    )
+
+
 async def chat_socket(ws: WebSocket) -> None:
+    opening = _Opening()
+    try:
+        await _serve_socket(ws, opening)
+    except Exception as exc:
+        if opening.done:
+            raise
+        _log.exception("A connection could not be set up")
+        await _end_failed_start(
+            ws, ws.query_params.get("session_id"), _start_failure(opening.mode, exc)
+        )
+        if opening.conn is not None:
+            # Its model clients too: each try would leave one more open.
+            await opening.conn.close()
+
+
+async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
     allowed, close_code = await authorize_websocket(ws)
     if not allowed:
         await ws.close(code=close_code)
@@ -3491,6 +3602,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 "full": ApprovalMode.FULL.value,
             }.get(str(persisted_permission), approval)
             mode = existing.mode  # the session's mode wins over the query param
+            opening.mode = mode
         if not session_id:
             identity = RunIdentity(
                 session_id=None,
@@ -3704,6 +3816,10 @@ async def chat_socket(ws: WebSocket) -> None:
                 selected_profile.max_output_tokens,
             )
             effective_temperature = selected_profile.temperature
+        work_apps = await _work_apps(
+            mode, settings_service, demo=demo, session_id=session_id
+        )
+        await remember_what_was_read(work_apps, store, session_id)
         run_budget = Budget(
             max_turns=app_settings.agent.max_turns if app_settings else 25,
             max_tokens=effective_context,
@@ -3739,7 +3855,7 @@ async def chat_socket(ws: WebSocket) -> None:
             library=chat_library,
             memory=vectors if mode == "chat" else None,
             session_id=session_id,
-            work_apps=await _work_apps(mode, settings_service, demo=demo),
+            work_apps=work_apps,
         )
         # The chat box's web search choice, until a prompt brings another (ADR-057).
         if app_settings is not None and not demo:
@@ -3823,14 +3939,6 @@ async def chat_socket(ws: WebSocket) -> None:
         Exception
     ) as exc:  # bad workspace, etc. — tell the client, don't 500 silently
         _log.exception("Session startup failed")
-        startup_message = (
-            str(redact_sensitive(f"This {item_noun(mode)} could not start: {exc}"))
-            if isinstance(exc, (ValueError, ProviderError))
-            else (
-                f"This {item_noun(mode)} could not start. Check its model and folder "
-                "in Settings, then try again. Settings > Diagnostics has the log."
-            )
-        )
         # The provider client is built well before the loop that owns it, and
         # everything between can raise. Nothing else will ever close it on this
         # path: no `_Connection` was constructed, so `close()` -- which reaches
@@ -3848,21 +3956,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 # Cleanup must not replace the original session startup failure.
                 with reported_failure("chat_socket"):
                     await closer()
-        # The client may already have gone; the failure is in the log above.
-        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
-            await ws.send_json(
-                RunIdentity(
-                    session_id=session_id,
-                    protocol_version=protocol_version,
-                ).envelope(
-                    "error",
-                    {
-                        "code": "session_start_failed",
-                        "message": startup_message,
-                    },
-                )
-            )
-            await ws.close()
+        await _end_failed_start(ws, session_id, _start_failure(mode, exc))
         return
 
     conn = _Connection(
@@ -3899,6 +3993,7 @@ async def chat_socket(ws: WebSocket) -> None:
         research_web_available=selected_search_provider is not None,
         search_provider=selected_search_provider,
     )
+    opening.conn = conn
     conn.note_leaf(restored_path)
     loop.set_tool_output_callback(conn.send_tool_output)
     if mode == "chat" and not demo:
@@ -4018,7 +4113,14 @@ async def chat_socket(ws: WebSocket) -> None:
                         worker_profile, settings_service, app_settings, demo=demo
                     )
                     worker_local = isinstance(worker_client, OllamaClient)
-            except (SettingsNotFoundError, SettingsValidationError, ValueError):
+            except (
+                SettingsNotFoundError,
+                SettingsValidationError,
+                # No key saved for it, no model chosen, or the key store is locked.
+                ProviderError,
+                SecretStoreError,
+                ValueError,
+            ):
                 _log.warning(
                     "Research worker model unavailable; using the session model",
                     exc_info=True,
@@ -4241,6 +4343,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 await _forward_terminal_summary(conn, completed, cursor)
 
     conn.start_preparing()
+    opening.done = True
     try:
         if subscribe_graph is not None:
             # Only after ``ready``: the client treats the first frame as the
@@ -4415,7 +4518,9 @@ async def chat_socket(ws: WebSocket) -> None:
                                 {
                                     "code": "research_not_running",
                                     "message": (
-                                        "No research run is in progress to steer."
+                                        "The research is already writing its "
+                                        "answer, or has ended, so it did not take "
+                                        "this."
                                     ),
                                     "fatal": False,
                                 },
@@ -4810,15 +4915,17 @@ async def _restored_research(store: SessionStore, session_id: str) -> dict[str, 
     for row in rows:
         if row.basis and "basis" not in restored:
             restored["basis"] = row.basis
-        if row.stage == "delivered" or "resumable" in restored:
-            continue
-        run = await store.get_run(row.run_id)
+    # Only the newest: whatever came after an interrupted run has taken its place,
+    # and offering it again repeated the whole of it, credits included.
+    newest = rows[0] if rows else None
+    if newest is not None and newest.stage != "delivered":
+        run = await store.get_run(newest.run_id)
         if run is not None and run.status in {"interrupted", "failed", "cancelled"}:
             restored["resumable"] = {
-                "run_id": row.run_id,
-                "stage": row.stage,
-                "question": str(row.state.get("question") or "")[:500],
-                "updated_at": row.updated_at,
+                "run_id": newest.run_id,
+                "stage": newest.stage,
+                "question": str(newest.state.get("question") or "")[:500],
+                "updated_at": newest.updated_at,
             }
     return restored
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.search.base import SearchError, UnavailableSearchProvider
@@ -165,3 +167,32 @@ def test_profile_builder_never_falls_back_and_persisted_builder_resolves_selecti
     disabled = SearchProfile(name="Disabled", kind="searxng", enabled=False)
     with pytest.raises(SearchError, match="disabled"):
         build_profile_search_provider(disabled)
+
+
+@pytest.mark.asyncio
+async def test_a_long_question_is_cut_between_words_for_tavily(monkeypatch):
+    """Tavily answers 400 "Query is too long", and Flow then showed a working
+    key as unhealthy."""
+
+    from app.search import tavily
+
+    asked: list[dict] = []
+
+    async def request(_client, _method, _url, *, json, max_bytes):
+        asked.append(json)
+        if len(json["query"]) > 400:
+            return SimpleNamespace(status_code=400, text="Query is too long.")
+        return SimpleNamespace(status_code=200, text="", json=lambda: {"results": []})
+
+    monkeypatch.setattr(tavily, "request_bounded", request)
+    provider = TavilySearchProvider("tvly-test")
+    question = "why does the tower lean " * 90
+
+    assert await provider.search(question) == []
+    await provider.search("a short\n question")
+    await provider.extract(["https://a.org"], query=question)
+
+    long, short, extract = (item["query"] for item in asked)
+    assert 380 < len(long) <= 400 and question.startswith(long + " ")
+    assert short == "a short question"
+    assert extract == long

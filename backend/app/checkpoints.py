@@ -9,6 +9,10 @@ everything not ignored is committed to it; rolling a turn back restores that com
 turn created. A snapshot of the state being rolled back is taken first, so a
 rollback can itself be undone.
 
+What a snapshot leaves out (ignored, too large, or held by another program) is noted
+in its commit message. Such a file was there before the turn, however new it looks
+beside the snapshot, so a rollback leaves it alone and says so.
+
 The workspace's ``.gitignore`` applies, plus a built-in list of dependency
 and build folders that are never worth snapshotting. Files over
 ``MAX_SNAPSHOT_FILE_BYTES`` stay out and are reported, and only the newest
@@ -20,9 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -42,6 +48,10 @@ _ATTRIBUTES = "* -text -ident -filter -working-tree-encoding\n"
 MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024
 MAX_SNAPSHOTS = 100
 _REF_PREFIX = "refs/checkpoints/"
+#: Starts the line of a snapshot's commit message that names what it left out.
+_NOTE = "Left-Out: "
+#: Thousands of names. A longer list is cut, and what it lacks is worked out instead.
+_MAX_NOTE_CHARS = 256_000
 
 
 class CheckpointError(RuntimeError):
@@ -65,6 +75,8 @@ class RollbackResult:
     #: Paths left as they are: reached through a link that predates the turn,
     #: or a file another program holds open.
     skipped: list[str] = field(default_factory=list)
+    #: Kept because the snapshot never held them, so it cannot give them back.
+    left_out: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -76,6 +88,8 @@ class RollbackPreview:
     #: Changed after the turn ended, by the user or by a later turn. Rolling back
     #: takes these edits with it, so the user is told first.
     changed_since: list[str] = field(default_factory=list)
+    #: Kept as they are: the snapshot did not hold them.
+    left_out: list[str] = field(default_factory=list)
 
 
 def git_available() -> bool:
@@ -111,6 +125,29 @@ def _remove_link(path: Path) -> None:
         path.unlink()
 
 
+def _key(path: str) -> str:
+    return os.path.normcase(path.rstrip("/"))
+
+
+def _covered(path: str, keys: set[str]) -> bool:
+    """Whether ``keys`` names this path or a folder it is in."""
+
+    steps = PurePosixPath(path)
+    return any(_key(str(step)) in keys for step in (steps, *steps.parents))
+
+
+def _dates_from_before(workspace: Path, relative: str, taken: int) -> bool:
+    """Whether what is at ``relative`` was already on disk at ``taken``."""
+
+    path = _leading_link(workspace, relative) or workspace / relative
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    born = getattr(info, "st_birthtime", info.st_mtime)
+    return int(min(born, info.st_mtime)) <= taken
+
+
 class TurnCheckpoints:
     def __init__(self, data_dir: Path) -> None:
         self._root = data_dir / "checkpoints"
@@ -127,15 +164,17 @@ class TurnCheckpoints:
         *args: str,
         check: bool = True,
         stdin_text: str | None = None,
+        work_tree: Path | None = None,
     ) -> str:
         git = shutil.which("git")
         if git is None:
             raise CheckpointError("git is not installed, so turn snapshots are off")
         git_dir = self._git_dir(workspace)
+        tree = work_tree or workspace
         try:
             done = subprocess.run(
-                [git, f"--git-dir={git_dir}", f"--work-tree={workspace}", *args],
-                cwd=workspace,
+                [git, f"--git-dir={git_dir}", f"--work-tree={tree}", *args],
+                cwd=tree,
                 capture_output=True,
                 input=stdin_text,
                 text=True,
@@ -306,9 +345,137 @@ class TurnCheckpoints:
         self._run(workspace, "reflog", "expire", "--expire=now", "--all", check=False)
         self._run(workspace, "gc", "--prune=now", "--quiet", check=False)
 
+    def _left_out_note(self, workspace: Path) -> str:
+        """What the snapshot just staged does not hold, as a line for its message.
+
+        An ignored folder is one entry. A file the snapshot holds only as it was
+        earlier (locked, or grown too large since) counts as left out too.
+        """
+
+        listed = self._run(
+            workspace,
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--ignore-submodules=all",
+        )
+        missed: list[str] = []
+        ignored: list[str] = []
+        for entry in listed.split("\0"):
+            state, path = entry[:2], entry[3:]
+            if state == "!!":
+                ignored.append(path)
+            elif path and state[1] != " ":
+                missed.append(path)
+        kept: list[str] = []
+        size = 0
+        for path in (*missed, *ignored):
+            size += len(json.dumps(path)) + 2
+            if size > _MAX_NOTE_CHARS:
+                break
+            kept.append(path)
+        whole = len(kept) == len(missed) + len(ignored)
+        return _NOTE + json.dumps({"paths": kept, "whole": whole})
+
+    def _noted(self, workspace: Path, commit: str) -> tuple[set[str], bool]:
+        """What a snapshot's note names, and whether that is all it left out."""
+
+        body = self._run(workspace, "cat-file", "commit", commit)
+        _, found, text = body.rpartition(f"\n{_NOTE}")
+        if not found:
+            return set(), False
+        try:
+            note = json.loads(text)
+            return {_key(path) for path in note["paths"]}, note["whole"] is True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return set(), False
+
+    def _ignored_then(self, workspace: Path, commit: str, paths: list[str]) -> set[str]:
+        """Which of ``paths`` the snapshot's own ``.gitignore`` files ignore."""
+
+        listed = self._run(workspace, "ls-tree", "-r", "-z", "--name-only", commit)
+        with tempfile.TemporaryDirectory(dir=self._root) as folder:
+            rules = Path(folder)
+            for name in listed.split("\0"):
+                if PurePosixPath(name).name == ".gitignore":
+                    text = self._run(workspace, "cat-file", "blob", f"{commit}:{name}")
+                    target = rules / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(text.encode("utf-8"))
+            found = self._run(
+                workspace,
+                "check-ignore",
+                "--no-index",
+                "-z",
+                "--stdin",
+                check=False,
+                stdin_text="\0".join(paths),
+                work_tree=rules,
+            )
+        return {item for item in found.split("\0") if item}
+
+    def _left_out(
+        self,
+        workspace: Path,
+        commit: str,
+        paths: list[str],
+        noted: set[str],
+        whole: bool,
+    ) -> set[str]:
+        """Which of ``paths``, none of them in the snapshot, were there without it."""
+
+        found = {path for path in paths if _covered(path, noted)}
+        rest = [path for path in paths if path not in found]
+        if whole or not rest:
+            return found
+        # A snapshot from before the note, or a cut note: keep whatever it may have
+        # left out. That is what it ignored, and what is dated from before it.
+        taken = int(self._run(workspace, "show", "-s", "--format=%ct", commit))
+        try:
+            found |= self._ignored_then(workspace, commit, rest)
+        except OSError:
+            return set(paths)
+        return found | {
+            path for path in rest if _dates_from_before(workspace, path, taken)
+        }
+
+    def _plan(
+        self, workspace: Path, commit: str, now: str
+    ) -> tuple[list[str], list[str], list[str]]:
+        """What a rollback removes, what it puts back, and what it leaves alone."""
+
+        created = self._names(workspace, commit, now, "--diff-filter=A")
+        changed = self._names(workspace, commit, now)
+        if not changed:
+            return [], [], []
+        noted, whole = self._noted(workspace, commit)
+        left_out = (
+            self._left_out(workspace, commit, created, noted, whole)
+            if created
+            else set()
+        )
+        # One the snapshot holds only as it was earlier: not what the turn found.
+        left_out |= {path for path in changed if _key(path) in noted}
+        made = set(created)
+        return (
+            [path for path in created if path not in left_out],
+            [path for path in changed if path not in made and path not in left_out],
+            [path for path in changed if path in left_out],
+        )
+
     def _snapshot_sync(self, workspace: Path, label: str) -> str:
         tree = self._stage(workspace)
-        commit = self._run(workspace, "commit-tree", tree, "-m", label).strip()
+        commit = self._run(
+            workspace,
+            "commit-tree",
+            tree,
+            "-F",
+            "-",
+            stdin_text=f"{label}\n\n{self._left_out_note(workspace)}\n",
+        ).strip()
         # By time, so the newest is known even within a second, when commit dates tie.
         self._run(
             workspace,
@@ -373,16 +540,19 @@ class TurnCheckpoints:
     ) -> RollbackPreview:
         self._require(workspace, commit)
         now = self._stage(workspace)
-        created = self._names(workspace, commit, now, "--diff-filter=A")
-        changed = self._names(workspace, commit, now)
+        remove, restore, left_out = self._plan(workspace, commit, now)
         since: list[str] = []
         if after_commit:
             self._require(workspace, after_commit)
-            since = self._names(workspace, after_commit, now)
+            # Only what the rollback would touch: the rest is not lost.
+            touched = {*remove, *restore}
+            since = [
+                path
+                for path in self._names(workspace, after_commit, now)
+                if path in touched
+            ]
         return RollbackPreview(
-            restore=[path for path in changed if path not in set(created)],
-            remove=created,
-            changed_since=since,
+            restore=restore, remove=remove, changed_since=since, left_out=left_out
         )
 
     async def preview(
@@ -395,8 +565,7 @@ class TurnCheckpoints:
     def _rollback_sync(self, workspace: Path, commit: str) -> RollbackResult:
         self._require(workspace, commit)
         undo = self._snapshot_sync(workspace, f"before rolling back to {commit[:12]}")
-        created = self._names(workspace, commit, undo, "--diff-filter=A")
-        changed = self._names(workspace, commit, undo)
+        created, changed, left_out = self._plan(workspace, commit, undo)
         removed: list[str] = []
         skipped: list[str] = []
         for relative in created:
@@ -433,11 +602,8 @@ class TurnCheckpoints:
                 # Held open by another program: leave it rather than stop
                 # halfway with the rest of the workspace not yet restored.
                 skipped.append(relative)
-        created_paths = set(created)
         restore: list[str] = []
         for path in changed:
-            if path in created_paths:
-                continue
             if _leading_link(workspace, path) is not None:
                 # `git checkout` would write through the link into its target.
                 skipped.append(path)
@@ -454,7 +620,11 @@ class TurnCheckpoints:
                 stdin_text="\0".join(restore),
             )
         return RollbackResult(
-            restored=len(restore), removed=removed, undo_commit=undo, skipped=skipped
+            restored=len(restore),
+            removed=removed,
+            undo_commit=undo,
+            skipped=skipped,
+            left_out=left_out,
         )
 
     def _tracked(self, workspace: Path, commit: str, relative: str) -> bool:

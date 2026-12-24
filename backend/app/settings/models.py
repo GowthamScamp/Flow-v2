@@ -8,6 +8,7 @@ values, while response models expose only a boolean and a fixed mask.
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import uuid
 from datetime import datetime
@@ -880,7 +881,13 @@ class WorkspaceProfile(StrictModel):
     def validate_path(cls, value: Path) -> Path:
         if len(str(value)) > 4_096:
             raise ValueError("workspace path must not exceed 4096 characters")
-        resolved = value.expanduser().resolve(strict=False)
+        expanded = value.expanduser()
+        try:
+            resolved = expanded.resolve(strict=False)
+        except OSError:
+            # A locked or failing drive. The folder shows as unavailable; raised
+            # here, one such project kept all of Flow from opening.
+            resolved = Path(os.path.abspath(expanded))
         if not resolved.is_absolute():
             raise ValueError("workspace path must be absolute")
         return resolved

@@ -643,7 +643,7 @@ def build_vector_store(*, enabled: bool | None = None) -> VectorStore:
         if enabled is False:
             return DisabledVectorStore()
         return UnavailableQdrantVectorStore(
-            f"Qdrant vector memory is unavailable: {str(exc)[:1_500]}"
+            f"Memory is unavailable: {str(exc)[:1_500]}"
         )
 
 

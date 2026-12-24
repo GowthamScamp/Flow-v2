@@ -365,6 +365,9 @@ def test_scholarly_http_failures_become_readable_errors(monkeypatch):
     monkeypatch.setattr(scholarly, "_fallback_pacer", HostPacer({}))
     with pytest.raises(scholarly.SourceUnavailable, match="rate limiting"):
         asyncio.run(scholarly.search_wikipedia("rust"))
+    # A daily allowance, not a moment's rush: waiting a little does not help.
+    with pytest.raises(scholarly.SourceUnavailable, match="arXiv or Semantic Scholar"):
+        asyncio.run(scholarly.search_openalex("rust"))
 
 
 # -- Exa and Brave -------------------------------------------------------------

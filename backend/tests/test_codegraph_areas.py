@@ -7,14 +7,15 @@ called "backend/tests (base)". The Tests filter did nothing at that level.
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+import random
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import networkx as nx
 import pytest
 
 from app.codegraph import services
-from app.codegraph.index import CodeGraph, is_test_path
+from app.codegraph.index import CodeGraph, WorkspaceIndex, is_test_path
 
 
 def _graph(paths: list[str], links: list[tuple[str, str]]) -> CodeGraph:
@@ -155,6 +156,46 @@ def test_a_small_repository_keeps_every_group() -> None:
 
     assert len(areas) == 5
     assert services.FOLDED_AREA_NAME not in {area["name"] for area in areas}
+
+
+def _tangled(seed: int) -> tuple[list[str], list[tuple[str, str]]]:
+    """Files whose areas are a close call, as in a real repository."""
+    pick = random.Random(seed)
+    paths = [f"p{part}/m{index}.py" for part in range(8) for index in range(6)]
+    links = [(pick.choice(paths), pick.choice(paths)) for _ in range(110)]
+    return paths, sorted({(a, b) for a, b in links if a != b})
+
+
+def test_areas_do_not_depend_on_the_order_files_were_read() -> None:
+    for seed in range(5):
+        paths, links = _tangled(seed)
+        expected = services.communities(_graph(paths, links))
+        random.Random(seed).shuffle(paths)
+        random.Random(seed).shuffle(links)
+        assert services.communities(_graph(paths, links)) == expected
+
+
+def test_an_area_stays_the_same_when_a_file_is_saved(tmp_path: Path) -> None:
+    """An open area is known by its number: a save must not hand it to another."""
+    paths, links = _tangled(1)
+    for path in paths:
+        imported = [target for source, target in links if source == path]
+        lines = [
+            f"import {target[:-3].replace('/', '.')} as m{index}"
+            for index, target in enumerate(imported)
+        ]
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        (tmp_path / path).write_text("\n".join([*lines, "X = 1", ""]), "utf-8")
+    index = WorkspaceIndex(tmp_path, tmp_path.parent / f"{tmp_path.name}-index")
+    index.build()
+    before = services.communities(index.snapshot())
+    assert len(before) > 3
+
+    for name in ("p7/m3.py", "p0/m0.py", "p4/m5.py"):
+        saved = tmp_path / name
+        saved.write_text(saved.read_text("utf-8") + "# saved\n", "utf-8")
+        assert index.update_files([saved])
+        assert services.communities(index.snapshot()) == before
 
 
 def test_no_two_areas_share_a_name() -> None:

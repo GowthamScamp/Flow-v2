@@ -6,8 +6,11 @@ import asyncio
 import io
 import json
 import logging
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -200,3 +203,107 @@ def test_export_redaction_preserves_structured_log_json(tmp_path):
     record = json.loads(content)
     assert record["api_key"] == "[REDACTED]"
     assert record["message"] == "support detail"
+
+
+@pytest.mark.parametrize("level", ["info", "debug"])
+def test_what_flow_asks_the_web_never_reaches_a_log(tmp_path, capsys, level):
+    """httpx logs every request's full address, search words included."""
+    from app.logging_setup import configure_logging
+
+    marker = "marker-word-from-a-question"
+    names = ("httpx", "httpcore")
+    before = [logging.getLogger(name).level for name in names]
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            """Quiet: the server's own line would hold the marker too."""
+
+    server = HTTPServer(("127.0.0.1", 0), Answer)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    close = configure_logging(tmp_path, level)
+    try:
+        response = httpx.get(
+            f"http://127.0.0.1:{server.server_port}/search",
+            params={"q": marker},
+            trust_env=False,
+        )
+        assert response.status_code == 200
+        logging.getLogger("httpx").warning("still heard")
+    finally:
+        close()
+        server.shutdown()
+        thread.join()
+        server.server_close()
+    written = (tmp_path / "logs" / "backend.log").read_text(encoding="utf-8")
+    printed = capsys.readouterr().err
+    for text in (written, printed):
+        assert "still heard" in text
+        assert marker not in text
+    assert [logging.getLogger(name).level for name in names] == before
+
+
+def test_what_is_searched_for_in_flow_never_reaches_a_log(tmp_path, capsys):
+    """The window asks its own server with the words in the address too."""
+    from app.logging_setup import configure_logging
+
+    close = configure_logging(tmp_path, "info")
+    try:
+        # As uvicorn writes them (protocols/http, protocols/websockets).
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "127.0.0.1:50000",
+            "GET",
+            "/api/v1/sessions?q=marker%20word&limit=20",
+            "1.1",
+            200,
+        )
+        logging.getLogger("uvicorn.error").info(
+            '%s - "WebSocket %s" [accepted]',
+            "127.0.0.1:50000",
+            "/api/v2/ws?mode=work&note=marker",
+        )
+    finally:
+        close()
+    written = (tmp_path / "logs" / "backend.log").read_text(encoding="utf-8")
+    for text in (written, capsys.readouterr().err):
+        assert "marker" not in text
+        messages = [json.loads(line)["message"] for line in text.splitlines()]
+        assert messages == [
+            '127.0.0.1:50000 - "GET /api/v1/sessions HTTP/1.1" 200',
+            '127.0.0.1:50000 - "WebSocket /api/v2/ws" [accepted]',
+        ]
+
+
+def test_diagnostics_leave_out_request_lines_an_older_version_logged(tmp_path):
+    from app.diagnostics import _log_text
+
+    data_dir = tmp_path / "data"
+    log = data_dir / "logs" / "backend.log"
+    log.parent.mkdir(parents=True)
+    old = '{"level": "INFO", "logger": "httpx", "message": "GET https://a.test/?q=marker"}'
+    kept = '{"level": "INFO", "logger": "flow", "message": "ready"}'
+    own = json.dumps(
+        {
+            "logger": "uvicorn.access",
+            "message": '127.0.0.1:1 - "GET /api/v1/sessions?q=marker HTTP/1.1" 200',
+        }
+    )
+    log.write_text(f"{old}\n{own}\n{kept}\n", encoding="utf-8")
+    native = data_dir / "desktop.log"
+    native.write_text(
+        f"[2026-01-01] backend: {old}\n[2026-01-01] backend: {own}\n"
+        "[2026-01-01] renderer ready\n",
+        encoding="utf-8",
+    )
+    for path, line in ((log, "ready"), (native, "renderer ready")):
+        text = _log_text(path, data_dir)
+        assert text is not None
+        assert "marker" not in text
+        assert "GET /api/v1/sessions HTTP/1.1" in text
+        assert line in text

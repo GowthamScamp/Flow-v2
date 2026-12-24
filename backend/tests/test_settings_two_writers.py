@@ -7,9 +7,13 @@ review, while that copy is still open.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
@@ -285,3 +289,59 @@ def test_a_remote_server_is_never_reached_unencrypted(url, allowed):
     else:
         with pytest.raises(ValueError, match="https"):
             McpServerRecord.model_validate(record)
+
+
+def test_two_always_allow_answers_at_once_are_both_kept(service, monkeypatch):
+    """Each read the list before the other had saved, and one answer was lost."""
+
+    read = service.store.get_settings
+    both_read = threading.Barrier(2)
+
+    def slow_read():
+        settings = read()
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait(timeout=0.5)
+        return settings
+
+    monkeypatch.setattr(service.store, "get_settings", slow_read)
+    with ThreadPoolExecutor(2) as pool:
+        added = list(
+            pool.map(
+                lambda prefix: service.allow_workspace_command("w1", prefix),
+                ("npm test", "pytest"),
+            )
+        )
+    monkeypatch.undo()
+
+    assert added == [True, True]
+    kept = service.get_settings().permissions.workspace_commands["w1"]
+    assert sorted(kept) == ["npm test", "pytest"]
+    assert service.allow_workspace_command("w1", "pytest") is False
+    assert len(service.get_settings().permissions.workspace_commands["w1"]) == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a drive locked by Windows")
+@pytest.mark.parametrize("error", [1117, 362, -2144272384])
+def test_a_project_on_a_locked_drive_does_not_stop_the_list(
+    service, tmp_path, monkeypatch, error
+):
+    import ntpath
+
+    for name in ("here", "locked"):
+        (tmp_path / name).mkdir()
+        service.create_workspace(
+            WorkspaceProfileCreate(id=name, name=name, path=tmp_path / name)
+        )
+    resolved = ntpath._getfinalpathname
+
+    def locked(path):
+        if str(path).endswith("locked"):
+            raise OSError(22, "locked", str(path), error)
+        return resolved(path)
+
+    monkeypatch.setattr(ntpath, "_getfinalpathname", locked)
+
+    paths = {item.id: item.path for item in service.list_workspaces()}
+    assert paths["here"] == (tmp_path / "here").resolve()
+    assert paths["locked"].name == "locked" and paths["locked"].is_absolute()
+    assert service.get_workspace("locked").path == paths["locked"]

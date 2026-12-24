@@ -71,8 +71,8 @@ class LocalSandbox(Sandbox):
             yield OutputChunk(
                 stream="stderr",
                 text=(
-                    "Host execution is disabled for this workspace. Mark the workspace "
-                    "trusted or enable Docker isolation before running commands.\n"
+                    "Commands are off for this folder. The user can turn them on in "
+                    "Settings → Permissions & sandbox → “Where commands run”.\n"
                 ),
             )
             return

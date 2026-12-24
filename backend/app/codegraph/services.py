@@ -636,14 +636,21 @@ def edge_details(
 
 
 def _file_graph(graph: CodeGraph) -> CodeGraph:
-    """Files as nodes, imports plus cross-file calls as weighted edges."""
+    """Files as nodes, imports plus cross-file calls as weighted edges.
+
+    In sorted order: a saved file goes to the end of the graph's own, and the
+    grouping into areas depends on the order, so an area open on the map became
+    a different one under the old name.
+    """
 
     def build() -> CodeGraph:
         files: CodeGraph = nx.DiGraph()
-        for node, data in graph.nodes(data=True):
+        for node in sorted(graph.nodes):
+            data = graph.nodes[node]
             if data.get("kind") == "file":
                 files.add_node(node, **data)
-        for u, v, data in graph.edges(data=True):
+        for u, v in sorted(graph.edges):
+            data = graph.edges[u, v]
             if data.get("kind") not in CODE_EDGES:
                 continue
             a = (
@@ -714,10 +721,19 @@ def _grouped_files(files: CodeGraph) -> list[set[str]]:
                 undirected, weight="weight", seed=7, resolution=1.0
             )
         ]
+    # Not ``subgraph()``: it can go through its nodes in a set's order, which is
+    # another one each time Flow starts.
+    connected: nx.Graph[str] = nx.Graph()
+    connected.add_nodes_from(code)
+    connected.add_edges_from(
+        (a, b, data)
+        for a, b, data in undirected.edges(data=True)
+        if connected.has_node(a) and connected.has_node(b)
+    )
     groups = [
         set(group)
         for group in nx.community.louvain_communities(
-            undirected.subgraph(code), weight="weight", seed=7, resolution=1.0
+            connected, weight="weight", seed=7, resolution=1.0
         )
     ]
     owner = {member: index for index, group in enumerate(groups) for member in group}

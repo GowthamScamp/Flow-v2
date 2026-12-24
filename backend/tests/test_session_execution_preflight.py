@@ -81,7 +81,7 @@ def test_docker_not_running_refuses_the_session_and_says_what_to_do(api, monkeyp
 
     assert response.status_code >= 400
     assert "Docker is not running" in response.text
-    assert "Settings > Workspaces" in response.text
+    assert "Permissions & sandbox → “Where commands run”" in response.text
     assert client.get("/api/v1/sessions").json()["sessions"] == []
 
 

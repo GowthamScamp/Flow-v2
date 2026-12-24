@@ -7,6 +7,7 @@ by the sandbox and returned combined.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -84,7 +85,8 @@ class RunCommandTool(Tool):
             return ToolResult.failure("no sandbox is configured for this run.")
 
         workspace = Path(ctx.workspace_dir) if ctx.workspace_dir else None
-        policy = evaluate_command(command, workspace=workspace)
+        # Off the loop: a search is judged by the secret files that are there.
+        policy = await asyncio.to_thread(evaluate_command, command, workspace=workspace)
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(f"command refused by policy — {policy.reason}.")

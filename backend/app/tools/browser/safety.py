@@ -9,9 +9,10 @@ agent to do (PLAN §2, §4):
   system key chords. The user can take over and sign in themselves.
 - **R3 consequential, always asks:** a click whose label says it submits,
   buys, signs in, sends, deletes and the like (access/risk.py's words); the
-  submit button of a form that asks for a password; Enter in a box that may
-  send what was typed (a chat), in a sign-in form, or in a form whose
-  buttons say such a thing.
+  submit button of a form that asks for a password; Enter or Space on either,
+  which clicks it; Enter in a box that may send what was typed (a chat), in a
+  sign-in form, or in a form whose buttons say such a thing; any key but those
+  that move about, in a frame, where Flow cannot see what has the focus.
 - **R2 type:** asks, showing the text, while the chat has read a page or an
   app and the user did not write the text.
 - **R1 act:** everything else runs; the read-only mode asks first.
@@ -35,6 +36,32 @@ Verdict = Literal["allow", "ask", "deny"]
 SIGN_IN = "sign_in"
 SUBMITS_FORM = "submits_form"
 READ_ONLY_MODE = "read_only_mode"
+
+#: Where a key writes or chooses. On anything else Enter and Space are a click.
+_TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox", "spinbutton", "slider"})
+
+#: A page inside the page. Only it knows which of its elements has the focus.
+_FRAME_ROLES = frozenset({"iframe", "iframepresentational", "frame"})
+#: Keys that press, enter and send nothing.
+_MOVING_KEYS = frozenset(
+    {
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+        "arrowup",
+        "down",
+        "end",
+        "esc",
+        "home",
+        "left",
+        "pagedown",
+        "pageup",
+        "right",
+        "shift",
+        "tab",
+        "up",
+    }
+)
 
 _ORDER: tuple[Level, ...] = ("look", "act", "type", "consequential", "never")
 
@@ -80,6 +107,19 @@ def is_enter(keys: str | None) -> bool:
     return keys is not None and "enter" in key_chord(keys)
 
 
+def _clicks(action: BrowserAction, node: PageNode, text: str | None) -> bool:
+    """Whether this step clicks ``node``: with the mouse, or with the key a page
+    takes as a click on a button, link, menu item or checkbox."""
+
+    if action != "press" or text is None:
+        return action == "click"
+    from ...access.risk import key_chord
+
+    if node.multiline or node.role in _TEXT_ROLES:
+        return False
+    return bool({"enter", "space"} & key_chord(text))
+
+
 def classify_step(
     action: BrowserAction, node: PageNode | None, text: str | None
 ) -> Step:
@@ -91,6 +131,7 @@ def classify_step(
         SENDS_MESSAGE,
         Action,
         classify,
+        key_chord,
     )
 
     step = Step("type", ("types_text",)) if action == "type" else Step("act")
@@ -108,8 +149,19 @@ def classify_step(
             return Step("never", keys.tags, keys.reason)
     if node is None:
         return step
+    if (
+        action == "press"
+        and node.role in _FRAME_ROLES
+        and not key_chord(text or "") <= _MOVING_KEYS
+    ):
+        return _raise(
+            step,
+            "consequential",
+            CONSEQUENTIAL_CONTROL,
+            "Flow cannot see what this key would press inside this part of the page.",
+        )
     label = node.name or (node.form_submit if node.is_submit else "")
-    if action == "click":
+    if _clicks(action, node, text):
         if label and consequential_words(label):
             step = _raise(
                 step,

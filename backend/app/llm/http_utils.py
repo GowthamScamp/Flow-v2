@@ -35,6 +35,8 @@ class ProviderErrorDetails:
     status_code: int | None = None
     error_type: str | None = None
     provider_code: str | None = None
+    #: Whose limit stopped the request (OpenRouter's ``limit_source``).
+    limit_source: str | None = None
 
 
 def _replayable_arguments(value: str) -> str:
@@ -356,6 +358,7 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
     status_code: int | None = None
     error_type: str | None = None
     provider_code: str | None = None
+    limit_source: str | None = None
     upstream: Any = None
     if isinstance(payload, dict):
         error = payload.get("error")
@@ -368,6 +371,7 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
             if isinstance(metadata, dict):
                 error_type = _bounded_label(metadata.get("error_type"))
                 provider_code = _bounded_label(metadata.get("provider_code"))
+                limit_source = _bounded_label(metadata.get("limit_source"))
                 # The upstream's own words. Only what kind of failure they
                 # describe is taken from them, never the text itself.
                 upstream = metadata.get("raw")
@@ -393,6 +397,7 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
         status_code=status_code,
         error_type=error_type,
         provider_code=provider_code,
+        limit_source=limit_source,
     )
 
 

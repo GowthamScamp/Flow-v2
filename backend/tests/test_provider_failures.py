@@ -159,18 +159,41 @@ async def test_a_token_rate_limit_is_not_mistaken_for_a_long_request():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("message", "code"),
+    ("message", "metadata", "code"),
     [
         (
             "Your chosen model requires moderation and your input was flagged",
+            {},
             "provider_refused",
         ),
-        ("Key limit exceeded (total limit)", "provider_payment_required"),
+        ("Key limit exceeded (total limit)", {}, "provider_payment_required"),
+        # OpenRouter's typed fields decide where it sends them, whatever words
+        # come with them.
+        (
+            "Workspace budget exceeded",
+            {"limit_source": "openrouter_workspace_budget"},
+            "provider_payment_required",
+        ),
+        (
+            "Blocked by your organisation",
+            {"error_type": "content_policy_violation"},
+            "provider_refused",
+        ),
+        (
+            "Over the limit of what may be asked",
+            {"error_type": "content_policy_violation"},
+            "provider_refused",
+        ),
     ],
 )
-async def test_a_403_with_an_accepted_key_does_not_blame_the_key(message, code):
+async def test_a_403_with_an_accepted_key_does_not_blame_the_key(
+    message, metadata, code
+):
     result = await _openrouter(
-        httpx.Response(403, json={"error": {"code": 403, "message": message}})
+        httpx.Response(
+            403,
+            json={"error": {"code": 403, "message": message, "metadata": metadata}},
+        )
     )
 
     assert failure_code(result) == code
@@ -352,3 +375,58 @@ def test_a_connection_error_keeps_its_own_words():
 
     assert client._friendly_error(error) == "Ollama says no."
     asyncio.run(client.aclose())
+
+
+# -- not enough memory --------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_stream", [False, True])
+@pytest.mark.parametrize(
+    "said",
+    [
+        "model requires more system memory (8.4 GiB) than is available (5.1 GiB)",
+        "llama runner process has terminated: cudaMalloc failed: out of memory",
+        "llama runner process has terminated: error loading model: unable to "
+        "allocate CUDA0 buffer",
+        "vk::Device::allocateMemory: ErrorOutOfDeviceMemory",
+        "memory layout cannot be allocated",
+    ],
+)
+async def test_ollama_without_enough_memory_is_named_and_not_asked_again(
+    said, in_stream
+):
+    asked = 0
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += 1
+        return httpx.Response(200 if in_stream else 500, json={"error": said})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="big", client=http, max_retries=3, base_backoff=0)
+        result = await _result(client.stream(HELLO))
+        with pytest.raises(ProviderConnectionError) as checked:
+            await client.probe_chat()
+
+    assert failure_code(result) == "model_out_of_memory"
+    assert result.error == said
+    assert checked.value.code == "model_out_of_memory"
+    assert asked == 2, "once for the message and once for the check"
+
+
+@pytest.mark.asyncio
+async def test_another_ollama_failure_is_still_tried_again():
+    asked = 0
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += 1
+        return httpx.Response(500, json={"error": "model runner has stopped"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="m", client=http, max_retries=1, base_backoff=0)
+        result = await _result(client.stream(HELLO))
+
+    assert asked == 2
+    assert failure_code(result) == "provider_server_error"

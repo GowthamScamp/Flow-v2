@@ -1,4 +1,4 @@
-"""Code-mode REST: turn rollback and the turn list behind it.
+"""Code-mode REST: turn rollback, undoing one, and the turn list behind them.
 
 Mounted under ``/api/v1`` with the same bearer-token dependency as the rest.
 """
@@ -13,7 +13,7 @@ from fastapi import Path as ApiPath
 
 from . import config as config_module
 from .auth import require_http_auth
-from .checkpoints import CheckpointError, TurnCheckpoints
+from .checkpoints import CheckpointError, RollbackPreview, TurnCheckpoints
 from .memory.db import ArtifactRow, SessionStore
 from .memory.tree import BranchError
 from .rewind import checkpoint_to_restore
@@ -81,6 +81,38 @@ async def _reserve_turn(
     return checkpoint, commit, root, key
 
 
+def _undo_commit(checkpoint: ArtifactRow) -> str:
+    """The snapshot of what the latest rollback of this turn replaced."""
+
+    commit = checkpoint.metadata.get("undo_commit")
+    if not checkpoint.metadata.get("rolled_back_at") or not isinstance(commit, str):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "nothing_to_undo",
+                "message": "This turn is not rolled back, so there is nothing to undo.",
+            },
+        )
+    return commit
+
+
+async def _preview(root: str, commit: str, after: object) -> dict[str, Any]:
+    try:
+        preview: RollbackPreview = await TurnCheckpoints(
+            config_module.config.data_dir
+        ).preview(root, commit, after_commit=after if isinstance(after, str) else None)
+    except CheckpointError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "preview_failed", "message": str(exc)}
+        ) from exc
+    return {
+        "restore": preview.restore,
+        "remove": preview.remove,
+        "changed_since": preview.changed_since,
+        "left_out": preview.left_out,
+    }
+
+
 @router.get("/sessions/{session_id}/turns")
 async def turns(
     session_id: str = ApiPath(min_length=1, max_length=64),
@@ -120,22 +152,10 @@ async def preview_rollback(
     checkpoint, commit, root, key = await _reserve_turn(
         store, session_id, run_id, wait_s=SHORT_RESERVATION_WAIT_S
     )
-    after = checkpoint.metadata.get("after_commit")
     try:
-        preview = await TurnCheckpoints(config_module.config.data_dir).preview(
-            root, commit, after_commit=after if isinstance(after, str) else None
-        )
-    except CheckpointError as exc:
-        raise HTTPException(
-            status_code=409, detail={"code": "preview_failed", "message": str(exc)}
-        ) from exc
+        return await _preview(root, commit, checkpoint.metadata.get("after_commit"))
     finally:
         end_workspace_mutation(key)
-    return {
-        "restore": preview.restore,
-        "remove": preview.remove,
-        "changed_since": preview.changed_since,
-    }
 
 
 @router.get("/sessions/{session_id}/rewind-preview")
@@ -155,7 +175,7 @@ async def preview_rewind(
             status_code=404, detail={"code": "message_not_found", "message": str(exc)}
         ) from exc
     if checkpoint is None or checkpoint.run_id is None:
-        return {"restore": [], "remove": [], "changed_since": []}
+        return {"restore": [], "remove": [], "changed_since": [], "left_out": []}
     return await preview_rollback(session_id, checkpoint.run_id)
 
 
@@ -168,7 +188,7 @@ async def rollback_turn(
 
     Covers edits, files created or deleted, and side effects of commands the
     turn ran. Refused while a run owns the workspace. The state being replaced
-    is snapshotted first and returned, so the rollback can be undone.
+    is snapshotted first, so the rollback can be undone.
     """
 
     store = _store()
@@ -202,6 +222,70 @@ async def rollback_turn(
         "restored": result.restored,
         "removed": result.removed,
         "skipped": result.skipped,
+        "left_out": result.left_out,
+        "undo_commit": result.undo_commit,
+    }
+
+
+@router.get("/sessions/{session_id}/turns/{run_id}/undo-rollback-preview")
+async def preview_undo_rollback(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+    run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+) -> dict[str, Any]:
+    """What undoing this turn's rollback would change, without changing it."""
+
+    store = _store()
+    checkpoint, commit, root, key = await _reserve_turn(
+        store, session_id, run_id, wait_s=SHORT_RESERVATION_WAIT_S
+    )
+    try:
+        # The rollback left the folder as ``commit`` has it: what differs from that
+        # was changed since, and undoing would lose it.
+        return await _preview(root, _undo_commit(checkpoint), commit)
+    finally:
+        end_workspace_mutation(key)
+
+
+@router.post("/sessions/{session_id}/turns/{run_id}/undo-rollback")
+async def undo_rollback(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+    run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+) -> dict[str, Any]:
+    """Put back what rolling this turn back replaced. The turn can then be rolled
+    back again."""
+
+    store = _store()
+    checkpoint, _commit, root, key = await _reserve_turn(store, session_id, run_id)
+    try:
+        result = await TurnCheckpoints(config_module.config.data_dir).rollback(
+            root, _undo_commit(checkpoint)
+        )
+    except CheckpointError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "undo_failed", "message": str(exc)}
+        ) from exc
+    finally:
+        end_workspace_mutation(key)
+    await store.upsert_artifact(
+        checkpoint.id,
+        session_id,
+        run_id=checkpoint.run_id,
+        kind="turn_checkpoint",
+        title=checkpoint.title,
+        content="",
+        metadata={
+            name: value
+            for name, value in checkpoint.metadata.items()
+            if name not in {"rolled_back_at", "undo_commit"}
+        },
+    )
+    return {
+        "status": "rollback_undone",
+        "run_id": run_id,
+        "restored": result.restored,
+        "removed": result.removed,
+        "skipped": result.skipped,
+        "left_out": result.left_out,
     }
 
 

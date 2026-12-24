@@ -17,7 +17,8 @@ Depth is set by the work (presets.py, ADR-058): a stage ends when its work is
 done, and by its second on the clock at the latest -- Standard's ceiling is
 about four minutes, Deep's about ten, and no time is shown to the user. A
 stage cut off or gone wrong uses its fallback, so the run always delivers.
-No model call has tools, and no paper source needs a key (OpenAlex and arXiv).
+No model call has tools. Papers come from OpenAlex, which without a key allows
+only a little use a day, and then from arXiv, which needs none.
 """
 
 from __future__ import annotations
@@ -226,12 +227,16 @@ class Engine:
         self._written: list[str] = []
         self._library_task: asyncio.Future[list[Candidate]] | None = None
         self._early_task: asyncio.Future[list[Candidate]] | None = None
+        #: Its results are used once, by the first stage that searches.
+        self._early_read = False
         #: The user's own files and named pages, read before the search.
         self._user: list[Candidate] = []
         #: The user's sources that could not be read, as "name (why)".
         self._unread: list[str] = []
         #: The sources the text on screen cites, listed if the run is stopped.
         self._citing: str = ""
+        #: The answer is being written: what the user types now comes too late.
+        self.writing = False
 
     # -- plumbing -------------------------------------------------------------
 
@@ -258,6 +263,15 @@ class Engine:
 
         before = "wave2" if "wave2" in self._preset.ends else "evidence"
         return self._clock.hurry(self._ends(before))
+
+    async def close(self) -> None:
+        """End the lookups still under way: Stop, or a run that did not need
+        them, leaves nothing of itself running."""
+
+        lookups = [task for task in (self._library_task, self._early_task) if task]
+        for task in lookups:
+            task.cancel()
+        await asyncio.gather(*lookups, return_exceptions=True)
 
     def _ends(self, stage: str) -> float:
         return self._preset.ends[stage]
@@ -425,7 +439,8 @@ class Engine:
         ]
 
     async def _papers(self, query: str, timeout_s: float) -> list[Candidate]:
-        """Key-free scholarly search: OpenAlex, then arXiv if OpenAlex is empty."""
+        """Scholarly search without a key: OpenAlex, then arXiv when OpenAlex has
+        nothing or its small daily allowance is used up."""
 
         if not self._network or not self._read_web:
             return []
@@ -728,19 +743,27 @@ class Engine:
         return "\n".join(lines).rstrip() + "\n"
 
     def _confidence(self, ledger: list[Evidence], sources: list[Candidate]) -> str:
+        """What the answer rests on, in one plain sentence."""
+
         cited = {item.url for item in ledger}
-        domains = {host_of(url) for url in cited}
-        read = sum(1 for item in sources if item.url in cited and item.extracted)
-        level = (
-            f"full text of {read} and snippets of {len(cited) - read}"
-            if read
-            else "snippet-level"
-        )
-        return (
-            f"**Confidence:** {level} reading of {len(cited)} source"
-            f"{'s' if len(cited) != 1 else ''} from {len(domains)} independent "
-            f"domain{'s' if len(domains) != 1 else ''}."
-        )
+        read = {
+            item.url
+            for item in sources
+            if item.url in cited and (item.extracted or item.origin == "user")
+        }
+        sites = len({host_of(url) for url in cited if url.startswith("http")})
+        count, part = len(cited), len(cited) - len(read)
+        based = f"Based on {count} source{'s' if count != 1 else ''}"
+        if count > 1 and sites:
+            based += f" from {sites} sites" if sites > 1 else " from one site"
+        excerpts = "an excerpt" if part == 1 else "excerpts"
+        if not part:
+            how = ", read in full" if count == 1 else ", all read in full"
+        elif not read:
+            how = f", seen only as {excerpts}"
+        else:
+            how = f": {len(read)} read in full, {part} only as {excerpts}"
+        return f"**Confidence:** {based}{how}."
 
     # -- entry points ---------------------------------------------------------------
 
@@ -798,13 +821,17 @@ class Engine:
     async def _early_results(self) -> list[Candidate]:
         """The question's own search, started during routing."""
 
-        task, self._early_task = self._early_task, None
-        if task is None:
+        task = self._early_task
+        if task is None or self._early_read:
             return []
+        self._early_read = True
         try:
             wait = max(0.1, self._clock.until(self._ends("search")))
             return await bounded(asyncio.shield(task), wait) or []
         except asyncio.CancelledError:
+            if not task.cancelled():
+                # The run itself is being stopped, not only this search.
+                raise
             return []
         except Exception:
             _log.warning("The question's own search failed", exc_info=True)
@@ -817,6 +844,8 @@ class Engine:
         try:
             return await bounded(asyncio.shield(task), 0.5) or []
         except asyncio.CancelledError:
+            if not task.cancelled():
+                raise
             return []
         except Exception:
             # Earlier pages are a bonus; the run does not depend on them.
@@ -938,6 +967,7 @@ class Engine:
         self, route: Route, sources: list[Candidate], ledger: list[Evidence]
     ) -> EngineResult:
         question = self._question
+        self.writing = True
         if not ledger:
             return await self._no_evidence(route)
         numbers, order = source_numbers(ledger)
@@ -1353,7 +1383,8 @@ class Engine:
                 '{"gaps":[{"q":"what is missing","query":"a web search for it"}],'
                 '"conflicts":["…"],"stale":["…"]} with at most 4 gaps; an empty '
                 "gaps list when coverage is enough.",
-                f"Question: {self._question}\nCoverage:\n{coverage}\n"
+                f"Question: {self._question}{self._guidance}\n"
+                f"Coverage:\n{coverage}\n"
                 f"Domains: {dict(domains.most_common(8))}",
                 role="reasoner",
                 # Room for four gaps and their searches; a cut reply fails the
@@ -1444,6 +1475,7 @@ class Engine:
         reflection: dict[str, Any],
         summary: str | None,
     ) -> EngineResult:
+        self.writing = True
         if not ledger:
             return await self._no_evidence(route)
         numbers, order = source_numbers(ledger)
@@ -1552,7 +1584,8 @@ class Engine:
         async def outline() -> list[dict[str, Any]]:
             reply = await self._ask(
                 OUTLINE_SYSTEM,
-                f"Question: {self._question}\n\nEvidence ledger:\n{evidence}",
+                f"Question: {self._question}{self._guidance}\n\n"
+                f"Evidence ledger:\n{evidence}",
                 max_tokens=300,
             )
             raw = prompts.parse_json_object(reply).get("sections")
@@ -1569,7 +1602,7 @@ class Engine:
         if not sections:
             return await self._write(
                 WRITE_SYSTEM,
-                f"Question: {self._question}\n\n{guide}\n\n"
+                f"Question: {self._question}{self._guidance}\n\n{guide}\n\n"
                 f"Evidence ledger:\n{evidence}",
                 self._between("wave2", "write", 0.7),
                 role="worker",
@@ -1591,8 +1624,9 @@ class Engine:
                 try:
                     text = await self._ask(
                         WRITE_SYSTEM,
-                        f"Question: {self._question}\n\nWrite only the section "
-                        f"'## {heading}' of a research report, two to four paragraphs, "
+                        f"Question: {self._question}{self._guidance}\n\n"
+                        f"Write only the section '## {heading}' of a research "
+                        "report, two to four paragraphs, "
                         f"from this evidence:\n{ledger_text(chosen, numbers)}",
                         max_tokens=budget,
                     )
@@ -1824,22 +1858,27 @@ async def _gather_until(
     if not tasks:
         return []
     pending: set[asyncio.Future[list[Candidate]]] = set(tasks)
-    while pending and clock.until(ends_at) > 0:
-        # Woken early when Write now moves the clock past ``ends_at``.
-        waker = asyncio.ensure_future(clock.woken().wait())
-        watched: set[asyncio.Future[Any]] = {*pending, waker}
-        _, still = await asyncio.wait(
-            watched,
-            timeout=clock.until(ends_at),
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        waker.cancel()
-        await asyncio.gather(waker, return_exceptions=True)
-        pending = {task for task in still if task is not waker}
-    done = [task for task in tasks if task.done()]
-    for task in pending:
-        task.cancel()
-    await asyncio.gather(*pending, return_exceptions=True)
+    try:
+        while pending and clock.until(ends_at) > 0:
+            # Woken early when Write now moves the clock past ``ends_at``.
+            waker = asyncio.ensure_future(clock.woken().wait())
+            watched: set[asyncio.Future[Any]] = {*pending, waker}
+            try:
+                _, still = await asyncio.wait(
+                    watched,
+                    timeout=clock.until(ends_at),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                waker.cancel()
+                await asyncio.gather(waker, return_exceptions=True)
+            pending = {task for task in still if task is not waker}
+        done = [task for task in tasks if task.done()]
+    finally:
+        # Past the deadline, or stopped: no search is left running.
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
     results: list[list[Candidate]] = []
     for task in done:
         try:

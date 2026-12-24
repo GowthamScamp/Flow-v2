@@ -90,7 +90,8 @@ def test_the_scan_finds_both_sides_so_this_is_not_vacuous():
 @pytest.mark.parametrize("screen", HINT_SCREENS)
 def test_every_screen_that_tests_a_provider_shows_the_hint(screen: str):
     source = (FRONTEND / "components" / screen).read_text(encoding="utf-8")
-    assert "providerHint(result.code)" in source
+    # First-run setup also says where it is shown (`providerHint(code, "setup")`).
+    assert re.search(r"providerHint\(result\.code[,)]", source)
 
 
 @needs_frontend

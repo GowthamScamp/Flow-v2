@@ -124,6 +124,24 @@ def read_refusal_reason(path: Path, root: Path) -> str | None:
     return "it may hold secrets" if is_secret_path(_relative(path, root)) else None
 
 
+def ask_before_write(path: str | PurePosixPath) -> str | None:
+    """Why writing a file of this name needs the user's word first, or None."""
+
+    parts = _parts(path)
+    if not parts:
+        return None
+    if is_secret_path("/".join(parts)):
+        return "it may hold secrets"
+    name = parts[-1]
+    if name in _LOCKFILES:
+        return "a lockfile, normally written by its package manager"
+    if name in _RUNS_CODE_FILES or _RUNS_CODE_DIRS.intersection(parts[:-1]):
+        return "settings that can run commands"
+    if name in _RULES_FILES:
+        return "instructions every later agent run will follow"
+    return None
+
+
 def write_rule(path: Path, root: Path) -> PathRule | None:
     """What stands in the way of writing ``path``, or None when nothing does."""
 
@@ -139,18 +157,14 @@ def write_rule(path: Path, root: Path) -> PathRule | None:
     # A workspace inside the data folder stays writable: the default one can be.
     if data.is_relative_to(real_root) and _real(path).is_relative_to(data):
         return PathRule(True, "Flow's own data, which it keeps for itself")
-    if is_secret_path("/".join(parts)):
-        return PathRule(False, "it may hold secrets")
-    if not parts:
-        return None
-    name = parts[-1]
-    if name in _LOCKFILES:
-        return PathRule(False, "a lockfile, normally written by its package manager")
-    if name in _RUNS_CODE_FILES or _RUNS_CODE_DIRS.intersection(parts[:-1]):
-        return PathRule(False, "settings that can run commands")
-    if name in _RULES_FILES:
-        return PathRule(False, "instructions every later agent run will follow")
-    return None
+    reason = ask_before_write("/".join(parts))
+    return PathRule(False, reason) if reason else None
 
 
-__all__ = ["PathRule", "is_secret_path", "read_refusal_reason", "write_rule"]
+__all__ = [
+    "PathRule",
+    "ask_before_write",
+    "is_secret_path",
+    "read_refusal_reason",
+    "write_rule",
+]

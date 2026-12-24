@@ -57,6 +57,7 @@ import type {
   ProjectOrigin,
   ProjectSummary,
   SearchResult,
+  SkillList,
 } from "./types";
 import { readableTitle } from "../lib/sessionTitle";
 import type { components } from "./generated";
@@ -551,6 +552,18 @@ export const backend = {
     }
     return response.text();
   },
+  /** A whole conversation as a document to read; Markdown and JSON are above. */
+  exportSessionDocument: async (id: string, format: "docx" | "pdf" | "html") => {
+    const token = await authToken();
+    const response = await fetch(
+      `/api/v1/sessions/${encodeURIComponent(id)}/export?format=${format}`,
+      { headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "no-store" },
+    );
+    if (!response.ok) {
+      throw apiError(response.status, await response.json().catch(() => null), "Export failed");
+    }
+    return response.blob();
+  },
   importSession: (document: Record<string, unknown>) =>
     api<{ id: string; mode: string; title: string }>(
       "/sessions/import",
@@ -562,6 +575,7 @@ export const backend = {
   revokeAccessGrant: (id: string) =>
     api<void>(`/apps/access/grants/${encodeURIComponent(id)}`, { method: "DELETE" }),
   accessBlocklist: () => api<Blocklist>("/apps/access/blocklist"),
+  skills: () => api<SkillList>("/apps/skills"),
   mcpServers: async () => (await api<{ servers: McpServer[] }>("/apps/mcp/servers")).servers,
   addMcpServer: (value: McpServerCreateInput) =>
     api<McpServer>("/apps/mcp/servers", { method: "POST", body: JSON.stringify(value) }),
@@ -636,6 +650,7 @@ export const backend = {
       restore: string[];
       remove: string[];
       changed_since: string[];
+      left_out?: string[];
     }>(`/sessions/${encodeURIComponent(sessionId)}/rewind-preview?seq=${seq}`, undefined, 120_000),
   previewRollback: (sessionId: string, runId: string) =>
     api<{
@@ -643,6 +658,8 @@ export const backend = {
       remove: string[];
       /** Changed after the turn ended, and lost if it is rolled back. */
       changed_since: string[];
+      /** Kept as they are: the snapshot does not hold them. */
+      left_out?: string[];
     }>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback-preview`,
       undefined,
@@ -656,8 +673,29 @@ export const backend = {
       removed: string[];
       /** Left in place: behind a link, or held open by another program. */
       skipped?: string[];
+      left_out?: string[];
+      undo_commit?: string | null;
     }>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback`,
+      { method: "POST" },
+      120_000,
+    ),
+  previewUndoRollback: (sessionId: string, runId: string) =>
+    api<{ restore: string[]; remove: string[]; changed_since: string[]; left_out: string[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/undo-rollback-preview`,
+      undefined,
+      120_000,
+    ),
+  undoRollback: (sessionId: string, runId: string) =>
+    api<{
+      status: string;
+      run_id: string;
+      restored: number;
+      removed: string[];
+      skipped: string[];
+      left_out: string[];
+    }>(
+      `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/undo-rollback`,
       { method: "POST" },
       120_000,
     ),

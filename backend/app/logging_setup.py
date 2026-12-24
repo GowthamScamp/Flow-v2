@@ -6,6 +6,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -22,6 +23,20 @@ _context: contextvars.ContextVar[dict[str, str | None] | None] = contextvars.Con
 )
 _record_fields = frozenset(logging.makeLogRecord({}).__dict__)
 
+#: Libraries that log the full address of every request they make: a search holds
+#: the user's own words, a remote server's address may hold a key. Only their
+#: warnings are kept, whatever the level.
+REQUEST_LOGGERS = ("httpx", "httpcore")
+#: What follows the path in one of uvicorn's own lines (``GET /api/v1/sessions?q=…``).
+#: The window searches Flow this way, so it holds what the user typed.
+_ADDRESS_QUERY = re.compile(r"\?[^\s\"\\]*")
+
+
+def without_queries(line: str) -> str:
+    """A line of uvicorn's without what was asked for, only where."""
+
+    return _ADDRESS_QUERY.sub("", line)
+
 
 @contextmanager
 def log_context(**fields: str | None) -> Iterator[None]:
@@ -35,11 +50,14 @@ def log_context(**fields: str | None) -> Iterator[None]:
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         RedactingFilter().filter(record)
+        message = record.getMessage()
+        if str(record.name).startswith("uvicorn"):
+            message = without_queries(message)
         payload: dict[str, object] = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": message,
             **(_context.get() or {}),
         }
         extra = {
@@ -103,6 +121,11 @@ def configure_logging(data_dir: Path, level: str) -> Callable[[], None]:
         logger.handlers = []
         logger.propagate = True
         logger.setLevel(level.upper())
+    quieted = []
+    for name in REQUEST_LOGGERS:
+        logger = logging.getLogger(name)
+        quieted.append((logger, logger.level))
+        logger.setLevel(logging.WARNING)
 
     def close() -> None:
         for handler in handlers:
@@ -112,6 +135,8 @@ def configure_logging(data_dir: Path, level: str) -> Callable[[], None]:
         for logger, previous_handlers, propagate, previous_logger_level in routed:
             logger.handlers = previous_handlers
             logger.propagate = propagate
+            logger.setLevel(previous_logger_level)
+        for logger, previous_logger_level in quieted:
             logger.setLevel(previous_logger_level)
 
     return close

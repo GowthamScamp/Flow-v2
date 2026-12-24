@@ -616,7 +616,7 @@ export interface paths {
          * List Documents
          * @description Every document in the library, newest first.
          *
-         *     Reading is allowed even with semantic memory off: the panel should render
+         *     Reading is allowed even with Memory off: the panel should render
          *     an empty library rather than an error the user cannot act on from there.
          */
         get: operations["list_documents_api_v1_documents_get"];
@@ -1420,9 +1420,50 @@ export interface paths {
          *
          *     Covers edits, files created or deleted, and side effects of commands the
          *     turn ran. Refused while a run owns the workspace. The state being replaced
-         *     is snapshotted first and returned, so the rollback can be undone.
+         *     is snapshotted first, so the rollback can be undone.
          */
         post: operations["rollback_turn_api_v1_sessions__session_id__turns__run_id__rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/turns/{run_id}/undo-rollback-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Undo Rollback
+         * @description What undoing this turn's rollback would change, without changing it.
+         */
+        get: operations["preview_undo_rollback_api_v1_sessions__session_id__turns__run_id__undo_rollback_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/turns/{run_id}/undo-rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Rollback
+         * @description Put back what rolling this turn back replaced. The turn can then be rolled
+         *     back again.
+         */
+        post: operations["undo_rollback_api_v1_sessions__session_id__turns__run_id__undo_rollback_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1721,9 +1762,10 @@ export interface paths {
          * @description Sign in to a remote server.
          *
          *     Flow asks the server where to sign in, opens that page in the user's own
-         *     browser, and waits (up to five minutes) for them to finish there. The
-         *     tokens are kept in the system's credential store, where the server's
-         *     connections find them; they are never returned or logged.
+         *     browser, and waits (up to five minutes) for them to finish there. Signing
+         *     in again meanwhile starts over. The tokens are kept in the system's
+         *     credential store, where the server's connections find them; they are never
+         *     returned or logged.
          */
         post: operations["sign_in_mcp_server_api_v1_apps_mcp_servers__server_id__sign_in_post"];
         delete?: never;
@@ -1831,7 +1873,8 @@ export interface paths {
         /**
          * Sign In Connector
          * @description Sign in to a connector's service in the user's own browser (up to five
-         *     minutes). The tokens are kept in the system's credential store.
+         *     minutes). Signing in again meanwhile starts over. The tokens are kept in the
+         *     system's credential store.
          */
         post: operations["sign_in_connector_api_v1_apps_connectors__connector_id__sign_in_post"];
         delete?: never;
@@ -1854,6 +1897,26 @@ export interface paths {
          * @description Forget a connector's sign-in. Its settings stay.
          */
         post: operations["sign_out_connector_api_v1_apps_connectors__connector_id__sign_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Skills
+         * @description The skills in Flow's data folder, read now, as a new task reads them.
+         */
+        get: operations["list_skills_api_v1_apps_skills_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2809,7 +2872,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "approval_edit_too_large" | "artifact_not_found" | "artifact_read_only" | "artifact_persistence_failed" | "authentication_required" | "checkpoint_conflict" | "checkpoint_invalid" | "checkpoint_not_found" | "checkpoint_revert_failed" | "checkpoint_workspace_mismatch" | "citation_validation_failed" | "conflict" | "desktop_control_unavailable" | "document_index_failed" | "document_not_found" | "document_unreadable" | "empty_prompt" | "empty_response" | "entry_exists" | "entry_not_found" | "entry_unavailable" | "file_changed" | "file_not_found" | "file_not_utf8" | "file_too_large" | "file_unavailable" | "graceful_shutdown_unavailable" | "graph_building" | "graph_failed" | "graph_node_not_found" | "internal_error" | "invalid_artifact_update" | "invalid_content_length" | "invalid_message" | "invalid_run_status" | "library_unavailable" | "loopback_required" | "memory_degraded" | "memory_unavailable" | "model_inspection_unsupported" | "model_missing" | "not_found" | "ollama_error" | "ollama_unavailable" | "path_is_symlink" | "path_is_workspace_root" | "path_outside_workspace" | "persistence_error" | "privacy_cleanup_failed" | "privacy_settings_unavailable" | "prompt_too_large" | "provider_authentication_failed" | "provider_configuration_error" | "provider_connection_error" | "provider_context_length" | "provider_cancelled" | "provider_disabled" | "provider_endpoint_or_model_missing" | "provider_error" | "provider_http_error" | "provider_inference_probe_failed" | "provider_inference_probe_unsupported" | "provider_kind_invalid" | "provider_kind_unsupported" | "provider_payment_required" | "provider_rate_limited" | "provider_refused" | "provider_overloaded" | "provider_server_error" | "provider_stream_incomplete" | "provider_timeout" | "provider_secret_missing" | "provider_unavailable" | "report_failed" | "report_not_found" | "report_too_large" | "request_too_large" | "research_not_running" | "research_plan_not_pending" | "research_resume_failed" | "run_error" | "run_budget_reached" | "run_cancelled" | "run_failed" | "run_tools_failed" | "run_finalization_failed" | "run_not_found" | "run_stuck" | "tool_output_not_found" | "run_persistence_unavailable" | "search_degraded" | "search_provider_error" | "session_busy" | "session_not_found" | "session_required" | "session_start_failed" | "session_sync_failed" | "session_sync_pending" | "settings_storage_error" | "source_not_found" | "terminal_not_active" | "validation_error" | "workspace_busy" | "workspace_unavailable";
+        ErrorCode: "approval_edit_too_large" | "artifact_not_found" | "artifact_read_only" | "artifact_persistence_failed" | "authentication_required" | "checkpoint_conflict" | "checkpoint_invalid" | "checkpoint_not_found" | "checkpoint_revert_failed" | "checkpoint_workspace_mismatch" | "citation_validation_failed" | "conflict" | "desktop_control_unavailable" | "document_index_failed" | "document_not_found" | "document_unreadable" | "empty_prompt" | "empty_response" | "entry_exists" | "entry_not_found" | "entry_unavailable" | "file_changed" | "file_not_found" | "file_not_utf8" | "file_too_large" | "file_unavailable" | "graceful_shutdown_unavailable" | "graph_building" | "graph_failed" | "graph_node_not_found" | "internal_error" | "invalid_artifact_update" | "invalid_content_length" | "invalid_message" | "invalid_run_status" | "library_unavailable" | "loopback_required" | "memory_degraded" | "memory_unavailable" | "model_inspection_unsupported" | "model_missing" | "model_out_of_memory" | "not_found" | "ollama_error" | "ollama_unavailable" | "path_is_symlink" | "path_is_workspace_root" | "path_outside_workspace" | "persistence_error" | "privacy_cleanup_failed" | "privacy_settings_unavailable" | "prompt_too_large" | "provider_authentication_failed" | "provider_configuration_error" | "provider_connection_error" | "provider_context_length" | "provider_cancelled" | "provider_disabled" | "provider_endpoint_or_model_missing" | "provider_error" | "provider_http_error" | "provider_inference_probe_failed" | "provider_inference_probe_unsupported" | "provider_kind_invalid" | "provider_kind_unsupported" | "provider_payment_required" | "provider_rate_limited" | "provider_refused" | "provider_overloaded" | "provider_server_error" | "provider_stream_incomplete" | "provider_timeout" | "provider_secret_missing" | "provider_unavailable" | "report_failed" | "report_not_found" | "report_too_large" | "request_too_large" | "research_not_running" | "research_plan_not_pending" | "research_resume_failed" | "run_error" | "run_budget_reached" | "run_cancelled" | "run_failed" | "run_tools_failed" | "run_finalization_failed" | "run_not_found" | "run_stuck" | "tool_output_not_found" | "run_persistence_unavailable" | "search_degraded" | "search_provider_error" | "session_busy" | "session_not_found" | "session_required" | "session_start_failed" | "session_sync_failed" | "session_sync_pending" | "settings_storage_error" | "source_not_found" | "terminal_not_active" | "validation_error" | "workspace_busy" | "workspace_unavailable";
         /** ErrorResponse */
         ErrorResponse: {
             code: components["schemas"]["ErrorCode"];
@@ -3947,6 +4010,35 @@ export interface components {
             /** Project Id */
             project_id?: string | null;
             settings?: components["schemas"]["ConversationSettings"] | null;
+        };
+        /** SkillList */
+        SkillList: {
+            /** Folder */
+            folder: string;
+            /** Skills */
+            skills: components["schemas"]["SkillView"][];
+            /** Problems */
+            problems: components["schemas"]["SkillProblemView"][];
+        };
+        /**
+         * SkillProblemView
+         * @description A folder that looks like a skill and could not be used, and why.
+         */
+        SkillProblemView: {
+            /** Name */
+            name: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * SkillView
+         * @description An installed skill as the model is told of it: never its instructions.
+         */
+        SkillView: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
         };
         /** ToolOutputResponse */
         ToolOutputResponse: {
@@ -13737,7 +13829,7 @@ export interface operations {
     export_session_api_v1_sessions__session_id__export_get: {
         parameters: {
             query?: {
-                format?: "md" | "json";
+                format?: "md" | "json" | "docx" | "pdf" | "html";
             };
             header?: {
                 authorization?: string | null;
@@ -15602,6 +15694,240 @@ export interface operations {
         };
     };
     rollback_turn_api_v1_sessions__session_id__turns__run_id__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    preview_undo_rollback_api_v1_sessions__session_id__turns__run_id__undo_rollback_preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_rollback_api_v1_sessions__session_id__turns__run_id__undo_rollback_post: {
         parameters: {
             query?: never;
             header?: {
@@ -18499,6 +18825,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_skills_api_v1_apps_skills_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillList"];
                 };
             };
             /** @description Bad Request */

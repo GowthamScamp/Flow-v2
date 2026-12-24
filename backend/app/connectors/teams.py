@@ -30,10 +30,8 @@ from .base import (
     join_bounded,
     names,
     one_line,
-    parse_time,
     path_part,
     text_arg,
-    when,
     when_iso,
 )
 from .text import html_to_text, plain_text
@@ -116,24 +114,37 @@ def _members(chat: dict[str, Any]) -> list[str]:
     ]
 
 
+def _last_message(chat: dict[str, Any]) -> str:
+    return str(get(chat, "lastMessagePreview", "createdDateTime") or "")
+
+
 async def list_chats(s: ApiSession, args: dict[str, Any]) -> str:
     top = int_arg(args, "top", default=15, low=1, high=50)
-    data = await s.get(f"{GRAPH}/me/chats", params={"$expand": "members", "$top": top})
+    # By the last message: a chat's own lastUpdatedDateTime is when it was
+    # renamed or someone joined, so a busy chat could read as months old, or be
+    # left out of the few asked for.
+    data = await s.get(
+        f"{GRAPH}/me/chats",
+        params={
+            "$expand": "members,lastMessagePreview",
+            "$orderby": "lastMessagePreview/createdDateTime desc",
+            "$top": top,
+        },
+    )
     chats = items(data)
     if not chats:
         return "No Teams chats."
-    # Graph's ISO times sort as text; a chat without one goes last.
-    chats.sort(
-        key=lambda chat: str(chat.get("lastUpdatedDateTime") or ""), reverse=True
-    )
+    # Graph's ISO times sort as text; a chat without a message goes last.
+    chats.sort(key=_last_message, reverse=True)
     blocks = []
     for index, chat in enumerate(chats, 1):
         kind = _CHAT_KINDS.get(str(chat.get("chatType")), "chat")
         topic = one_line(chat.get("topic"), 120)
         people = names(_members(chat), 6)
         title = topic or people or "(untitled)"
-        updated = when(parse_time(chat.get("lastUpdatedDateTime")))
-        lines = [f"{index}. {title} ({kind}, last active {updated})"]
+        said = _last_message(chat)
+        last = f"last message {when_iso(said)}" if said else "no messages"
+        lines = [f"{index}. {title} ({kind}, {last})"]
         if topic and people:
             lines.append(f"   With {people}")
         lines.append(f"   chat id: {chat.get('id')}")

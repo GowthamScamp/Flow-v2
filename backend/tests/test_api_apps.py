@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -190,6 +191,7 @@ def test_every_route_needs_the_launch_token(apps_api):
             "/api/v1/apps/mcp/servers/x/review", headers=bare, json={"pins": {}}
         ),
         client.delete("/api/v1/apps/mcp/servers/x", headers=bare),
+        client.get("/api/v1/apps/skills", headers=bare),
     ]
     assert [response.status_code for response in checks] == [401] * len(checks)
 
@@ -482,7 +484,7 @@ def test_a_server_that_does_not_answer_is_reported_and_stopped(
     apps_api, fake_server, monkeypatch
 ):
     client, _ = apps_api
-    monkeypatch.setattr(api_apps, "DISCOVER_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(api_apps, "START_TIMEOUT_S", 1.0)
     server = _add(client, _stdio_body(fake_server, env={"FAKE_HANG": "1"}))
 
     response = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/discover")
@@ -509,6 +511,45 @@ def test_a_server_that_exits_is_reported(apps_api, tmp_path):
     body = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/discover").json()
     assert body["ok"] is False
     assert body["message"]
+
+
+def test_a_server_that_cannot_start_says_why_without_its_secrets(apps_api, tmp_path):
+    client, _ = apps_api
+    script = tmp_path / "needs_key.py"
+    script.write_text(
+        "import os, sys\n"
+        "print('loading', file=sys.stderr)\n"
+        "print('config: ' + 'x' * 400, file=sys.stderr)\n"
+        "print('token ' + os.environ['MY_TOKEN'] + ' refused', file=sys.stderr)\n"
+        "print('MAIL_REGION is required', file=sys.stderr)\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    server = _add(
+        client,
+        {
+            "name": "Mail",
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": [str(script)],
+            "secret_env": {"MY_TOKEN": SECRET},
+        },
+    )
+
+    body = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/discover").json()
+
+    assert body["ok"] is False
+    first, config, token, last = body["message"].splitlines()
+    assert first == "Mail closed the connection. It last said:"
+    assert config.startswith("config: xxx") and len(config) == 150
+    assert token.startswith("token [") and token.endswith("refused")
+    assert last == "MAIL_REGION is required"
+    assert SECRET not in body["message"]
+
+
+def test_a_server_flow_starts_has_time_for_a_first_download() -> None:
+    # client.ts waits 120 s; closing the server takes up to 10 more.
+    assert 90 <= api_apps.START_TIMEOUT_S <= 105
 
 
 def test_checking_waits_for_apps_and_connectors_to_be_on(apps_api, fake_server):
@@ -778,6 +819,79 @@ def test_signing_in_to_a_remote_server_lets_it_be_checked(apps_api, monkeypatch)
     assert "tok-1" not in json.dumps(after)
 
 
+def _sign_in_twice(client: TestClient, path: str, opened: list[str]) -> list[Any]:
+    """Click Sign in, close the page that opens, and click again."""
+
+    replies: list[Any] = [None]
+
+    def first() -> None:
+        replies[0] = client.post(path)
+
+    clicked = threading.Thread(target=first)
+    clicked.start()
+    deadline = time.monotonic() + 10
+    while not opened and time.monotonic() < deadline:
+        time.sleep(0.01)
+    replies.append(client.post(path))
+    clicked.join(10)
+    assert not clicked.is_alive()
+    assert [reply.status_code for reply in replies] == [200, 200]
+    return [reply.json() for reply in replies]
+
+
+def test_a_second_click_starts_a_remote_sign_in_again(apps_api, monkeypatch):
+    client, _ = apps_api
+    opened = _signed_in_remote(monkeypatch)
+    finishes = api_apps.open_sign_in_page
+
+    def closed_then_finished(url: str) -> object:
+        return finishes(url) if opened else opened.append(url)
+
+    monkeypatch.setattr(api_apps, "open_sign_in_page", closed_then_finished)
+    server = _add(
+        client,
+        {"name": "Locked", "transport": "http", "url": "https://locked.test/mcp"},
+    )
+
+    first, second = _sign_in_twice(
+        client, f"/api/v1/apps/mcp/servers/{server['id']}/sign-in", opened
+    )
+
+    assert first["ok"] is False and "started it again" in first["message"]
+    assert second == {"ok": True, "message": "Signed in to Locked."}
+    assert len(opened) == 2 and api_apps._SIGNING_IN == {}
+
+
+def test_a_second_click_starts_a_connectors_sign_in_again(apps_api, monkeypatch):
+    client, _ = apps_api
+    client.put("/api/v1/apps/connectors/outlook", json={"client_id": "app-1"})
+    opened: list[str] = []
+
+    async def decline(url: str) -> None:
+        query = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        async with httpx.AsyncClient() as browser:
+            await browser.get(
+                query["redirect_uri"],
+                params={"error": "access_denied", "state": query["state"]},
+            )
+
+    def closed_then_declined(url: str) -> None:
+        opened.append(url)
+        if len(opened) == 2:
+            opened_tasks.append(asyncio.get_running_loop().create_task(decline(url)))
+
+    opened_tasks: list[asyncio.Task[None]] = []
+    monkeypatch.setattr(api_apps, "open_sign_in_page", closed_then_declined)
+
+    first, second = _sign_in_twice(
+        client, "/api/v1/apps/connectors/outlook/sign-in", opened
+    )
+
+    assert first["ok"] is False and "started it again" in first["message"]
+    assert second["ok"] is False and "access_denied" in second["message"]
+    assert len(opened) == 2 and api_apps._SIGNING_IN == {}
+
+
 def test_signing_in_is_only_for_remote_servers(apps_api, monkeypatch, fake_server):
     client, _ = apps_api
     opened = _signed_in_remote(monkeypatch)
@@ -808,6 +922,41 @@ def test_a_server_that_needs_no_sign_in_says_so(apps_api, monkeypatch):
 
     assert body["ok"] is True and "does not need" in body["message"]
     assert opened == []
+
+
+# ---- skills ----------------------------------------------------------------------
+
+
+def test_the_skills_list_names_each_one_and_what_could_not_be_read(apps_api, tmp_path):
+    client, _ = apps_api
+    folder = tmp_path / "data" / "skills"
+
+    empty = client.get("/api/v1/apps/skills").json()
+    assert empty == {"folder": str(folder), "skills": [], "problems": []}
+    assert not folder.exists()  # Looking makes nothing.
+
+    for name, text in (
+        ("letters", "---\nname: letters\ndescription: Write a\n  letter.\n---\nSTEPS"),
+        ("broken", "name: broken"),
+        ("silent", "---\nname: silent\n---\nSTEPS"),
+    ):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "SKILL.md").write_text(text, encoding="utf-8")
+    (folder / "just-files").mkdir()
+
+    response = client.get("/api/v1/apps/skills")
+
+    body = response.json()
+    assert body["skills"] == [{"name": "letters", "description": "Write a letter."}]
+    assert body["problems"] == [
+        {
+            "name": "broken",
+            "message": "Its SKILL.md front matter is not readable: SKILL.md does not "
+            "start with a --- front matter line.",
+        },
+        {"name": "silent", "message": "Its SKILL.md has no description."},
+    ]
+    assert "STEPS" not in response.text
 
 
 # ---- built-in connectors ----------------------------------------------------------

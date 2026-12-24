@@ -209,6 +209,25 @@ async def test_a_session_the_server_forgot_is_over() -> None:
 
 @pytest.mark.asyncio
 @guarded()
+async def test_a_bad_request_before_there_is_a_session_ends_nothing() -> None:
+    transport = HttpTransport(
+        "https://mcp.example.com/mcp",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda req: httpx.Response(400))
+        ),
+        name="remote",
+    )
+    try:
+        with pytest.raises(McpError, match="HTTP 400") as caught:
+            await transport.send(request(1, "initialize", {}))
+        assert not isinstance(caught.value, SessionEnded)
+        assert transport.alive
+    finally:
+        await transport.close()
+
+
+@pytest.mark.asyncio
+@guarded()
 async def test_an_error_status_or_a_strange_body_fails_the_request() -> None:
     def failing(req: httpx.Request) -> httpx.Response:
         return httpx.Response(500)

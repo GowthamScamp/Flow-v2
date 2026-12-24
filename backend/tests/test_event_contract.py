@@ -6,6 +6,9 @@ mark, and a task with one failed step could not be opened again: each side's
 own tests passed. So the real builders write one sample of each shape here, and
 ``frontend/src/ws/contract.test.ts`` reads that same file with the real decoder.
 
+The frames ``ws.py`` builds itself come from a scripted run through the real socket
+(contract_run.py), and every name it can send has a sample or a reason below.
+
 A changed shape changes the file, which is then written again on purpose:
 
     FLOW_UPDATE_GOLDEN=1 python -m pytest tests/test_event_contract.py
@@ -13,18 +16,24 @@ A changed shape changes the file, which is then written again on purpose:
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import json
 import os
 import typing
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from app import ws as ws_module
 from app.agent import events as ev
 from app.agent.content import ImagePart, TextPart
 from app.memory.catalog import AttachmentRow
 from app.memory.tree import PathEntry
 from app.protocol import canonical_event_payloads
 from app.transcript_wire import last_prompt_wire, path_wire
+from tests.contract_run import record, record_code_graph, samples
 
 SAMPLES = (
     Path(__file__).resolve().parents[2] / "frontend" / "src" / "ws" / "contract.json"
@@ -138,9 +147,73 @@ def _samples() -> list[dict[str, Any]]:
     return [{"type": name, "payload": payload} for name, payload in pairs]
 
 
-def test_the_samples_the_window_is_tested_with_are_what_the_server_sends() -> None:
+#: Sent by ``ws.py`` and left without a sample, with the reason.
+_WITHOUT_A_SAMPLE = {
+    "prompt_ack": "only the socket's own bookkeeping reads it (ws/client.ts)",
+    "message_completed": "repeats the deltas, so the window ignores it",
+}
+#: Names ``ws.py`` passes on without spelling them out, by how it writes them.
+_PASSED_ON = {
+    # The loop's events: _LOOP_EVENTS has one of each.
+    "event_type",
+    # The code graph's: record_code_graph.
+    "str(event.get('type', 'graph_status'))",
+}
+
+
+def _sent_by_ws() -> tuple[set[str], set[str]]:
+    """The event names in ``ws.py``, and the ones it does not spell out."""
+
+    tree = ast.parse(Path(ws_module.__file__).read_text(encoding="utf-8"))
+    named: set[str] = set()
+    passed_on: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("send", "envelope")
+            and node.args
+        ):
+            name = node.args[0]
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                named.add(name.value)
+            else:
+                passed_on.add(ast.unparse(name))
+    return named, passed_on
+
+
+@pytest.fixture(scope="module")
+def current(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, Any]]:
+    """Every sample, as this version of the server makes it."""
+
+    root = tmp_path_factory.mktemp("contract")
+    with pytest.MonkeyPatch.context() as patch:
+        frames = record(root, patch)
+    named, _passed_on = _sent_by_ws()
+    graph = asyncio.run(record_code_graph(root))
+    direct = samples(frames, named - set(_WITHOUT_A_SAMPLE), root)
+    everything = _samples() + direct + samples(graph, {g["type"] for g in graph}, root)
     # Compared as JSON: the frontend's formatter lays the file out its own way.
-    current = json.loads(json.dumps(_samples()))
+    result: list[dict[str, Any]] = json.loads(json.dumps(everything))
+    return result
+
+
+def test_every_event_the_connection_sends_has_a_sample(current) -> None:
+    named, passed_on = _sent_by_ws()
+    sampled = {sample["type"] for sample in current}
+
+    assert named - sampled - set(_WITHOUT_A_SAMPLE) == set(), (
+        "ws.py sends an event the window is not tested with: have contract_run.py "
+        "bring it about, or say in _WITHOUT_A_SAMPLE why it has no sample"
+    )
+    assert set(_WITHOUT_A_SAMPLE) <= named, "a reason for an event no longer sent"
+    assert passed_on == _PASSED_ON
+    assert {"graph_progress", "graph_status", "graph_updated"} <= sampled
+
+
+def test_the_samples_the_window_is_tested_with_are_what_the_server_sends(
+    current,
+) -> None:
     if UPDATE:
         text = json.dumps(current, indent=2, ensure_ascii=False) + "\n"
         SAMPLES.write_text(text, encoding="utf-8", newline="\n")

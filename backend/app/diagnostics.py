@@ -15,11 +15,14 @@ from typing import Any
 
 from . import config as config_module
 from .audit import redact_sensitive
+from .logging_setup import REQUEST_LOGGERS, without_queries
 from .memory.db import SessionStore
 from .settings import AppSettings, SettingsService
 
 MAX_LOG_FILE_BYTES = 2 * 1024 * 1024
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
+#: How a line of these loggers reads, in backend.log and copied into desktop.log.
+_REQUEST_LINES = tuple(f'"logger": "{name}' for name in REQUEST_LOGGERS)
 
 
 def _versions() -> dict[str, str]:
@@ -54,6 +57,12 @@ def _log_text(path: Path, data_dir: Path) -> str | None:
         decoded = content.decode("utf-8", errors="replace")
         safe_lines = []
         for line in decoded.splitlines():
+            # Earlier versions logged every address asked for, search words
+            # included, and their lines stay until the logs rotate.
+            if any(mark in line for mark in _REQUEST_LINES):
+                continue
+            if '"logger": "uvicorn' in line:
+                line = without_queries(line)
             try:
                 record = json.loads(line)
             except (json.JSONDecodeError, RecursionError):

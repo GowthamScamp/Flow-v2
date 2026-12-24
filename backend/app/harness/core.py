@@ -67,6 +67,7 @@ from ..agent.events import (
     UsageEvent,
 )
 from ..llm.base import CompletionRequest, CompletionResult, StopReason, StreamEvent
+from ..text_safety import StreamedText, well_formed, well_formed_json
 from ..tools.base import ToolResult
 from ..tools.registry import ToolRegistry
 
@@ -143,7 +144,7 @@ def display_args(arguments: str | None) -> dict[str, Any]:
         value = json.loads(arguments) if arguments else {}
     except json.JSONDecodeError:
         return {}
-    return value if isinstance(value, dict) else {}
+    return well_formed_json(value) if isinstance(value, dict) else {}
 
 
 #: How a stored message points at an attachment (attachments.REFERENCE_PREFIX).
@@ -362,16 +363,19 @@ async def run_turn(
                 yield event
             return
 
-        # What the user typed while the last round ran. It follows the tool
-        # results, so every call in the history is still answered.
-        for typed in io.take_steering():
-            io.history.append(ChatMessage(role="user", content=typed))
-
+        # Asked before the next message is taken: at the last step this ends the
+        # turn, and what was typed then starts the next pass instead of being
+        # added to a turn that is over.
         stop = _first_stop(extension.before_round(state) for extension in extensions)
         if stop is not None:
             for event in stop.events:
                 yield event
             return
+
+        # What the user typed while the last round ran. It follows the tool
+        # results, so every call in the history is still answered.
+        for typed in io.take_steering():
+            io.history.append(ChatMessage(role="user", content=typed))
         io.on_round(index + 1)
 
         outgoing = io.request_history()
@@ -405,12 +409,17 @@ async def run_turn(
 
         io.pending_text.clear()
         reasoning: list[str] = []
+        said, thought = StreamedText(), StreamedText()
         result: CompletionResult | None = None
         async with aclosing(io.stream(request, cancel)) as stream:
             async for chunk in stream:
                 if chunk.type == "text_delta":
-                    io.pending_text.append(chunk.delta)
-                    yield TextDeltaEvent(delta=chunk.delta)
+                    delta = said.add(chunk.delta)
+                    if chunk.delta and not delta:
+                        # Half of a character pair, waiting for the other half.
+                        continue
+                    io.pending_text.append(delta)
+                    yield TextDeltaEvent(delta=delta)
                 elif chunk.type == "reasoning_delta":
                     if state.continuing is not None:
                         # Finishing a cut-off answer: thinking shown here
@@ -418,8 +427,12 @@ async def run_turn(
                         continue
                     # Shown, but kept out of the answer: thinking belongs to
                     # the turn that produced it, not the conversation (B-041).
-                    reasoning.append(chunk.delta)
-                    yield ReasoningDeltaEvent(delta=chunk.delta)
+                    delta = thought.add(chunk.delta)
+                    if chunk.delta and not delta:
+                        # Half of a character pair, waiting for the other half.
+                        continue
+                    reasoning.append(delta)
+                    yield ReasoningDeltaEvent(delta=delta)
                 elif chunk.type == "retry":
                     yield RetryEvent(
                         attempt=chunk.attempt,
@@ -453,9 +466,16 @@ async def run_turn(
                 yield event
             return
 
+        if rest := said.rest():
+            io.pending_text.append(rest)
+            yield TextDeltaEvent(delta=rest)
         yield io.usage_event(result, fitted.input_tokens)
 
         assistant = result.message
+        if isinstance(assistant.content, str):
+            assistant.content = well_formed(assistant.content)
+        for call in assistant.tool_calls:
+            call.arguments = well_formed(call.arguments)
         text_buffer = "".join(io.pending_text)
         io.pending_text.clear()
         # Fall back to the streamed text if the client didn't set content.

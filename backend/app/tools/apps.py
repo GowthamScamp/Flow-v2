@@ -25,6 +25,12 @@ from .validate import validate_against_schema
 
 #: How many tools one search returns at most.
 MAX_FOUND = 8
+#: The most of one text the approval card shows. More is left out, and it says so.
+MAX_SHOWN = 8_000
+#: The most of all the arguments together.
+MAX_SHOWN_IN_ALL = 40_000
+#: A value longer than this goes after the short ones.
+_LONG = 200
 _WORDS = re.compile(r"[a-z0-9]+")
 
 
@@ -47,6 +53,44 @@ def _schema_line(schema: dict[str, Any]) -> str:
     if len(properties) > 12:
         parts.append(f"and {len(properties) - 12} more")
     return ", ".join(parts)
+
+
+def _cut(text: str, limit: int) -> str:
+    hidden = len(text) - limit
+    if hidden <= 0:
+        return text
+    return f"{text[:limit]} … [{hidden:,} more characters, not shown here]"
+
+
+def _short_first(value: Any) -> Any:
+    """``value`` with short fields before long ones and long texts cut: a bcc is
+    not to be found only after a long body."""
+
+    if isinstance(value, dict):
+        shown = {name: _short_first(item) for name, item in value.items()}
+        return dict(
+            sorted(
+                shown.items(),
+                key=lambda pair: len(json.dumps(pair[1], ensure_ascii=False)) > _LONG,
+            )
+        )
+    if isinstance(value, list):
+        return [_short_first(item) for item in value]
+    return _cut(value, MAX_SHOWN) if isinstance(value, str) else value
+
+
+def shown_arguments(arguments: dict[str, Any]) -> str:
+    """A call's arguments for the approval card, with nothing left out unsaid."""
+
+    text = json.dumps(_short_first(arguments), ensure_ascii=False, indent=1)
+    hidden = len(text) - MAX_SHOWN_IN_ALL
+    if hidden <= 0:
+        return text
+    # Said before them, where it cannot be missed.
+    return (
+        f"(Too long to show whole: the last {hidden:,} characters are missing.)\n"
+        + text[:MAX_SHOWN_IN_ALL]
+    )
 
 
 class FindToolsTool(Tool):
@@ -168,15 +212,19 @@ class UseToolTool(Tool):
                 # What the call would do could not be shown, so it is not asked
                 # about: nobody can agree to what they have not seen.
                 return ToolResult.failure(f"{entry.server_name}: {about.text}")
-            shown = json.dumps(arguments, ensure_ascii=False, indent=1)[:4_000]
             label = entry.tool.title or entry.tool.name
             answer = await ctx.approve(
                 ApprovalRequest(
                     kind="mcp_servers",
                     summary=f"Use {entry.server_name}: {label}",
                     detail=(
-                        (f"{about.text[:4_000]}\n\n" if about is not None else "")
-                        + f"{entry.tool.description[:600]}\n\nArguments:\n{shown}"
+                        (
+                            f"{_cut(about.text, MAX_SHOWN)}\n\n"
+                            if about is not None
+                            else ""
+                        )
+                        + f"{_cut(entry.tool.description, 600)}\n\n"
+                        + f"Arguments:\n{shown_arguments(arguments)}"
                     ).strip(),
                     tool_call_id=ctx.current_tool_call_id,
                     tool_name=self.name,

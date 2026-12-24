@@ -12,6 +12,10 @@ from typing import Annotated, Literal, TypeAlias
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
 
 from ..research.sources import MAX_DOMAINS, normalize_domain
+from ..text_safety import well_formed_json
+
+#: The longest direction a research run takes while it works.
+MAX_STEER_CHARS = 1_000
 
 
 class ClientMessageBase(BaseModel):
@@ -87,7 +91,7 @@ class ResearchControlMessage(ClientMessageBase):
     sub_questions: list[Annotated[str, Field(min_length=1, max_length=500)]] | None = (
         Field(default=None, max_length=12)
     )
-    text: str | None = Field(default=None, max_length=1_000)
+    text: str | None = Field(default=None, max_length=MAX_STEER_CHARS)
     run_id: str | None = Field(default=None, min_length=1, max_length=64)
     #: confirm_plan: the pages to read first, as edited (omitted: unchanged).
     source_urls: list[SourceUrl] | None = Field(default=None, max_length=10)
@@ -173,4 +177,5 @@ CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(
 def parse_client_message(value: object) -> ClientMessage:
     """Parse one strict discriminated client frame or raise ValidationError."""
 
-    return CLIENT_MESSAGE_ADAPTER.validate_python(value, strict=True)
+    # Text pasted with half an emoji in it is still the user's message.
+    return CLIENT_MESSAGE_ADAPTER.validate_python(well_formed_json(value), strict=True)

@@ -16,7 +16,9 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 WINDOWS_TERMINATION_TIMEOUT_SECONDS = 5.0
 
@@ -171,6 +173,56 @@ async def terminate_process_tree(
     )
 
 
+def end_with_flow(pid: int) -> object | None:
+    """Have Windows end a process and all it starts when Flow ends, however it ends.
+
+    For a server meant to run as long as Flow does. The process joins a job
+    whose only handle Flow holds, so Windows closes it with Flow even after a
+    crash. There is no memory limit, unlike a command's job (sandbox/job.py): a
+    model may rightly fill most of the memory.
+
+    Keep what this returns for as long as the process may run: letting go of it
+    ends the process. None where there are no jobs, or this one could not be set
+    up; the process then runs untied, as ``terminate_process_tree`` finds it.
+    """
+
+    if os.name != "nt":
+        return None
+    try:
+        import win32api
+        import win32con
+        import win32job
+
+        # types-pywin32 declares CreateJobObject as returning None.
+        create_job = cast(Callable[[None, str], int], win32job.CreateJobObject)
+        job = create_job(None, "")
+        limits = win32job.QueryInformationJobObject(
+            job, win32job.JobObjectExtendedLimitInformation
+        )
+        limits["BasicLimitInformation"]["LimitFlags"] |= (
+            win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        )
+        win32job.SetInformationJobObject(
+            job, win32job.JobObjectExtendedLimitInformation, limits
+        )
+        process = win32api.OpenProcess(
+            win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE, False, pid
+        )
+        try:
+            win32job.AssignProcessToJobObject(job, process)
+        finally:
+            win32api.CloseHandle(process)
+        return job
+    except Exception:
+        # The process may simply have finished already.
+        logging.getLogger(__name__).warning(
+            "Process %s is not tied to Flow and could outlive a crash",
+            pid,
+            exc_info=True,
+        )
+        return None
+
+
 def taskkill_executable() -> str:
     system_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR")
     if system_root:
@@ -181,6 +233,7 @@ def taskkill_executable() -> str:
 
 
 __all__ = [
+    "end_with_flow",
     "is_windows",
     "taskkill_executable",
     "terminate_posix_process_group",

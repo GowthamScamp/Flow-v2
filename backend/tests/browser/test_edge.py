@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.browser import downloads
 from app.browser import edge as edge_module
 from app.browser.edge import EdgeBrowser, download_folder, key_events, page_text
 from app.browser.errors import (
@@ -74,16 +76,16 @@ async def test_downloads_are_refused_until_a_granted_folder_is_named(
     await _open_shop(rig)
     first = rig.cdp.sent("Browser.setDownloadBehavior")
     assert [call.params["behavior"] for call in first] == ["deny"]
-    granted = download_folder(str(tmp_path))
-    assert granted is not None and download_folder(str(tmp_path / "gone")) is None
+    assert download_folder(str(tmp_path / "gone")) is None
 
     await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
     await rig.browser.act("e18", "click", downloads_to=str(tmp_path / "missing"))
 
     calls = rig.cdp.sent("Browser.setDownloadBehavior")
+    # Never into the granted folder itself: the browser replaces what is there.
     assert calls[1].params == {
-        "behavior": "allow",
-        "downloadPath": granted,
+        "behavior": "allowAndName",
+        "downloadPath": str(rig.browser._staging()),
         "eventsEnabled": True,
     }
     assert calls[2].params["behavior"] == "deny"
@@ -649,6 +651,138 @@ async def test_a_page_the_user_opened_is_never_taken(rig: Rig) -> None:
     assert rig.page.others["S2"].url == SHOP
 
 
+async def test_a_download_never_replaces_the_users_file(
+    rig: Rig, tmp_path: Path
+) -> None:
+    # The browser replaced it without a word (seen with a real Edge, 2026-12-24).
+    (tmp_path / "Budget.xlsx").write_bytes(b"the user's own")
+    await _open_shop(rig)
+    await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
+    staging = rig.browser._staging()
+
+    for guid in ("g1", "g2"):
+        await rig.cdp.emit(
+            "Browser.downloadWillBegin",
+            {"guid": guid, "frameId": TARGET, "suggestedFilename": "Budget.xlsx"},
+        )
+        (staging / guid).write_bytes(guid.encode())
+        await rig.cdp.emit(
+            "Browser.downloadProgress", {"guid": guid, "state": "completed"}
+        )
+        number = guid[1]
+        await eventually((tmp_path / f"Budget ({number}).xlsx").exists)
+        await eventually(lambda: not list(staging.iterdir()))
+
+    assert (tmp_path / "Budget.xlsx").read_bytes() == b"the user's own"
+    assert (tmp_path / "Budget (1).xlsx").read_bytes() == b"g1"
+    assert (tmp_path / "Budget (2).xlsx").read_bytes() == b"g2"
+    notes = (await rig.browser.snapshot()).notes
+    assert any("finished: Budget (2).xlsx in" in note for note in notes)
+
+
+async def test_a_click_that_downloads_does_not_wait_for_a_page(
+    rig: Rig, tmp_path: Path
+) -> None:
+    # It waited for a page to load, 30 seconds, and none was coming.
+    await _open_shop(rig)
+    rig.browser._nav_timeout = 30.0
+
+    async def downloads_a_file(params: dict[str, Any], _session: str | None) -> Any:
+        if params["type"] == "mouseReleased":
+            await rig.cdp.emit("Page.frameStartedLoading", {"frameId": TARGET}, SESSION)
+            await rig.cdp.emit(
+                "Browser.downloadWillBegin",
+                {"guid": "g1", "frameId": TARGET, "suggestedFilename": "a.zip"},
+            )
+        return {}
+
+    rig.cdp.handlers["Input.dispatchMouseEvent"] = downloads_a_file
+
+    result = await asyncio.wait_for(
+        rig.browser.act("e18", "click", downloads_to=str(tmp_path)), 5
+    )
+
+    assert result.navigated_to is None
+    assert any("Downloading a.zip" in note for note in result.notes)
+
+
+async def test_a_download_that_did_not_finish_leaves_nothing_behind(
+    rig: Rig, tmp_path: Path
+) -> None:
+    await _open_shop(rig)
+    await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
+    staging = rig.browser._staging()
+    await rig.cdp.emit(
+        "Browser.downloadWillBegin",
+        {"guid": "g1", "frameId": TARGET, "suggestedFilename": "a.zip"},
+    )
+    (staging / "g1").write_bytes(b"half")
+    await rig.cdp.emit("Browser.downloadProgress", {"guid": "g1", "state": "canceled"})
+    await eventually(lambda: not (staging / "g1").exists())
+
+    # One still under way when the browser closes.
+    (staging / "g2").write_bytes(b"half")
+    await rig.browser.aclose()
+
+    assert os.listdir(staging) == os.listdir(tmp_path) == []
+
+
+async def test_a_download_that_cannot_be_saved_says_so(
+    rig: Rig, tmp_path: Path
+) -> None:
+    await _open_shop(rig)
+    folder = tmp_path / "granted"
+    folder.mkdir()
+    await rig.browser.act("e18", "click", downloads_to=str(folder))
+    await rig.cdp.emit(
+        "Browser.downloadWillBegin",
+        {"guid": "g1", "frameId": TARGET, "suggestedFilename": "a.zip"},
+    )
+    (rig.browser._staging() / "g1").write_bytes(b"whole")
+    folder.rmdir()
+    await rig.cdp.emit("Browser.downloadProgress", {"guid": "g1", "state": "completed"})
+    await eventually(lambda: not rig.browser._saving)
+
+    notes = (await rig.browser.snapshot()).notes
+    assert any("could not be saved" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    ("suggested", "name"),
+    [
+        ("Budget.xlsx", "Budget.xlsx"),
+        ("..\\..\\Start Menu\\run.bat", "_.._Start Menu_run.bat"),
+        ("../x/.env", "_x_.env"),
+        ("a:b.txt", "a_b.txt"),
+        ("NUL.txt", "_NUL.txt"),
+        ("trailing. ", "trailing"),
+        ("", "download"),
+        ("...", "download"),
+        ("x" * 300 + ".pdf", "x" * 146 + ".pdf"),
+    ],
+)
+def test_a_page_names_a_file_and_nothing_else(suggested: str, name: str) -> None:
+    assert downloads.file_name(suggested) == name
+
+
+def test_another_drive_is_copied_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def elsewhere(*_args: object) -> None:
+        raise OSError(17, "The system cannot move the file to a different disk drive")
+
+    monkeypatch.setattr(downloads.os, "replace", elsewhere)
+    file = tmp_path / "g1"
+    file.write_bytes(b"whole")
+    folder = tmp_path / "granted"
+    folder.mkdir()
+
+    saved = downloads.move_in(file, str(folder), "a.zip")
+
+    assert saved.read_bytes() == b"whole" and saved.name == "a.zip"
+    assert not file.exists()
+
+
 async def test_a_download_goes_only_to_the_folder_of_the_task_that_has_it(
     rig: Rig, tmp_path: Path
 ) -> None:
@@ -660,10 +794,14 @@ async def test_a_download_goes_only_to_the_folder_of_the_task_that_has_it(
             "Browser.downloadWillBegin",
             {"guid": guid, "frameId": frame, "suggestedFilename": f"{guid}.exe"},
         )
+        # One may be whole before Flow's refusal reaches the browser.
+        (rig.browser._staging() / guid).write_bytes(b"x")
         await rig.cdp.emit(
             "Browser.downloadProgress", {"guid": guid, "state": "completed"}
         )
     await rig.until("Browser.cancelDownload", count=2)
+    await eventually(lambda: not list(rig.browser._staging().iterdir()))
+    await eventually(lambda: not rig.browser._saving)
 
     cancelled = [c.params["guid"] for c in rig.cdp.sent("Browser.cancelDownload")]
     assert cancelled == ["g1", "g3"]
@@ -672,6 +810,7 @@ async def test_a_download_goes_only_to_the_folder_of_the_task_that_has_it(
     assert any("Downloading g2.exe" in note for note in b)
     assert any("download finished" in note for note in b)
     assert not any("finished" in note for note in a)
+    assert os.listdir(tmp_path) == ["g2.exe"]
 
 
 async def test_the_page_unused_longest_makes_room(

@@ -125,6 +125,15 @@ class LLMClient(Protocol):
     def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]: ...
 
 
+@runtime_checkable
+class ThinkingControl(Protocol):
+    """A client that says how its model thinks within a small output limit."""
+
+    def bounded_thinking(
+        self, chosen: ReasoningOptions | None
+    ) -> tuple[ReasoningOptions | None, int]: ...
+
+
 __all__ = [
     "CacheHints",
     "ChatMessage",
@@ -142,6 +151,7 @@ __all__ = [
     "StreamRetry",
     "StreamTextDelta",
     "TextPart",
+    "ThinkingControl",
     "ToolCall",
     "ToolChoice",
     "Usage",

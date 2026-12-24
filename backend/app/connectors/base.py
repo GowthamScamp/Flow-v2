@@ -207,11 +207,23 @@ def items(value: object, key: str = "value") -> list[dict[str, Any]]:
 # ---- times --------------------------------------------------------------------
 
 
-def local_zone() -> tzinfo:
-    if LOCAL_TIMEZONE is not None:
-        return LOCAL_TIMEZONE
-    zone = datetime.now().astimezone().tzinfo
-    return zone if zone is not None else UTC
+def local_time(moment: datetime) -> datetime:
+    """``moment`` in the user's zone; one without a zone is there already.
+
+    By the clock of its own date, not today's: in December, a meeting in New
+    York in July is four hours behind Greenwich, not five.
+    """
+
+    zone = LOCAL_TIMEZONE
+    if zone is None:
+        try:
+            return moment.astimezone()
+        except (OSError, OverflowError, ValueError):
+            # Windows has no clock for a date before 1970 or after 3000.
+            zone = datetime.now().astimezone().tzinfo
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=zone)
+    return moment.astimezone(zone)
 
 
 def parse_time(value: object, *, assume: tzinfo = UTC) -> datetime | None:
@@ -231,8 +243,9 @@ def when(value: datetime | None, *, with_time: bool = True) -> str:
 
     if value is None:
         return "an unknown time"
-    local = value.astimezone(local_zone())
-    return local.strftime("%a %d %b %Y %H:%M" if with_time else "%a %d %b %Y")
+    return local_time(value).strftime(
+        "%a %d %b %Y %H:%M" if with_time else "%a %d %b %Y"
+    )
 
 
 def when_iso(value: object) -> str:
@@ -262,11 +275,10 @@ def moment_arg(args: Mapping[str, Any], name: str, *, end_of_day: bool) -> datet
             f"{name} must be an ISO 8601 date or time, like 2026-11-30 or "
             "2026-11-30T09:00."
         ) from None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=local_zone())
     if end_of_day and len(text) <= 10:
+        # Before its zone is known: a day the clocks change on is not 24 hours.
         moment += timedelta(days=1)
-    return moment
+    return moment if moment.tzinfo is not None else local_time(moment)
 
 
 def utc_text(moment: datetime) -> str:
@@ -299,7 +311,7 @@ __all__ = [
     "int_arg",
     "items",
     "join_bounded",
-    "local_zone",
+    "local_time",
     "moment_arg",
     "names",
     "one_line",

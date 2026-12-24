@@ -27,7 +27,7 @@ import re
 import secrets
 import time
 import webbrowser
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -40,6 +40,8 @@ from .protocol import McpError
 
 #: How long the user has to finish signing in.
 SIGN_IN_TIMEOUT_S = 300.0
+#: How long closing the listener waits for what the browser left open.
+CLOSE_TIMEOUT_S = 1.0
 _RESOURCE_METADATA = re.compile(r'resource_metadata="([^"]+)"')
 _SCOPE = re.compile(r'scope="([^"]+)"')
 #: Answers to a refresh that mean the sign-in is over. Any other failure (the
@@ -87,6 +89,27 @@ def pkce_pair() -> tuple[str, str]:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
+
+
+async def close_listener(
+    servers: Iterable[asyncio.Server], connections: Collection[asyncio.Task[Any]]
+) -> None:
+    """Stop listening for a sign-in answer, within ``CLOSE_TIMEOUT_S``.
+
+    Browsers open spare connections and send nothing on them. Waiting for one
+    held a finished sign-in up for ten seconds, so what is still open after a
+    moment is ended.
+    """
+
+    servers = list(servers)
+    for server in servers:
+        server.close()
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(CLOSE_TIMEOUT_S):
+            for server in servers:
+                await server.wait_closed()
+    for connection in list(connections):
+        connection.cancel()
 
 
 def _same_origin_or_https(url: str) -> str:
@@ -252,8 +275,8 @@ class OAuthClient:
         authorize_url = _same_origin_or_https(str(metadata["authorization_endpoint"]))
         token_endpoint = _same_origin_or_https(str(metadata.get("token_endpoint", "")))
         listener = _Callback()
-        await listener.start()
         try:
+            await listener.start()
             client_id = await self._register(metadata, listener.redirect_uri)
             verifier, code_challenge = pkce_pair()
             state = secrets.token_urlsafe(24)
@@ -399,6 +422,7 @@ class _Callback:
 
     def __init__(self) -> None:
         self._server: asyncio.Server | None = None
+        self._connections: set[asyncio.Task[Any]] = set()
         self._answer: asyncio.Future[dict[str, str]] | None = None
         self.redirect_uri = ""
 
@@ -418,15 +442,17 @@ class _Callback:
             raise SignInError("Signing in took too long; try again.") from None
 
     async def close(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            with contextlib.suppress(Exception):
-                await self._server.wait_closed()
-            self._server = None
+        server, self._server = self._server, None
+        if server is not None:
+            await close_listener([server], self._connections)
 
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._connections.add(task)
+            task.add_done_callback(self._connections.discard)
         try:
             line = await asyncio.wait_for(reader.readline(), 10)
             parts = line.decode("latin-1").split(" ")
@@ -467,5 +493,6 @@ __all__ = [
     "SignInError",
     "Tokens",
     "authorizer",
+    "close_listener",
     "pkce_pair",
 ]

@@ -527,6 +527,14 @@ export interface Blocklist {
   always_refused: string[];
 }
 
+/** The installed skills, and the folders that could not be used as one. */
+export interface SkillList {
+  /** Where skills are installed; it need not exist yet. */
+  folder: string;
+  skills: { name: string; description: string }[];
+  problems: { name: string; message: string }[];
+}
+
 export type McpPermission = "always" | "ask" | "block";
 
 /** A kept (approved) tool of an MCP server. */

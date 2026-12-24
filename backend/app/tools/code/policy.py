@@ -16,7 +16,8 @@ from enum import Enum
 from pathlib import Path
 
 from ...sandbox.jail import _real
-from ...sandbox.protected import is_secret_path
+from ...sandbox.protected import ask_before_write, is_secret_path
+from .secret_reads import printed_secret
 from .shell_parse import ParsedCommand, SimpleCommand, parse_command
 
 
@@ -359,7 +360,10 @@ _ENV_PROGRAM = re.compile(
     r"|^(?:\./)?node_modules/\.bin/([\w.-]+?)(?:\.cmd)?$",
     re.IGNORECASE,
 )
-_GIT_RISKY_FLAGS = ("--output", "--ext-diff", "--exec-path", "--upload-pack")
+#: Git takes the start of a long option for all of it.
+_GIT_RISKY_FLAGS = ("--out", "--ext-", "--exec", "--upload")
+#: With more words after it this is another command: ``git remote -v remove origin``.
+_NOTHING_MORE = ["git", "remote", "-v"]
 
 #: Writing here reaches no file anyone keeps.
 _NOWHERE = frozenset(
@@ -558,16 +562,28 @@ def _names_outside(parsed: ParsedCommand, workspace: Path | None) -> str | None:
 def _touches_protected(parsed: ParsedCommand) -> str | None:
     """What a command does that is asked about in every mode, or None."""
 
+    folder = ""
     for item in parsed.commands:
         targets = [target for _, target in item.redirects]
         for word in (*_paths_in(item.words[1:]), *targets):
-            if is_secret_path(word):
+            # Bash drops a backslash it has no use for: ``.en\v`` is .env.
+            if is_secret_path(word) or is_secret_path(word.replace("\\", "")):
                 return f"touching {word}, which may hold secrets"
             if _VCS_PARTS.intersection(_parts(word)):
                 return "touching version control's own files"
-        for operator, target in item.redirects:
-            if operator in _WRITES and "$" in target.replace("$null", ""):
-                return "writing to a path a variable decides"
+        written = [target for sign, target in item.redirects if sign in _WRITES]
+        program = item.words[0].lower() if item.words else ""
+        if any("$" in target.replace("$null", "") for target in written):
+            return "writing to a path a variable decides"
+        if program == "tee":
+            written += _paths_in(item.words[1:])
+        for target in written:
+            path = f"{folder}/{target}".replace("\\", "/")
+            reason = ask_before_write(posixpath.normpath(path))
+            if reason:
+                return f"writing {target}: {reason}"
+        if program in _CHANGES_FOLDER and len(item.words) == 2:
+            folder = f"{folder}/{item.words[1]}"
     return None
 
 
@@ -604,6 +620,13 @@ def evaluate_command(
     protected = _touches_protected(parsed)
     if protected:
         return PolicyResult(Verdict.NEEDS_APPROVAL, protected, always_ask=True)
+    printed = printed_secret(parsed, workspace) if workspace is not None else None
+    if printed:
+        return PolicyResult(
+            Verdict.NEEDS_APPROVAL,
+            f"printing {printed}, which may hold secrets",
+            always_ask=True,
+        )
     outside = _names_outside(parsed, workspace)
     if outside:
         # Asked about in every mode, Full auto too (the owner's review,
@@ -676,9 +699,18 @@ def command_allowlisted(
         words = _program_words(item)
         if words is None or item.expands:
             return False
-        if not any(words[: len(prefix)] == prefix for prefix in prefixes):
+        if not any(
+            words[: len(prefix)] == prefix
+            and (prefix != _NOTHING_MORE or words == prefix)
+            for prefix in prefixes
+        ):
             return False
         if words[0] == "git" and any(w.startswith(_GIT_RISKY_FLAGS) for w in words):
+            return False
+        # Each of these names a program that ripgrep then runs.
+        if words[0] == "rg" and any(
+            word.split("=", 1)[0] in {"--pre", "--hostname-bin"} for word in words
+        ):
             return False
         arguments = item.words[len(item.words) - len(words) + 1 :]
         for path in _paths_in(arguments):

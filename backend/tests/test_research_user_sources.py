@@ -39,9 +39,10 @@ from app.research.pipeline import (
     user_urls,
 )
 from app.research.presets import PRESETS
-from app.tools.base import ToolContext
+from app.tools.base import ToolContext, ToolResult
 from app.tools.registry import ToolRegistry
 from app.tools.research.all import worker_registry
+from app.tools.research.fetch_page import FetchPageTool
 from app.tools.research.notes import NotesStore
 from app.tools.research.read_source import ReadSourceTool, best_passages
 from app.ws import research_file_loader
@@ -252,6 +253,37 @@ async def test_a_link_that_cannot_be_read_is_said_so():
         "these could not be read: https://missing.example/page (the page did not load)"
         in _text(events)
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (
+            "this PDF is larger than 20 MB, the most Flow reads here.",
+            "this PDF is larger than 20 MB, the most Flow reads here",
+        ),
+        ("could not fetch page: page returned HTTP 404", "page returned HTTP 404"),
+        # A network error's own text helps nobody.
+        ("could not fetch page: [Errno 11001] getaddrinfo", "the page did not load"),
+        (None, "it did not load in time"),
+    ],
+)
+async def test_the_reason_a_link_could_not_be_read_is_given(
+    monkeypatch: pytest.MonkeyPatch, error: str | None, detail: str
+):
+    async def fetch(self: object, args: dict, ctx: object) -> ToolResult:
+        if error is None:
+            await asyncio.sleep(30)
+        return ToolResult.failure(error or "")
+
+    monkeypatch.setattr(FetchPageTool, "execute", fetch)
+    pipeline, _ = _build(RoleModel(), search=FakeSearch())
+
+    events = await _run(pipeline, "Is https://a.example/report.pdf right about Kerr?")
+
+    [status] = _updates(events, "user_sources")[-1]["sources"]
+    assert (status["status"], status["detail"]) == ("failed", detail)
+    assert f"https://a.example/report.pdf ({detail})" in _text(events)
 
 
 async def test_a_link_is_read_within_the_modes_search_time(

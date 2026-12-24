@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
+import pytest
 import pytest_asyncio
 
 from .fake_cdp import FakeCdp
@@ -11,10 +12,13 @@ from .fake_page import Rig, make_rig
 
 
 @pytest_asyncio.fixture
-async def rig() -> AsyncIterator[Rig]:
+async def rig(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Rig]:
     cdp = FakeCdp()
     ws_url = await cdp.start()
-    made = make_rig(cdp, ws_url)
+    # The folder downloads pass through is beside the profile.
+    made = make_rig(
+        cdp, ws_url, profile_dir=tmp_path_factory.mktemp("browser") / "profile"
+    )
     try:
         yield made
     finally:

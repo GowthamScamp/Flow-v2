@@ -3,12 +3,14 @@
 Opt in with ``CODECHAT_RUN_LIVE_BROWSER=1``. It starts Edge with a profile in
 a new temporary folder (never the user's profile, never Flow's own data
 folder), opens a page served from this computer on 127.0.0.1, reads it, types
-into it and clicks it, and then closes only the Edge it started. No network
-beyond the loopback, no other window touched.
+into it and clicks it, and then closes only the Edge it started. A second test
+downloads a file, in a window nobody sees. No network beyond the loopback, no
+other window touched.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import sys
@@ -41,13 +43,25 @@ _PAGE = b"""<!doctype html>
 """
 
 
+_DOWNLOAD_PAGE = b'<!doctype html><title>Files</title><a href="/file">Budget</a>'
+
+
 class _Page(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        body = {"/file": b"from the page", "/files": _DOWNLOAD_PAGE}.get(
+            self.path, _PAGE
+        )
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(_PAGE)))
+        if self.path == "/file":
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header(
+                "Content-Disposition", 'attachment; filename="Budget.xlsx"'
+            )
+        else:
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(_PAGE)
+        self.wfile.write(body)
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -112,4 +126,40 @@ async def test_live_edge_reads_types_and_clicks_a_local_page(
     finally:
         await browser.aclose()
 
+    assert not browser.running
+
+
+@pytest.mark.asyncio
+async def test_live_edge_never_replaces_a_file_with_a_download(
+    local_page: str, temp_profile: Path
+) -> None:
+    if os.environ.get("CODECHAT_RUN_LIVE_BROWSER") != "1":
+        pytest.skip("set CODECHAT_RUN_LIVE_BROWSER=1 to start a real Edge")
+    from app.browser.edge import EdgeBrowser
+    from app.browser.launcher import launch
+
+    folder = temp_profile.parent / "granted"
+    folder.mkdir()
+    (folder / "Budget.xlsx").write_bytes(b"the user's own")
+    browser = EdgeBrowser(
+        profile_dir=temp_profile,
+        start=lambda: launch(temp_profile, extra_args=("--headless=new",)),
+        allowed_origins=(local_page,),
+    )
+    try:
+        snap = await browser.open(local_page + "/files", downloads_to=str(folder))
+        link = next(node.ref for node in snap.nodes if node.role == "link")
+        for number in (1, 2):
+            await browser.act(link, "click", downloads_to=str(folder))
+            saved = folder / f"Budget ({number}).xlsx"
+            for _ in range(100):
+                if saved.exists() and saved.stat().st_size:
+                    break
+                await asyncio.sleep(0.1)
+            assert saved.read_bytes() == b"from the page"
+    finally:
+        await browser.aclose()
+
+    assert (folder / "Budget.xlsx").read_bytes() == b"the user's own"
+    assert len(os.listdir(folder)) == 3
     assert not browser.running

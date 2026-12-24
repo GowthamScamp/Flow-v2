@@ -45,6 +45,11 @@ class ApprovalAnswer(Protocol):
 #: How long something the user just asked for outlasts a short reservation.
 SHORT_RESERVATION_WAIT_S = 10.0
 
+#: How long runs get to end by themselves when Flow closes. The desktop ends the
+#: whole process 15 seconds after asking (main.cjs), and what a run cut off here
+#: still has to save, the connected apps and the local model come after this.
+SHUTDOWN_GRACE_S = 8.0
+
 
 @dataclass
 class ActiveRun:
@@ -80,6 +85,8 @@ class ActivitySnapshot:
     busy: bool
     runs: int
     using_app: str | None
+    #: The task that uses the app, for the window's own chip. None: not known.
+    using_session: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {"busy": self.busy, "runs": self.runs, "using_app": self.using_app}
@@ -178,13 +185,17 @@ class ActivitySubscription:
 _ACTIVITY_LOCK = threading.Lock()
 _ACTIVITY_SUBSCRIBERS: set[ActivitySubscription] = set()
 _USING_APP: str | None = None
+_USING_SESSION: str | None = None
 
 
 def _current_activity() -> ActivitySnapshot:
     runs = sum(1 for entry in list(_SESSION_RUNS.values()) if not entry.task.done())
     using_app = _USING_APP
     return ActivitySnapshot(
-        busy=runs > 0 or using_app is not None, runs=runs, using_app=using_app
+        busy=runs > 0 or using_app is not None,
+        runs=runs,
+        using_app=using_app,
+        using_session=_USING_SESSION,
     )
 
 
@@ -241,18 +252,20 @@ def close_activity_subscriptions() -> None:
         subscription.close()
 
 
-def set_using_app(name: str | None) -> None:
+def set_using_app(name: str | None, session_id: str | None = None) -> None:
     """Record which desktop app computer use is driving, or ``None`` for none.
 
     The desktop shell shows its always-on-top indicator exactly while this is
     set, so computer-use code sets it before its first action and clears it
-    when it lets go of the desktop.
+    when it lets go of the desktop. ``session_id`` is the task that drives it:
+    only that one's window says so, and stops it.
     """
 
-    global _USING_APP
+    global _USING_APP, _USING_SESSION
     cleaned = " ".join(name.split())[:USING_APP_MAX_CHARS] if name else ""
     with _ACTIVITY_LOCK:
         _USING_APP = cleaned or None
+        _USING_SESSION = session_id if cleaned else None
     _publish_activity()
 
 
@@ -469,7 +482,7 @@ def keep_until_closed(task: asyncio.Task[object]) -> None:
     task.add_done_callback(_CLOSING.discard)
 
 
-async def shutdown_session_runs(grace_seconds: float = 15.0) -> None:
+async def shutdown_session_runs(grace_seconds: float = SHUTDOWN_GRACE_S) -> None:
     """Cooperatively stop and then reap every active agent task.
 
     Runs get ``grace_seconds`` to finish on their own after being asked to
@@ -530,6 +543,7 @@ def end_workspace_mutation(key: str) -> None:
 
 
 __all__ = [
+    "SHUTDOWN_GRACE_S",
     "USING_APP_MAX_CHARS",
     "ActivitySnapshot",
     "ActivitySubscription",

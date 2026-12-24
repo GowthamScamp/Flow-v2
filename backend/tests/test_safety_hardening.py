@@ -280,7 +280,8 @@ async def test_untrusted_local_sandbox_refuses_host_execution(tmp_path):
     result = await LocalSandbox(tmp_path, allow_host_execution=False).run("echo nope")
     assert not result.ok
     assert result.exit_code == 126
-    assert "Host execution is disabled" in result.stderr
+    assert "Commands are off for this folder" in result.stderr
+    assert "Permissions & sandbox → “Where commands run”" in result.stderr
 
 
 @pytest.mark.asyncio

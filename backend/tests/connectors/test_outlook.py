@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
+import sys
 from datetime import UTC, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import pytest
@@ -588,6 +592,39 @@ async def test_an_all_day_event_keeps_its_days_wherever_the_user_is(
     ]
 
 
+def test_times_follow_the_clock_of_their_own_date() -> None:
+    """In a process of its own: the computer's zone is read once, and US rules
+    move the clocks on 8 March 2026."""
+
+    script = (
+        "from app.connectors import base\n"
+        "print(base.when_iso('2026-01-15T15:00:00Z'))\n"
+        "print(base.when_iso('2026-07-15T14:00:00Z'))\n"
+        "print(base.when_iso('1950-01-01T00:00:00Z')[-10:-6])\n"
+        "args = {'day': '2026-03-08', 'at': '2026-07-15T10:00'}\n"
+        "for name, end in (('day', False), ('day', True), ('at', False)):\n"
+        "    print(base.utc_text(base.moment_arg(args, name, end_of_day=end)))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "TZ": "EST5EDT"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+
+    assert result.stdout.splitlines() == [
+        "Thu 15 Jan 2026 10:00",
+        "Wed 15 Jul 2026 10:00",
+        "1949",
+        "2026-03-08T05:00:00Z",
+        "2026-03-09T04:00:00Z",
+        "2026-07-15T14:00:00Z",
+    ]
+
+
 # ---- signing in -----------------------------------------------------------------
 
 
@@ -611,7 +648,7 @@ async def test_without_a_client_id_a_tool_says_outlook_needs_setup() -> None:
     assert result.is_error
     assert result.text.startswith("Outlook needs setup: Flow has no Microsoft app id")
     assert "FLOW_MS_CLIENT_ID" in result.text
-    assert "http://127.0.0.1/callback" in result.text
+    assert "the redirect URI http://localhost, and" in result.text
     assert r.requests == []
 
 

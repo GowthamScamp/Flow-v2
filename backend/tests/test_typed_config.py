@@ -143,6 +143,47 @@ def test_configured_frontend_must_have_a_built_entry(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("LOG_LEVEL", "warn"),
+        ("LLM_PROVIDER", "openai"),
+        ("QDRANT_URL", "localhost:6333"),
+        ("SANDBOX", "yes"),
+        ("OLLAMA_BASE_URL", "0.0.0.0"),
+    ],
+)
+def test_the_installed_app_starts_whatever_other_programs_set(variable, value):
+    """Such a variable is another program's; from source it is still refused."""
+    with pytest.raises(ValueError, match=variable):
+        load_config({variable: value})
+    cfg = load_config({variable: value, "FLOW_INSTALLED": "1"})
+    assert cfg == load_config({})
+
+
+def test_the_installed_app_still_reads_what_is_meant_for_it(tmp_path):
+    from app.audit import redact_sensitive
+
+    key = "opaque-key-of-the-users-own-program"
+    cfg = load_config(
+        {
+            "FLOW_INSTALLED": "1",
+            "DATA_DIR": str(tmp_path),
+            "FASTEMBED_CACHE_PATH": str(tmp_path / "models"),
+            "FLOW_MANAGE_LOCAL_MODELS": "0",
+            "TAVILY_API_KEY": key,
+        }
+    )
+    assert cfg.data_dir == tmp_path
+    assert cfg.fastembed_cache_path == tmp_path / "models"
+    assert cfg.manage_local_models is False
+    # Not used, and still kept out of logs: a command may print it.
+    assert cfg.tavily_api_key is None
+    assert key not in redact_sensitive(f"TAVILY_API_KEY is {key}")
+    with pytest.raises(ValueError, match="FLOW_ENABLE_DEMOS"):
+        load_config({"FLOW_INSTALLED": "1", "FLOW_ENABLE_DEMOS": "maybe"})
+
+
+@pytest.mark.parametrize(
     ("provider", "missing"),
     [
         ("ollama", "OLLAMA_MODEL"),

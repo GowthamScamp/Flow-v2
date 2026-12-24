@@ -17,6 +17,7 @@ from app.tools.office import (
     OfficeReadTool,
     OfficeWriteTool,
     office_tools,
+    places,
 )
 
 from .helpers import Approvals, context, make_docx, tiny_pdf
@@ -184,6 +185,51 @@ async def test_device_names_and_network_paths_are_refused(tmp_path: Path) -> Non
         assert device.ok, device.error
     assert not network.ok and "network paths" in (network.error or "")
     assert approvals.requests == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"\/server/share/file.docx",
+        "/\\server\\share\\file.docx",
+        "//server/share/file.docx",
+    ],
+)
+async def test_a_network_path_with_mixed_slashes_is_not_touched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    ctx, approvals = context(tmp_path, "edit")
+
+    def touched(*args: object) -> Path:
+        raise AssertionError("resolving a network path contacts that computer")
+
+    monkeypatch.setattr(places, "resolve_in_jail", touched)
+    result = await OfficeReadTool().execute({"path": path}, ctx)
+
+    assert not result.ok and "network paths" in (result.error or "")
+    assert approvals.requests == []
+
+
+async def test_a_change_says_where_the_old_text_still_is(tmp_path: Path) -> None:
+    from docx import Document
+
+    path = make_docx(tmp_path / "plan.docx")
+    document = Document(str(path))
+    document.sections[0].header.paragraphs[0].text = "We ship on Friday"
+    document.save(str(path))
+    ctx, _ = context(tmp_path, "edit")
+
+    header = await OfficeEditTool().execute(
+        {"path": str(path), "find": "We ship", "replace": "We send", "all": True}, ctx
+    )
+    body_only = await OfficeEditTool().execute(
+        {"path": str(path), "find": "count", "replace": "sum"}, ctx
+    )
+    read = await OfficeReadTool().execute({"path": str(path)}, ctx)
+
+    assert "The old text is still in its page headers" in header.output
+    assert body_only.ok and "still in" not in body_only.output
+    assert "not read: page headers)" in read.output.splitlines()[0]
 
 
 async def test_writing_a_word_file_with_an_edit_grant(tmp_path: Path) -> None:

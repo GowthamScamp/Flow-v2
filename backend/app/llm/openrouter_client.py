@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -105,7 +105,9 @@ class OpenRouterClient(OpenAICompatibleClient):
                 }
             ],
             temperature=0.0,
-            max_tokens=8,
+            # OpenAI's models refuse a request for fewer than 16 tokens, and a
+            # failed check keeps a working model from being used at all.
+            max_tokens=32,
             reasoning=ReasoningOptions(),
         )
         if self._supports_tools is False:
@@ -143,9 +145,7 @@ class OpenRouterClient(OpenAICompatibleClient):
         self, details: ProviderErrorDetails, status_code: int | None
     ) -> str:
         if status_code == 403 and not _is_key_failure(details, status_code):
-            # OpenRouter answers 403, with the key accepted, when moderation
-            # stops the input or the key's own spending limit is used up.
-            if "limit" in details.message.lower():
+            if _forbidden_by(details) == "limit":
                 return "provider_payment_required"
             return "provider_refused"
         return super()._error_code(details, status_code)
@@ -173,6 +173,12 @@ class OpenRouterClient(OpenAICompatibleClient):
                 + ("" if generic else f" Provider message: {raw}")
             )
         if status_code == 403 and not _is_key_failure(details, status_code):
+            if _forbidden_by(details) == "limit":
+                return (
+                    f"A spending limit on the OpenRouter account stopped this request "
+                    f"({http_label}): {raw.rstrip('.')}. Raise the limit in the "
+                    "OpenRouter account, then try again."
+                )
             return f"OpenRouter refused this request ({http_label}): {raw}"
         if _is_key_failure(details, status_code):
             return (
@@ -231,13 +237,39 @@ class OpenRouterClient(OpenAICompatibleClient):
 def _is_key_failure(details: ProviderErrorDetails, status_code: int | None) -> bool:
     """Whether the key itself was refused, not what was asked with it."""
 
-    labels = {details.error_type or "", details.provider_code or ""}
-    if status_code == 401 or labels & {"authentication", "invalid_api_key"}:
+    if status_code == 401 or _labels(details) & _KEY_LABELS:
         return True
+    return status_code == 403 and _forbidden_by(details) == "key"
+
+
+def _forbidden_by(details: ProviderErrorDetails) -> Literal["limit", "content", "key"]:
+    """What a 403 is about: OpenRouter sends one, with the key accepted, when a
+    spending limit is used up or a guardrail or moderation stops the input.
+
+    Its typed fields say which; the message's words decide only without them.
+    """
+
+    labels = _labels(details)
     text = details.message.lower()
-    return status_code == 403 and not any(
-        word in text for word in ("moderation", "flagged", "limit")
-    )
+    if details.limit_source or "payment_required" in labels:
+        return "limit"
+    if labels & _CONTENT_LABELS:
+        return "content"
+    if labels & _KEY_LABELS:
+        return "key"
+    if any(word in text for word in ("moderation", "flagged", "guardrail")):
+        return "content"
+    return "limit" if "limit" in text or "budget" in text else "key"
+
+
+def _labels(details: ProviderErrorDetails) -> set[str]:
+    return {
+        label.lower() for label in (details.error_type, details.provider_code) if label
+    }
+
+
+_KEY_LABELS = frozenset({"authentication", "invalid_api_key"})
+_CONTENT_LABELS = frozenset({"content_policy_violation", "refusal", "moderation"})
 
 
 __all__ = ["OpenRouterClient"]

@@ -827,7 +827,11 @@ class AgentLoop:
                     if event.type == "done":
                         result = event.result
                     elif event.type in {"text_delta", "reasoning_delta"}:
-                        generated_bytes += len(event.delta.encode("utf-8"))
+                        # A piece may end inside a character pair (text_safety.py);
+                        # here only its size counts.
+                        generated_bytes += len(
+                            event.delta.encode("utf-8", "surrogatepass")
+                        )
                     yield event
                 except StopAsyncIteration:
                     return

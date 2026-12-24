@@ -27,16 +27,17 @@ import logging
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..agent.content import content_text, parts_json
+from ..agent.content import TextPart, content_text, parts_json
 from ..agent.events import ChatMessage
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
+from ..text_safety import well_formed
 from ..usage import (
     ModelCallRecord,
     UsagePeriod,
@@ -45,7 +46,7 @@ from ..usage import (
     summarize_usage,
     usage_totals,
 )
-from . import catalog, tree
+from . import catalog, recovery, tree
 
 _log = logging.getLogger(__name__)
 
@@ -485,6 +486,28 @@ class CitationRow:
     claim_text: str
 
 
+def _storable(parameters: Any) -> Any:
+    if not isinstance(parameters, (tuple, list)):
+        return parameters
+    return [
+        well_formed(value) if isinstance(value, str) else value for value in parameters
+    ]
+
+
+class _Connection(sqlite3.Connection):
+    """Mends text SQLite cannot take, for every row there is.
+
+    Half of a character pair has no UTF-8 form, and one of them, in a connected app's
+    answer, kept a whole turn from being stored, its question included.
+    """
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        return super().execute(sql, _storable(parameters))
+
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:
+        return super().executemany(sql, map(_storable, parameters))
+
+
 class SessionStore:
     """Async-friendly wrapper over a SQLite file of sessions and messages."""
 
@@ -501,7 +524,9 @@ class SessionStore:
         # check_same_thread=False: each call runs on an arbitrary worker thread,
         # and we open/close a fresh connection per operation, so there's no
         # cross-thread sharing of a single connection object.
-        conn = sqlite3.connect(self._path, timeout=5.0, check_same_thread=False)
+        conn = sqlite3.connect(
+            self._path, timeout=5.0, check_same_thread=False, factory=_Connection
+        )
         try:
             ensure_private_file(self._path)
             conn.row_factory = sqlite3.Row
@@ -947,20 +972,27 @@ class SessionStore:
         session_id: str, seq: int, message: ChatMessage, now: float
     ) -> tuple[object, ...]:
         """One message flattened into INSERT parameter order."""
+        content = message.content
+        if isinstance(content, list):
+            # Written out as JSON here, before the connection could mend it.
+            content = [
+                part.model_copy(update={"text": well_formed(part.text)})
+                if isinstance(part, TextPart)
+                else part
+                for part in content
+            ]
         return (
             session_id,
             seq,
             message.role,
-            content_text(message.content)
-            if isinstance(message.content, list)
-            else message.content,
+            content_text(content) if isinstance(content, list) else content,
             json.dumps([tc.__dict__ for tc in message.tool_calls])
             if message.tool_calls
             else None,
             message.tool_call_id,
             message.name,
             now,
-            parts_json(message.content) if isinstance(message.content, list) else None,
+            parts_json(content) if isinstance(content, list) else None,
             int(message.incomplete),
             message.error_code,
             message.display_reasoning,
@@ -982,36 +1014,47 @@ class SessionStore:
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                (
-                    "SELECT COALESCE(MAX(seq), -1) + 1 AS "
-                    "next FROM messages WHERE session_id = ?"
-                ),
-                (session_id,),
-            ).fetchone()
-            start = row["next"]
-            # Each message continues the active branch: its parent is the leaf,
-            # and it becomes the new leaf.
-            parent = tree.active_leaf(conn, session_id)
-            for index, message in enumerate(messages):
-                cursor = conn.execute(
-                    "INSERT INTO messages "
-                    "(session_id, seq, role, content, "
-                    "tool_calls, tool_call_id, name, "
-                    "created_at, content_parts, incomplete, error_code, reasoning, "
-                    "parent_id, run_id) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        *self._row_values(session_id, start + index, message, now),
-                        parent,
-                        run_id,
-                    ),
-                )
-                parent = cursor.lastrowid
+            self._insert_messages(conn, session_id, messages, run_id, now)
             conn.execute(
-                "UPDATE sessions SET updated_at = ?, active_leaf_id = ? WHERE id = ?",
-                (now, parent, session_id),
+                "UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id)
             )
+
+    def _insert_messages(
+        self,
+        conn: sqlite3.Connection,
+        session_id: str,
+        messages: list[ChatMessage],
+        run_id: str | None,
+        now: float,
+    ) -> None:
+        """Continue the active branch: each message's parent is the leaf, and it
+        becomes the new leaf. The caller owns the transaction."""
+
+        row = conn.execute(
+            (
+                "SELECT COALESCE(MAX(seq), -1) + 1 AS "
+                "next FROM messages WHERE session_id = ?"
+            ),
+            (session_id,),
+        ).fetchone()
+        start = row["next"]
+        parent = tree.active_leaf(conn, session_id)
+        for index, message in enumerate(messages):
+            cursor = conn.execute(
+                "INSERT INTO messages "
+                "(session_id, seq, role, content, "
+                "tool_calls, tool_call_id, name, "
+                "created_at, content_parts, incomplete, error_code, reasoning, "
+                "parent_id, run_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    *self._row_values(session_id, start + index, message, now),
+                    parent,
+                    run_id,
+                ),
+            )
+            parent = cursor.lastrowid
+        tree.set_active_leaf(conn, session_id, parent)
 
     def _append_sync(self, session_id: str, message: ChatMessage) -> None:
         self._append_many_sync(session_id, [message])
@@ -1180,10 +1223,15 @@ class SessionStore:
             )
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
-    def _prune_older_than_sync(self, cutoff: float) -> list[str]:
-        """Delete sessions whose last activity is older than ``cutoff``.
+    def _prune_older_than_sync(self, cutoff: float, limit: int) -> list[str]:
+        """Delete sessions whose last activity is older than ``cutoff``, the
+        oldest ``limit`` of them.
 
         A pinned one stays: pinning is how the user says to keep it.
+
+        Deleting thousands at once held the database longer than another write
+        waits for it, so the caller asks again for the rest. Each call looks again
+        at what is old enough: a task the user has gone back to since is kept.
 
         Foreign-key cascades remove runs, plans, approvals, artifacts, and
         research provenance in the same transaction. Returned IDs let the
@@ -1191,10 +1239,11 @@ class SessionStore:
         """
 
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 "SELECT id FROM sessions WHERE updated_at < ? AND pinned_at IS NULL "
-                "ORDER BY updated_at",
-                (float(cutoff),),
+                "ORDER BY updated_at LIMIT ?",
+                (float(cutoff), limit),
             ).fetchall()
             session_ids = [str(row["id"]) for row in rows]
             if session_ids:
@@ -1432,7 +1481,38 @@ class SessionStore:
             ).fetchall()
             for row in private_runs:
                 self._purge_run_content(conn, str(row["id"]))
+        self._recover_cut_off_runs()
         return cursor.rowcount
+
+    def _recover_cut_off_runs(self) -> None:
+        """Give each task back the question and the work of a run that was cut off.
+
+        What says a run still needs it is that it has no messages, written with its
+        id in one transaction: a second start finds them and adds nothing, and one
+        that is cut off itself is tried again. A task that cannot be read is no
+        reason to keep Flow from opening.
+        """
+
+        with self._connect() as conn:
+            runs = recovery.cut_off_runs(conn)
+        for run in runs:
+            run_id, session_id = str(run["id"]), str(run["session_id"])
+            try:
+                with self._connect() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    messages = recovery.messages_from_events(
+                        recovery.stored_events(conn, run_id)
+                    )
+                    if messages:
+                        # When it was cut off, not now: starting Flow is no
+                        # activity in the task.
+                        self._insert_messages(
+                            conn, session_id, messages, run_id, run["cut_off_at"]
+                        )
+            except (sqlite3.Error, ValueError):
+                _log.warning(
+                    "Could not restore what a cut-off run had written", exc_info=True
+                )
 
     def _prune_empty_sessions_sync(self, older_than_seconds: float) -> int:
         """Delete conversations that were created but never used.
@@ -1442,7 +1522,8 @@ class SessionStore:
         and nothing ever removed one. Only a session with no title, no message,
         no run (a private run still leaves one), and no other row of any kind
         qualifies, and only once it is old enough that no send can still be on
-        its way to it.
+        its way to it. A file attached to a prompt not sent yet makes the task its
+        own: the typed text waits in the window under the task's id.
         """
 
         cutoff = time.time() - max(0.0, older_than_seconds)
@@ -1456,7 +1537,8 @@ class SessionStore:
                 "AND NOT EXISTS (SELECT 1 FROM approvals WHERE session_id=s.id) "
                 "AND NOT EXISTS (SELECT 1 FROM artifacts WHERE session_id=s.id) "
                 "AND NOT EXISTS (SELECT 1 FROM research_sources WHERE session_id=s.id) "
-                "AND NOT EXISTS (SELECT 1 FROM research_notes WHERE session_id=s.id)",
+                "AND NOT EXISTS (SELECT 1 FROM research_notes WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM attachments WHERE session_id=s.id)",
                 (cutoff,),
             )
         return cursor.rowcount
@@ -1575,8 +1657,8 @@ class SessionStore:
         """Drop the frames of runs that nothing can replay any more, for what
         was written before starting a run did it (``_create_run_sync``).
 
-        At most ``limit`` runs' worth: the window waits for this at launch, and
-        a long history would take longer than it waits. The next call goes on.
+        At most ``limit`` runs' worth, so a long history does not keep the
+        database busy for the whole of a launch. The next call goes on.
         """
 
         with self._connect() as conn:
@@ -2584,8 +2666,25 @@ class SessionStore:
     async def delete(self, session_id: str) -> None:
         await asyncio.to_thread(self._delete_sync, session_id)
 
-    async def prune_older_than(self, cutoff: float) -> list[str]:
-        return await asyncio.to_thread(self._prune_older_than_sync, cutoff)
+    async def prune_older_than(self, cutoff: float, *, limit: int = 100) -> list[str]:
+        return await asyncio.to_thread(self._prune_older_than_sync, cutoff, limit)
+
+    async def live_sessions(self, session_ids: Collection[str]) -> set[str]:
+        """Those of ``session_ids`` that still exist and are not deleted."""
+
+        if not session_ids:
+            return set()
+        return await asyncio.to_thread(self._live_sessions_sync, set(session_ids))
+
+    def _live_sessions_sync(self, session_ids: set[str]) -> set[str]:
+        placeholders = ", ".join("?" for _ in session_ids)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM sessions WHERE deleted_at IS NULL "
+                f"AND id IN ({placeholders})",
+                tuple(session_ids),
+            )
+            return {str(row["id"]) for row in rows}
 
     async def vector_deletions(self, limit: int = 100) -> list[str]:
         return await asyncio.to_thread(self._vector_deletions_sync, limit)

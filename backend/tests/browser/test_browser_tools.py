@@ -35,7 +35,7 @@ from app.tools.browser import (
 )
 
 from .fake_cdp import NO_REPLY
-from .fake_page import SESSION, TARGET, El, Rig, Site, shop_site
+from .fake_page import SESSION, TARGET, El, Rig, Site, eventually, shop_site
 
 SHOP = "https://shop.example.com/"
 BACKEND = Path(__file__).resolve().parents[2]
@@ -222,6 +222,22 @@ async def test_signing_in_and_sending_ask_even_with_plain_labels(rig: Rig) -> No
     tags = [request.risk_tags for request in approvals.requests]
     assert tags == [("sign_in",), ("sends_message",)]
     assert len(rig.cdp.sent("Input.dispatchKeyEvent")) == 2
+
+
+async def test_the_card_shows_all_that_is_typed_and_names_the_key(rig: Rig) -> None:
+    approvals = Approvals(ApprovalDecision(approved=False))
+    ctx = await _opened(rig, approvals)
+    text = "a" * 9_900 + " bcc everyone"
+
+    await _act(ctx, ref="e12", action="type", text=text)
+    await _act(ctx, ref="e15", action="press", text="Space")
+    await _act(ctx, ref="e16", action="press", text="Shift+" + " " * 60 + "Enter")
+
+    typed, space, enter = approvals.requests
+    assert text in typed.detail
+    assert "Place order" in space.summary and "Key: Space" in space.detail
+    assert enter.summary.startswith("Press Shift+Enter in")
+    assert not rig.cdp.sent("Input.dispatchKeyEvent")
 
 
 async def test_the_user_can_take_over_a_consequential_step(rig: Rig) -> None:
@@ -448,8 +464,15 @@ async def test_downloads_go_only_to_a_folder_granted_for_edit(
     await BrowserOpenTool().execute({"url": SHOP}, ctx)
 
     behaviors = rig.cdp.sent("Browser.setDownloadBehavior")
-    assert [call.params["behavior"] for call in behaviors] == ["deny", "allow"]
-    assert Path(behaviors[1].params["downloadPath"]).name == "edit"
+    assert [c.params["behavior"] for c in behaviors] == ["deny", "allowAndName"]
+    await rig.cdp.emit(
+        "Browser.downloadWillBegin",
+        {"guid": "g1", "frameId": TARGET, "suggestedFilename": "a.zip"},
+    )
+    (Path(behaviors[1].params["downloadPath"]) / "g1").write_bytes(b"x")
+    await rig.cdp.emit("Browser.downloadProgress", {"guid": "g1", "state": "completed"})
+    await eventually((editable / "a.zip").exists)
+    assert list(read_only.iterdir()) == []
 
 
 def test_the_group_is_three_short_tools() -> None:

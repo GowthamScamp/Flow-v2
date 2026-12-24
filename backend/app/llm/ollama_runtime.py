@@ -35,11 +35,12 @@ import httpx
 from pydantic import Field
 
 from ..audit import redact_sensitive
-from ..process_tree import terminate_process_tree
+from ..process_tree import end_with_flow, terminate_process_tree
 from ..sandbox.process import scrubbed_environment
 from ..settings.models import AppSettings, ProviderKind, ProviderProfile, StrictModel
 from .errors import ProviderConnectionError
 from .factory import keep_alive_for
+from .ollama_client import ollama_error_code
 
 _log = logging.getLogger(__name__)
 
@@ -192,6 +193,8 @@ class _Server:
     process: asyncio.subprocess.Process
     log_path: Path
     integrated_gpu: bool = False
+    #: What ends this server with Flow, held for as long as it may run.
+    tie: object | None = None
 
 
 class OllamaRuntime:
@@ -437,7 +440,10 @@ class OllamaRuntime:
                 raise ProviderConnectionError(
                     f"Ollama could not start: {exc}", code="ollama_start_failed"
                 ) from exc
-        return _Server(process, log_path, integrated_gpu)
+        # The shutdown below stops it; a crash, or Setup closing Flow, skips
+        # that, and the next Flow would take it for the user's own Ollama and
+        # leave the model in memory. Only ever this server, never theirs.
+        return _Server(process, log_path, integrated_gpu, end_with_flow(process.pid))
 
     async def ensure_loaded(
         self,
@@ -524,7 +530,7 @@ class OllamaRuntime:
                 detail = ""
             raise ProviderConnectionError(
                 detail or f"Ollama could not load {profile.model}.",
-                code="ollama_error",
+                code=ollama_error_code(detail),
             )
 
     async def unload(self, profile: ProviderProfile) -> ModelRuntimeStatus:

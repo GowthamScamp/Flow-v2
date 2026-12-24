@@ -8,6 +8,9 @@
 - **Excel** and **PowerPoint**: through openpyxl and python-pptx, imported on
   first use (formats.py): without them the call says the library is missing.
 
+What a file holds beside that (page headers, comments, charts) is named, so an
+answer does not pass for one from the whole file.
+
 Each reader takes the file's bytes, already bounded (files.py).
 """
 
@@ -15,7 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import io
-from collections.abc import Iterator
+import re
+import zipfile
+from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from .files import MAX_FILE_BYTES, OfficeFileError, check_package
@@ -30,6 +35,22 @@ if TYPE_CHECKING:
 
 #: The most rows one sheet gives; the rest are left out and say so.
 MAX_SHEET_ROWS = 5_000
+#: The most columns one cell of a Word table is taken to cover (Word's own limit).
+_MAX_COLUMNS = 63
+#: Parts of a Word file whose text is not read, by their names without a number.
+_WORD_PARTS = {
+    "header": "page headers",
+    "footer": "page footers",
+    "footnotes": "footnotes",
+    "endnotes": "endnotes",
+    "comments": "comments",
+}
+#: The same for every kind of file, by how a part's path starts.
+_OTHER_PARTS = (
+    (re.compile(r"(?:word|xl|ppt)/charts/chart"), "charts"),
+    (re.compile(r"(?:word|xl|ppt)/diagrams/data"), "diagrams"),
+    (re.compile(r"(?:xl|ppt)/(?:comments|threadedComments)"), "comments"),
+)
 
 
 async def read_lines(kind: OfficeKind, data: bytes) -> tuple[list[str], str]:
@@ -48,7 +69,47 @@ async def read_lines(kind: OfficeKind, data: bytes) -> tuple[list[str], str]:
         raise OfficeFileError(f"part of it could not be read ({exc})") from exc
 
 
+def _about(size: str, data: bytes, unread: Iterable[str] = ()) -> str:
+    """``size``, and what the file holds that its lines do not say."""
+
+    left_out = list(unread)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = archive.namelist()
+    for path, label in _OTHER_PARTS:
+        if any(path.match(name) for name in names):
+            left_out.append(label)
+    return size + (f"; not read: {', '.join(left_out)}" if left_out else "")
+
+
 # -- Word ----------------------------------------------------------------------
+
+
+def unread_word(document: Any) -> dict[str, list[str]]:
+    """The paragraphs of a Word file that ``docx_lines`` leaves out, by where
+    they are. A part with no words in it, such as a page number, is not named."""
+
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import qn
+
+    found: dict[str, list[str]] = {}
+
+    def add(label: str, element: Any) -> None:
+        paragraphs = [
+            "".join(piece.text or "" for piece in paragraph.iter(qn("w:t")))
+            for paragraph in element.iter(qn("w:p"))
+        ]
+        if any(any(map(str.isalpha, text)) for text in paragraphs):
+            found.setdefault(label, []).extend(paragraphs)
+
+    for part in document.part.package.iter_parts():
+        name = str(part.partname).rpartition("/")[2].removesuffix(".xml")
+        label = _WORD_PARTS.get(name.rstrip("0123456789"))
+        if label is not None:
+            element: Any = getattr(part, "element", None)
+            add(label, parse_xml(part.blob) if element is None else element)
+    for box in document.element.body.iter(qn("w:txbxContent")):
+        add("text boxes", box)
+    return found
 
 
 def docx_lines(data: bytes) -> tuple[list[str], str]:
@@ -78,7 +139,7 @@ def docx_lines(data: bytes) -> tuple[list[str], str]:
     while lines and not lines[-1]:
         lines.pop()
     about = f"{len(lines)} lines" + (f", {tables} table(s)" if tables else "")
-    return lines, about
+    return lines, _about(about, data, unread_word(document))
 
 
 def _tag(element: Any) -> str:
@@ -187,8 +248,61 @@ def paragraph_line(paragraph: Paragraph) -> str:
     return text
 
 
+def _inside(parent: Any, tag: str) -> Iterator[Any]:
+    """A table's rows, or a row's cells, those in content controls too."""
+
+    for child in parent.iterchildren():
+        found = _tag(child)
+        if found == tag:
+            yield child
+        elif found in ("sdt", "sdtContent", "customXml"):
+            yield from _inside(child, tag)
+
+
+def _table_cells(element: Any, table: Any) -> Iterator[list[tuple[str | None, int]]]:
+    """Each row's cells: what one says (None: it carries on the cell above)
+    and how many columns it covers."""
+
+    for row in _inside(element, "tr"):
+        yield [
+            (
+                None if cell.vMerge == "continue" else _cell_text(cell, table),
+                min(max(cell.grid_span, 1), _MAX_COLUMNS),
+            )
+            for cell in _inside(row, "tc")
+        ]
+
+
+def _cell_text(cell: Any, table: Any) -> str:
+    """All a cell says, on one line. python-docx's own ``cell.text`` passes over
+    form fields, text added as a tracked change, and a table inside the cell."""
+
+    from docx.text.paragraph import Paragraph
+
+    pieces: list[str] = []
+    for block in _blocks(cell, table):
+        if isinstance(block, Paragraph):
+            pieces.append("".join(item.text for item in _inline(block._p, block)))
+            continue
+        rows = [
+            ", ".join(text for text, _ in cells if text)
+            for cells in _table_cells(block._tbl, table)
+        ]
+        pieces.append("; ".join(row for row in rows if row))
+    return one_line(" ".join(pieces))
+
+
 def table_lines(table: Table) -> list[str]:
-    rows = [[one_line(cell.text) for cell in row.cells] for row in table.rows]
+    rows: list[list[str]] = []
+    above: list[str] = []
+    for cells in _table_cells(table._tbl, table):
+        row: list[str] = []
+        for text, columns in cells:
+            if text is None:
+                text = above[len(row)] if len(row) < len(above) else ""
+            row += [text] * columns
+        above = row
+        rows.append(row)
     rows = [row for row in rows if any(row)]
     if not rows:
         return []
@@ -305,7 +419,7 @@ def xlsx_lines(data: bytes) -> tuple[list[str], str]:
     about = f"{sheets} sheet(s)"
     if formulas:
         about += f", {formulas} formula(s), shown as their last results"
-    return lines, about
+    return lines, _about(about, data)
 
 
 def _shapes(shapes: Any) -> Iterator[Any]:
@@ -317,6 +431,18 @@ def _shapes(shapes: Any) -> Iterator[Any]:
             yield shape
         else:
             yield from _shapes(inner)
+
+
+def _notes(slide: Any) -> list[str]:
+    """What the speaker wrote under the slide."""
+
+    # Asked first: python-pptx makes a notes page for a slide without one.
+    if not slide.has_notes_slide:
+        return []
+    frame = slide.notes_slide.notes_text_frame
+    found = [one_line(p.text) for p in frame.paragraphs] if frame is not None else []
+    found = [text for text in found if text]
+    return ["", "Speaker notes:", *found] if found else []
 
 
 def pptx_lines(data: bytes) -> tuple[list[str], str]:
@@ -352,10 +478,11 @@ def pptx_lines(data: bytes) -> tuple[list[str], str]:
                     width = max(len(row) for row in rows)
                     lines += [table_row(rows[0]), table_rule(width)]
                     lines += [table_row(row) for row in rows[1:]]
+        lines += _notes(slide)
         lines.append("")
     while lines and not lines[-1]:
         lines.pop()
-    return lines, f"{count} slide(s)"
+    return lines, _about(f"{count} slide(s)", data)
 
 
 __all__ = [
@@ -365,5 +492,6 @@ __all__ = [
     "pptx_lines",
     "read_lines",
     "table_lines",
+    "unread_word",
     "xlsx_lines",
 ]

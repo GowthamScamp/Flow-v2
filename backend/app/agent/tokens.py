@@ -16,6 +16,7 @@ import httpx
 
 from ..llm.base import CompletionRequest, LLMClient
 from ..llm.errors import ProviderError
+from ..llm.reasoning import detail_text
 from .content import TextPart, content_text
 
 if TYPE_CHECKING:
@@ -23,6 +24,10 @@ if TYPE_CHECKING:
 
 _SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
 _LOG = logging.getLogger(__name__)
+#: Sealed thinking is read by the model once its provider opens it: about four
+#: characters a token, a third longer in base64. Counted as the text it looks
+#: like, it came to several times that.
+_SEALED_CHARS_PER_TOKEN = 6
 
 
 @runtime_checkable
@@ -102,10 +107,19 @@ class TokenCounter:
                         ensure_ascii=False,
                     )
                 )
-            count += self.text(message.provider_reasoning or "")
-            if message.provider_reasoning_details:
+                # Thinking goes back with the calls it led to, in one form only
+                # (llm/http_utils.py), and of that form the model reads the
+                # words, not the JSON around them.
                 count += self.text(
-                    json.dumps(message.provider_reasoning_details, ensure_ascii=False)
+                    "\n".join(
+                        detail_text(item) for item in message.provider_reasoning_details
+                    )
+                    if message.provider_reasoning_details
+                    else message.provider_reasoning or ""
+                )
+                count += sum(
+                    len(str(item.get("data") or "")) // _SEALED_CHARS_PER_TOKEN
+                    for item in message.provider_reasoning_details
                 )
         if request.tools:
             count += self.text(

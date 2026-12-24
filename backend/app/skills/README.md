@@ -1,8 +1,9 @@
 # backend/app/skills
 
 Skills for Work: folders of instructions with a `SKILL.md`, in the `skills` folder of Flow's data
-folder or in `.flow\skills` inside a folder the user works in. Skills that come with a folder are
-read as its content, not as the user's instructions.
+folder. Settings → Apps & connectors lists them, with the reason for each one that could not be read
+(`GET /api/v1/apps/skills`). `library.py` can also read `.flow\skills` inside a folder, as that
+folder's content rather than the user's instructions; Work does not ask it to yet.
 
 | Module           | What it does                                                     |
 | ---------------- | ---------------------------------------------------------------- |

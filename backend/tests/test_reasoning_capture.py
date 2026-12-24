@@ -21,6 +21,7 @@ import pytest
 
 from app.agent.events import ChatMessage, ToolCall
 from app.agent.loop import AgentLoop
+from app.agent.tokens import TokenCounter
 from app.llm.base import (
     CompletionRequest,
     CompletionResult,
@@ -418,3 +419,194 @@ async def test_agent_preserves_provider_reasoning_during_a_tool_round_trip():
     )
     assert all(message.provider_reasoning is None for message in loop.history)
     assert all(not message.provider_reasoning_details for message in loop.history)
+
+
+# -- thinking that arrives in fragments (OpenRouter) ----------------------------
+
+
+def _fragment(text: str | None = None, **fields) -> dict:
+    detail = {"type": "reasoning.text", "format": "unknown", "index": 0, **fields}
+    return _delta(
+        reasoning_details=[detail if text is None else detail | {"text": text}]
+    )
+
+
+def _tool_call() -> dict:
+    return {
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call-1",
+                            "function": {"name": "echo", "arguments": "{}"},
+                        }
+                    ]
+                },
+                "finish_reason": "tool_calls",
+            }
+        ]
+    }
+
+
+async def _message(chunks: list[dict], request: CompletionRequest = REQUEST):
+    """The assistant message a stream of these chunks ends in."""
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=_sse(chunks))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        result = _result(await _collect(_openai(http), request))
+    assert result.error is None
+    return result.message
+
+
+@pytest.mark.asyncio
+async def test_a_long_thought_in_small_fragments_goes_back_as_one_signed_entry():
+    """1,500 one-word fragments: kept apart they passed the reply's limit on
+    their JSON alone, and filled the context window of the next tool round."""
+
+    message = await _message(
+        [
+            *(_fragment(f" word{number % 10}") for number in range(1_500)),
+            _fragment(signature="signed", format="anthropic-claude-v1", id="r-1"),
+            _tool_call(),
+        ]
+    )
+
+    thought = "".join(f" word{number % 10}" for number in range(1_500))
+    details = [
+        {
+            "type": "reasoning.text",
+            "format": "anthropic-claude-v1",
+            "index": 0,
+            "text": thought,
+            "signature": "signed",
+            "id": "r-1",
+        }
+    ]
+    assert message.provider_reasoning_details == details
+
+    counter = TokenCounter("openrouter")
+    follow_up = CompletionRequest(
+        messages=[
+            *REQUEST.messages,
+            message,
+            ChatMessage(role="tool", content="ok", tool_call_id="call-1", name="echo"),
+        ]
+    )
+    # The words once: not their JSON, and not a second time as plain text.
+    assert counter.text(thought) <= counter.estimate(follow_up) < 5_000
+
+    # The next tool round sends the entry back as it was put together.
+    seen: dict = {}
+
+    async def next_round(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=_sse([_delta(content="Done"), _stop()]))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(next_round)) as http:
+        await _collect(_openai(http), follow_up)
+    assert seen["messages"][1]["reasoning_details"] == details
+
+
+@pytest.mark.asyncio
+async def test_only_fragments_of_one_thought_are_joined():
+    sealed = {"type": "reasoning.encrypted", "data": "c2VhbGVk", "id": "s", "index": 1}
+    message = await _message(
+        [
+            _fragment("first "),
+            _fragment("thought"),
+            _fragment(text="", signature="one"),
+            # The signature sealed the first thought: this is another one.
+            _fragment("second"),
+            _delta(reasoning_details=[sealed, sealed]),
+            _delta(
+                reasoning_details=[
+                    {"type": "reasoning.summary", "summary": "In ", "index": 1},
+                    {"type": "reasoning.summary", "summary": "short", "index": 1},
+                    {"type": "reasoning.summary", "summary": "Next", "index": 2},
+                ]
+            ),
+            _tool_call(),
+        ]
+    )
+
+    assert message.provider_reasoning_details == [
+        {
+            "type": "reasoning.text",
+            "format": "unknown",
+            "index": 0,
+            "text": "first thought",
+            "signature": "one",
+        },
+        {"type": "reasoning.text", "format": "unknown", "index": 0, "text": "second"},
+        # Sealed entries go back exactly as they came.
+        sealed,
+        sealed,
+        {"type": "reasoning.summary", "summary": "In short", "index": 1},
+        {"type": "reasoning.summary", "summary": "Next", "index": 2},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_limit_on_thinking_counts_its_text():
+    """16 characters a token, 16,384 at the least: past that it is cut off."""
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=_sse([*(_fragment("x" * 100) for _ in range(200)), _stop()])
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        small = await _collect(_openai(http), replace(REQUEST, max_tokens=100))
+        roomy = await _collect(_openai(http), replace(REQUEST, max_tokens=4_096))
+
+    assert "completion limit" in (_result(small).error or "")
+    assert _result(roomy).error is None
+
+
+def test_sealed_thinking_is_counted_for_what_the_model_reads():
+    def tokens(details: list[dict]) -> int:
+        call = ToolCall(id="c", name="echo", arguments="{}")
+        message = ChatMessage(
+            role="assistant", tool_calls=[call], provider_reasoning_details=details
+        )
+        return TokenCounter("openrouter").estimate(CompletionRequest([message]))
+
+    sealed = [{"type": "reasoning.encrypted", "data": "QUJD" * 1_500}]
+    assert tokens(sealed) - tokens([]) == 1_000
+
+
+# -- a refusal --------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_the_answer():
+    message = await _message(
+        [
+            _delta(content=None, refusal="I can't help "),
+            _delta(refusal="with that."),
+            {"choices": [{"delta": {}, "finish_reason": "content_filter"}]},
+        ]
+    )
+    assert message.content == "I can't help with that."
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_without_words_is_named_as_one():
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=_sse(
+                [{"choices": [{"delta": {}, "finish_reason": "content_filter"}]}]
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        result = _result(await _collect(_openai(http), REQUEST))
+
+    assert result.error_code == "provider_refused"
+    assert "content filter" in (result.error or "")

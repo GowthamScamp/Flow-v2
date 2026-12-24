@@ -25,6 +25,7 @@ import posixpath
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from collections import Counter, defaultdict
@@ -704,6 +705,20 @@ class WorkspaceIndex:
                 return clean
         return None
 
+    @staticmethod
+    def _stands_for_the_library(found: str, module: list[str]) -> bool:
+        """Whether ``found`` only shares its last names with a standard module.
+
+        ``import logging`` is Python's own even where the project has an
+        app/utils/logging.py; that one is ``app.utils.logging``. A file at the
+        top of the project does take the library's place, as it does in Python.
+        """
+
+        if module[0] not in sys.stdlib_module_names:
+            return False
+        stem = "/".join(module)
+        return not found.startswith((f"{stem}.", f"{stem}/__init__."))
+
     def _resolve_import(
         self, path: str, outline: FileOutline, target: str
     ) -> str | None:
@@ -724,7 +739,7 @@ class WorkspaceIndex:
             parts = target.split(".")
             for end in range(len(parts), 0, -1):
                 found = self._python_modules.get(".".join(parts[:end]))
-                if found:
+                if found and not self._stands_for_the_library(found, parts[:end]):
                     return file_id(found)
             return f"pkg:{parts[0]}"
         if language in {"javascript", "typescript", "tsx"}:

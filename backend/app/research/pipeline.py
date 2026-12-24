@@ -22,12 +22,13 @@ import contextlib
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from ..agent.budget import Budget
-from ..agent.cancel import CancelToken
+from ..agent.cancel import CancelToken, until_cancelled
 from ..agent.content import ContentPart
 from ..agent.events import (
     AgentEvent,
@@ -39,8 +40,10 @@ from ..agent.events import (
     TurnEndEvent,
 )
 from ..agent.loop import AgentLoop
+from ..agent.tokens import TokenCounter
 from ..attachments import REFERENCE_PREFIX, display_text, references_in
-from ..llm.base import CompletionRequest, LLMClient
+from ..llm.base import CompletionRequest, LLMClient, ThinkingControl
+from ..llm.controls import ReasoningOptions
 from ..llm.errors import ProviderError
 from ..llm.ollama_client import OllamaClient
 from ..tools.base import ApprovalRequest, ToolContext
@@ -225,6 +228,18 @@ _NO_TEXT = {
 }
 
 
+def _why_unread(error: str) -> str:
+    """Why a page the user named was not read, for them: Flow's own reason, or
+    only that it did not load when all there is is a network error's text."""
+
+    reason = error.removeprefix("could not fetch page: ")
+    if reason != error and not reason.startswith(
+        ("page returned HTTP", "this site's robots.txt")
+    ):
+        return "the page did not load"
+    return reason.strip().rstrip(".")[:200]
+
+
 async def _prefill(client: OllamaClient, request: CompletionRequest) -> None:
     """A warm-up is an optimisation: when it fails the stage reads the
     prompt itself, as it would have anyway."""
@@ -280,6 +295,10 @@ class ResearchPipeline:
         self._cost = 0.0
         self._state = RunState()
         self._user_sources: list[dict[str, Any]] = []
+        #: Why a page could not be read, by its address.
+        self._why_unread: dict[str, str] = {}
+        #: What a plain reply has said so far, kept if it is stopped.
+        self._reply: list[str] = []
         #: Prompt-cache warm-ups in flight (kept so they are not collected).
         self._warming: set[asyncio.Task[None]] = set()
         self.last_report: ResearchReport | None = None
@@ -327,13 +346,20 @@ class ResearchPipeline:
         self._emit(ResearchEvent("write_now", {}))
         return True
 
-    def steer(self, text: str) -> None:
-        """Mid-run direction ("focus more on X"), used by the stages after it."""
+    def steer(self, text: str) -> bool:
+        """Mid-run direction ("focus more on X"), used by the stages after it.
 
+        False once the answer is being written: nothing reads it any more, and
+        the window then keeps the message for the next turn instead.
+        """
+
+        engine = self._active_engine
         cleaned = " ".join(text.split())[:1_000]
-        if cleaned:
-            self._state.steering.append(cleaned)
-            self._emit(ResearchEvent("steer", {"text": cleaned}))
+        if not cleaned or engine is None or engine.writing or self._cancel.cancelled:
+            return False
+        self._state.steering.append(cleaned)
+        self._emit(ResearchEvent("steer", {"text": cleaned}))
+        return True
 
     # -- driving ------------------------------------------------------------------
 
@@ -350,6 +376,7 @@ class ResearchPipeline:
         self._cost = 0.0
         self._user_sources = []
         self._active_engine = None
+        self._reply = []
         self.last_report = None
         task = asyncio.create_task(
             self._drive(message, resume, resume_notes), name="research-pipeline"
@@ -399,9 +426,13 @@ class ResearchPipeline:
                         },
                     )
                 )
-                await self._run(state.question, state.user_files, resumed=state)
+                result = await self._until_stopped(
+                    self._run(state.question, state.user_files, resumed=state)
+                )
             else:
-                await self._run(text.strip(), files)
+                result = await self._until_stopped(self._run(text.strip(), files))
+            if result is not None:
+                await self._deliver(result)
             self._emit(StateEvent("done"))
             self._emit(TurnEndEvent(stopped=False))
         except RunStopped:
@@ -413,7 +444,28 @@ class ResearchPipeline:
             self._emit(ErrorEvent(message=exc.message, code=exc.code))
             self._emit(TurnEndEvent(stopped=False))
         finally:
+            for warming in tuple(self._warming):
+                warming.cancel()
             self._queue.put_nowait(None)
+
+    async def _until_stopped(
+        self, run: Coroutine[Any, Any, EngineResult | None]
+    ) -> EngineResult | None:
+        """The run's result; Stop ends it wherever it waits -- a search, a page,
+        a model -- and closes what it had open."""
+
+        ended = False
+
+        async def whole() -> EngineResult | None:
+            nonlocal ended
+            result = await run
+            ended = True
+            return result
+
+        result = await until_cancelled(whole(), self._cancel)
+        if not ended:
+            raise RunStopped
+        return result
 
     def _check_cancel(self) -> None:
         if self._cancel.cancelled:
@@ -421,7 +473,10 @@ class ResearchPipeline:
 
     def _record_incomplete(self, code: str) -> None:
         written = self._active_engine.so_far() if self._active_engine else ""
-        if written:
+        if reply := "".join(self._reply).strip():
+            # A plain answer to a plain message: no research was stopped.
+            summary = reply
+        elif written:
             # The reader watched this being written; a reload must not lose it.
             summary = (
                 f"{written}\n\n*Research stopped here, before the answer was finished.*"
@@ -464,8 +519,24 @@ class ResearchPipeline:
 
         self._check_cancel()
         worker = role == "worker"
+        client = self._worker if worker else self._orchestrator
+        # The reasoner thinks as the conversation's Think switch says.
+        reasoning = None if worker else self._conversation.reasoning
+        if max_tokens is not None:
+            reasoning, room = self._thinking(client, reasoning)
+            if room:
+                asked = [
+                    ChatMessage(role="system", content=system),
+                    *(history or []),
+                    ChatMessage(role="user", content=prompt),
+                ]
+                # Never so much that the prompt itself no longer fits: past 80%
+                # of the window the loop would start to cut it.
+                free = int(self._config.context_window * 0.8) - max_tokens - 1
+                free -= TokenCounter().estimate(CompletionRequest(messages=asked))
+                max_tokens += max(0, min(room, free))
         loop = AgentLoop(
-            self._worker if worker else self._orchestrator,
+            client,
             ToolRegistry(),
             system,
             max_tokens=max_tokens,
@@ -478,9 +549,7 @@ class ResearchPipeline:
             None,
             self._record,
         )
-        if not worker:
-            # The reasoner thinks as the conversation's Think switch says.
-            loop.set_reasoning(self._conversation.reasoning)
+        loop.set_reasoning(reasoning)
         parts: list[str] = []
         failure: ErrorEvent | None = None
         async for event in loop.run_turn(prompt, cancel=self._cancel):
@@ -496,6 +565,18 @@ class ResearchPipeline:
         if failure is not None:
             raise _StageFailed(failure.code, failure.message)
         return "".join(parts).strip()
+
+    @staticmethod
+    def _thinking(
+        client: LLMClient, chosen: ReasoningOptions | None
+    ) -> tuple[ReasoningOptions | None, int]:
+        """How a stage's call thinks, and the output tokens to add for it: a
+        stage's own limit is for its answer, and a model that thinks first
+        spent all of it before it wrote a word."""
+
+        if isinstance(client, ThinkingControl):
+            return client.bounded_thinking(chosen)
+        return chosen, 0
 
     # -- the engine's hooks ----------------------------------------------------------
 
@@ -529,6 +610,10 @@ class ResearchPipeline:
                 ChatMessage(role="user", content="."),
             ],
             max_tokens=1,
+            # As the stage will ask: how it thinks can be part of the prompt.
+            reasoning=self._thinking(
+                client, None if role == "worker" else self._conversation.reasoning
+            )[0],
         )
         task = asyncio.create_task(_prefill(client, request), name="research-warm")
         self._warming.add(task)
@@ -553,6 +638,11 @@ class ResearchPipeline:
             registry.dispatch("fetch_page", json.dumps({"url": url})), timeout_s
         )
         if result is None or not result.ok:
+            self._why_unread[url] = (
+                "it did not load in time"
+                if result is None
+                else _why_unread(result.error or "")
+            )
             return None
         source = self._notes.source_for(url)
         return source.content if source is not None else None
@@ -638,7 +728,9 @@ class ResearchPipeline:
 
     async def _run(
         self, text: str, files: list[str], *, resumed: RunState | None = None
-    ) -> None:
+    ) -> EngineResult | None:
+        """What the run found, to deliver; None when it was only a chat reply."""
+
         question = text
         prior = [note for note in self._notes.all() if note.excerpt]
         preset = self._config.preset
@@ -657,26 +749,41 @@ class ResearchPipeline:
         )
         engine = self._engine(question, clock)
         self._active_engine = engine
+        try:
+            return await self._research(
+                engine, clock, text, files, prior, again=resumed is not None
+            )
+        finally:
+            await engine.close()
+
+    async def _research(
+        self,
+        engine: Engine,
+        clock: RunClock,
+        text: str,
+        files: list[str],
+        prior: list[Note],
+        *,
+        again: bool,
+    ) -> EngineResult | None:
         route = await engine.route()
         supplied = bool(files or self._state.user_urls)
-        if route.mode == "chat" and not supplied and resumed is None:
+        if route.mode == "chat" and not supplied and not again:
+            engine.writing = True
             await self._answer(text)
-            return
+            return None
         if route.mode == "evidence" and prior and not supplied:
-            relevant = self._relevant(question, prior)
+            relevant = self._relevant(text, prior)
             if relevant:
                 self._notes.carry_forward(relevant)
-                result = await engine.answer_from(route, self._ledger(relevant))
-                await self._deliver(result)
-                return
+                return await engine.answer_from(route, self._ledger(relevant))
         if self._save_state is not None:
             await self._save_state("research", self._state.to_dict())
         candidates, unread = await self._user_candidates(clock)
         engine.add_sources(candidates, unread)
-        result = await (
-            engine.deep(route) if preset.name == "deep" else engine.standard(route)
-        )
-        await self._deliver(result)
+        if self._config.preset.name == "deep":
+            return await engine.deep(route)
+        return await engine.standard(route)
 
     def _new_state(self, question: str, files: list[str]) -> RunState:
         config = self._config
@@ -744,11 +851,16 @@ class ResearchPipeline:
             for message in self._conversation.history[:-1]
             if message.role in {"user", "assistant"} and not message.tool_calls
         ][-12:]
+
+        def show(delta: str) -> None:
+            self._reply.append(delta)
+            self._emit(TextDeltaEvent(delta))
+
         answer = await self._ask(
             prompts.ANSWER_SYSTEM + self._guidance(),
             text,
             history=history,
-            on_text=lambda delta: self._emit(TextDeltaEvent(delta)),
+            on_text=show,
         )
         self._conversation.history.append(ChatMessage(role="assistant", content=answer))
 
@@ -836,7 +948,7 @@ class ResearchPipeline:
                         "source": url,
                         "name": url,
                         "status": "failed",
-                        "detail": "the page did not load",
+                        "detail": self._why_unread.get(url) or "the page did not load",
                     }
                 )
         if statuses:
@@ -861,7 +973,12 @@ class ResearchPipeline:
         search_ends = self._config.preset.ends.get("search", 12.0)
 
         async def read(url: str) -> None:
-            pages[url] = await self.read_page(url, min(8.0, clock.until(search_ends)))
+            # A paper or a report is larger than a page, and takes longer to
+            # arrive and to read; the user named it, so it is worth the wait.
+            longest = 15.0 if "pdf" in urlsplit(url).path.lower() else 8.0
+            pages[url] = await self.read_page(
+                url, min(longest, clock.until(search_ends))
+            )
 
         async def read_all() -> dict[str, str | None]:
             await asyncio.gather(*(read(url) for url in urls))

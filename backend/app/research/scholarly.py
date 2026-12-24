@@ -3,6 +3,8 @@
 Each is a documented public API that needs no account. Requests carry the
 research user agent and are paced per host (arXiv asks for three seconds
 between calls; Semantic Scholar allows about one a second without a key).
+OpenAlex allows only a small amount of use a day without a key since February
+2026, so research goes on to arXiv when it refuses.
 OpenAlex's "polite pool" asks for a contact address; none is sent -- the
 owner's address must not leave the machine -- so requests use the common
 pool.
@@ -85,7 +87,11 @@ client_factory: ClientFactory = _default_client
 _fallback_pacer = HostPacer()
 
 
-async def _get(url: str, params: dict[str, Any], label: str) -> bytes:
+async def _get(
+    url: str, params: dict[str, Any], label: str, *, limited: str | None = None
+) -> bytes:
+    """The response's body; ``limited`` says what a refusal for use means here."""
+
     policy = current_policy()
     pacer = policy.pacer if policy is not None else _fallback_pacer
     await pacer.wait(url)
@@ -107,7 +113,7 @@ async def _get(url: str, params: dict[str, Any], label: str) -> bytes:
         raise SourceUnavailable(f"could not reach {label}: {exc}") from exc
     if response.status_code == 429:
         raise SourceUnavailable(
-            f"{label} is rate limiting requests; try again shortly."
+            limited or f"{label} is rate limiting requests; try again shortly."
         )
     if response.status_code != 200:
         raise SourceUnavailable(f"{label} returned HTTP {response.status_code}.")
@@ -236,7 +242,13 @@ async def search_openalex(
     params: dict[str, Any] = {"search": query, "per-page": limit}
     if since is not None:
         params["filter"] = f"from_publication_date:{since:%Y-%m-%d}"
-    body = await _get(OPENALEX_API, params, "OpenAlex")
+    body = await _get(
+        OPENALEX_API,
+        params,
+        "OpenAlex",
+        limited="OpenAlex allows only a little use a day without a key, and today's "
+        "is used up. Search arXiv or Semantic Scholar instead.",
+    )
     try:
         return parse_openalex(json.loads(body))[:limit]
     except ValueError as exc:

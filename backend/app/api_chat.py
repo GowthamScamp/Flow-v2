@@ -11,6 +11,8 @@ import base64
 import binascii
 import re
 import uuid
+from collections.abc import Callable
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -31,14 +33,17 @@ from .attachments import AttachmentError, AttachmentService, attachment_wire
 from .auth import require_http_auth
 from .conversation_io import (
     ConversationImportError,
+    export_body,
     export_json,
     export_markdown,
+    export_title,
     import_entries,
     parse_import,
 )
 from .memory.catalog import MARK_END, MARK_START, ProjectRow
 from .memory.db import SOFT_DELETE_GRACE_SECONDS, ArtifactRow, SessionStore
-from .session_binding import session_snapshots
+from .reports import markdown_to_html, render_docx, render_pdf
+from .session_binding import item_noun, session_snapshots
 from .settings.models import ConversationSettings
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
@@ -127,9 +132,25 @@ def deleted_payload(session_id: str, deleted_at: float) -> dict[str, Any]:
 # -- export / import ---------------------------------------------------------
 
 
+#: What each document format is made with, from the Markdown of the conversation.
+_DOCUMENTS: dict[str, tuple[Callable[[str, str], bytes], str]] = {
+    "docx": (
+        render_docx,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    "pdf": (partial(render_pdf, footer="Exported from Flow"), "application/pdf"),
+    "html": (
+        lambda title, body: markdown_to_html(title, body).encode("utf-8"),
+        "text/html; charset=utf-8",
+    ),
+}
+#: As for a research report: past this, making the file takes minutes.
+MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+
+
 @router.get("/sessions/{session_id}/export", response_model=None)
 async def export_session(
-    session_id: str, format: Literal["md", "json"] = "md"
+    session_id: str, format: Literal["md", "json", "docx", "pdf", "html"] = "md"
 ) -> Response | dict[str, Any]:
     store = _store()
     session = await store.get_session(session_id)
@@ -141,8 +162,27 @@ async def export_session(
     if format == "json":
         entries, leaf = await store.export_tree(session_id)
         return export_json(session, entries, leaf, attachments)
-    markdown = export_markdown(session, await store.path(session_id), attachments)
-    return Response(content=markdown, media_type="text/markdown; charset=utf-8")
+    path = await store.path(session_id)
+    if format == "md":
+        markdown = export_markdown(session, path, attachments)
+        return Response(content=markdown, media_type="text/markdown; charset=utf-8")
+    title, body = export_title(session), export_body(path, attachments)
+    if len(body.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "code": "report_too_large",
+                "message": f"This {item_noun(session.mode)} is too long for this kind "
+                "of file. Export it as Markdown instead.",
+            },
+        )
+    render, media_type = _DOCUMENTS[format]
+    return Response(
+        content=await asyncio.to_thread(render, title, body),
+        media_type=media_type,
+        # A file to keep, never a page shown under Flow's own address.
+        headers={"Content-Disposition": "attachment"},
+    )
 
 
 def _imported_settings(saved: dict[str, Any] | None) -> dict[str, Any] | None:

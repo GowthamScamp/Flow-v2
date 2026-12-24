@@ -9,12 +9,13 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from .file_security import ensure_private_directory, ensure_private_file
+from .text_safety import well_formed
 
 _REDACTED = "[REDACTED]"
 _KNOWN_SECRETS: set[str] = set()
@@ -124,6 +125,13 @@ def redact_sensitive(
     return value
 
 
+def _timestamp(record: dict[str, Any]) -> float:
+    try:
+        return float(record.get("ts", 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class AuditLog:
     def __init__(
         self, path: str | Path, *, max_bytes: int = 20 * 1024 * 1024, backups: int = 5
@@ -132,6 +140,8 @@ class AuditLog:
         ensure_private_directory(self._path.parent)
         ensure_private_file(self._path)
         self._lock = asyncio.Lock()
+        #: Held by the thread that writes: it outlives the call that started it.
+        self._writing = threading.Lock()
         self.dropped = 0
         self._max_bytes = max(1_024, max_bytes)
         self._backups = max(1, backups)
@@ -139,6 +149,10 @@ class AuditLog:
     @property
     def path(self) -> Path:
         return self._path
+
+    def _append(self, record: dict[str, Any]) -> None:
+        with self._writing:
+            self._write_sync(record)
 
     def _write_sync(self, record: dict[str, Any]) -> None:
         try:
@@ -152,7 +166,7 @@ class AuditLog:
         # across retention/rotation boundaries on Windows.
         with self._path.open("a", encoding="utf-8") as handle:
             ensure_private_file(self._path)
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.write(well_formed(json.dumps(record, ensure_ascii=False)) + "\n")
             handle.flush()
 
     def _rotate_sync(self) -> None:
@@ -183,7 +197,7 @@ class AuditLog:
         }
         try:
             async with self._lock:
-                await asyncio.to_thread(self._write_sync, record)
+                await asyncio.to_thread(self._append, record)
         except Exception:
             self.dropped += 1
             self.close()
@@ -274,20 +288,29 @@ class AuditLog:
         return [path for path in paths if path.exists()]
 
     def _iter_records(self) -> Iterator[dict[str, Any]]:
-        """Iterate retained records chronologically across rotations."""
+        """Iterate retained records chronologically across rotations.
+
+        Re-redacted on every read/export. Audit files are local files and may have
+        been created by an older version or tampered with outside the process.
+        """
+        with contextlib.closing(self._stored_records()) as records:
+            for record in records:
+                yield redact_sensitive(record)
+
+    def _stored_records(self) -> Generator[dict[str, Any]]:
+        """The records as they are on disk: only to look at, never to hand out."""
         for path in self._paths_oldest_first():
             try:
-                with path.open("r", encoding="utf-8") as handle:
+                # A power cut can leave half a character. Read strictly, that one
+                # line ended every clean-up and export of the whole log.
+                with path.open("r", encoding="utf-8", errors="replace") as handle:
                     for line in handle:
                         try:
                             record = json.loads(line)
                         except (json.JSONDecodeError, UnicodeError):
                             continue
                         if isinstance(record, dict):
-                            # Re-redact on every read/export. Audit files are local
-                            # files and may have been created by an older version or
-                            # tampered with outside the process.
-                            yield redact_sensitive(record)
+                            yield record
             except OSError:
                 # Rotation can move a file between path discovery and open.
                 continue
@@ -387,12 +410,15 @@ class AuditLog:
                 continue
             yield json.dumps(record, ensure_ascii=False) + "\n"
 
-    def _prune_older_than_sync(self, cutoff: float) -> dict[str, int]:
+    def _prune_older_than_sync(
+        self, cutoff: float, stop: threading.Event
+    ) -> dict[str, int]:
         """Atomically retain only records at or after a Unix timestamp.
 
         Everything kept is rewritten into one file and the rotated ones are
         removed, so a file that cannot be read now would lose its records.
-        Then nothing is changed, and the next pass tries again.
+        Then nothing is changed, and the next pass tries again. Nor is it when
+        no record is old enough. ``kept`` counts what was written again.
         """
 
         self.close()
@@ -405,17 +431,19 @@ class AuditLog:
                     "Audit retention waits: %s cannot be read", path.name
                 )
                 return {"kept": 0, "removed": 0}
+        with contextlib.closing(self._stored_records()) as records:
+            if not any(_timestamp(record) < cutoff for record in records):
+                # No reason to write the whole log out again at every launch.
+                return {"kept": 0, "removed": 0}
         temp = self._path.with_name(f".{self._path.name}.retention.tmp")
         kept = 0
         removed = 0
         try:
             with temp.open("w", encoding="utf-8") as handle:
                 for record in self._iter_records():
-                    try:
-                        timestamp = float(record.get("ts", 0))
-                    except (TypeError, ValueError):
-                        timestamp = 0
-                    if timestamp < cutoff:
+                    if stop.is_set():
+                        return {"kept": 0, "removed": 0}
+                    if _timestamp(record) < cutoff:
                         removed += 1
                         continue
                     handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -435,8 +463,20 @@ class AuditLog:
         return {"kept": kept, "removed": removed}
 
     async def prune_older_than(self, cutoff: float) -> dict[str, int]:
+        stop = threading.Event()
+
+        def prune() -> dict[str, int]:
+            with self._writing:
+                return self._prune_older_than_sync(float(cutoff), stop)
+
         async with self._lock:
-            return await asyncio.to_thread(self._prune_older_than_sync, float(cutoff))
+            try:
+                return await asyncio.to_thread(prune)
+            except asyncio.CancelledError:
+                # Flow is closing. The thread goes on alone, so it is told to leave
+                # the log as it is, and what is recorded now waits for that.
+                stop.set()
+                raise
 
 
 _audit: AuditLog | None = None

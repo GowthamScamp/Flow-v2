@@ -306,17 +306,28 @@ _IF_ASKED = (
 )
 
 
+#: How the message that sends failing checks back to the model begins. It is stored
+#: among the user's messages, so this is also how the transcript tells it apart.
+_FEEDBACK_START = "[Automatic verification, round "
+
+
+def is_feedback(text: str) -> bool:
+    """Whether a stored user message is the checks' output, not the user's words."""
+
+    return text.startswith(_FEEDBACK_START)
+
+
 def feedback_message(results: list[CheckResult], attempt: int, limit: int) -> str:
     """The follow-up the model receives when checks fail after its edits."""
 
     failed = [result for result in results if result.needs_fixing]
     still = [result for result in results if result.pre_existing]
     lines = [
-        f"[Automatic verification, round {attempt} of {limit}] The project's checks "
+        f"{_FEEDBACK_START}{attempt} of {limit}] The project's checks "
         "ran after your edits and some failed. Fix the causes (not the checks), "
         "then stop; they will run again automatically."
         if failed
-        else f"[Automatic verification, round {attempt} of {limit}] The project's "
+        else f"{_FEEDBACK_START}{attempt} of {limit}] The project's "
         "checks ran after your edits, and nothing new failed.",
     ]
     for result in failed:

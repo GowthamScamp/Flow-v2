@@ -200,6 +200,9 @@ async def bounded(work: Awaitable[_T], seconds: float) -> _T | None:
     if seconds <= 0:
         if asyncio.iscoroutine(work):
             work.close()
+        elif isinstance(work, asyncio.Future):
+            # Already under way: it ends here too, not some time later.
+            work.cancel()
         return None
     try:
         async with asyncio.timeout(seconds):
