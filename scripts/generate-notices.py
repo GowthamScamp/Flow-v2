@@ -96,7 +96,9 @@ def _npm_production(package_dir: Path) -> list[tuple[str, str, str, list[str]]]:
         [npm, "ls", "--omit=dev", "--all", "--json", "--long"],
         cwd=package_dir,
         capture_output=True,
-        text=True,
+        # npm writes UTF-8. Read as the computer's own code page, one unusual
+        # character in a package's description lost the whole list.
+        encoding="utf-8",
         check=False,
     )
     tree = json.loads(listing.stdout or "{}")
