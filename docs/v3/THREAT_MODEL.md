@@ -2,7 +2,7 @@
 
 What Flow protects, from whom, how, and what is still open. It covers the desktop app on Windows 11 and
 the 3.0 features: Work and Code, folder and app grants, computer use, Flow's browser, MCP servers and the
-Outlook and Teams connectors. Decisions are in [DECISIONS.md](../DECISIONS.md) (ADR-062 to ADR-073);
+Outlook and Teams connectors. Decisions are in [DECISIONS.md](../DECISIONS.md) (ADR-062 to ADR-080);
 the measured results are in [evals/](../evals/).
 
 ## What Flow protects
@@ -69,7 +69,12 @@ model provider.
   only while its "Flow is using…" indicator is confirmed on screen.
 - **The driver.** A pinned `cua-driver.exe` from Flow's own folder, never from PATH, with telemetry off and
   only the tools Flow wraps. Cua's installer, which adds a scheduled task and turns telemetry on, is never
-  run. Screenshots go to a cloud model only after a one-time consent.
+  run.
+- **Screenshots stay here unless the user agrees** (ADR-076). Each time a picture Flow took is about to go to
+  a model, Flow checks where that model runs and whether Settings → Apps allows it. Without consent the model
+  gets a line of text instead, in new and in resent turns. A model counts as local only when it is certain:
+  loopback Ollama, not one of its cloud models. Until 2026-12-23 this setting was stored but not enforced, so a
+  3.0.0-beta.1 build from before that date could send a screenshot to a cloud vision model whatever it said.
 
 ### Flow's browser (ADR-072)
 
@@ -93,7 +98,8 @@ model provider.
 ### Files and commands
 
 - Work's Office tools act in folders the user granted (Read, or Read and edit); outside them Flow
-  asks. A file's text is data, never instructions.
+  asks. A file's text is data, never instructions. A document is copied before it is written over, and is left
+  alone if that copy cannot be made (ADR-080).
 - Code's approval mode decides what runs: Ask only reads; Edit asks before each write and command; Auto
   runs tests, linters and read-only commands and asks about anything destructive, unknown or networked.
   Full auto, a workspace setting behind its own confirmation, runs everything but the built-in block list
@@ -106,6 +112,11 @@ model provider.
 
 - The backend listens on loopback only. Every request needs the launch token Electron generates for that
   run; WebSocket clients send it as a subprotocol, never in a URL.
+- The desktop app asks for the same port each time (ADR-078), and the backend holds it alone: another program
+  cannot listen on it beside Flow. The port is not a secret; the token is what protects the API.
+- The renderer may use one permission, writing to the clipboard from its own page. Every other is refused.
+- Text typed in an editor and not saved is kept in the app's own storage, never for a file that looks like it
+  holds secrets (ADR-077).
 - The renderer runs under a content security policy; the overlay and splash pages run no script. Electron
   fuses are set and checked on every Windows build (`verify:fuses:win`).
 - Logs are redacted of keys and tokens before they are written.

@@ -46,13 +46,15 @@ The permission mode is fixed for a connection: changing it updates the session a
 
 - **`edit_file`** goes down a ladder when `old_string` is not exact (`tools/code/match.py`): trailing spaces, indentation,
   then closely similar text. Every step needs exactly one place. A miss returns the closest real text with line numbers,
-  and a success returns the changed lines, so neither costs a step reading.
-- **`read_file`** returns 400 lines unless asked for more, and says how to go on.
+  and a success returns the changed lines, so neither costs a step reading. Line endings and a byte order mark are kept.
+- **`read_file`** returns 400 lines unless asked for more, and says how to go on. UTF-16 text is read as text.
+- **`git`** commits only the files the call names, not what you had staged yourself.
 - **A wrong path** costs no step if it can be told what was meant: `/workspace/x` is `x`, and a wrong folder for a file that
   exists exactly once finds it, saying which it used. Otherwise the error lists what is similar.
 - **`run_command`** runs in Git Bash on Windows where there is one, because models write POSIX. `background=true` returns at
   once, and `command_status` reads or stops it. Three at most, and they stop with the conversation.
-- **`run_tests`** finds the project's own test command when none is given.
+- **`run_tests`** finds the project's own test command when none is given, and runs Python's tests with the
+  project's own environment (`.venv` or `venv`) when there is one, as the checks after an edit do.
 - **`graph_query`** answers from the code map, which builds itself when a coding conversation opens and follows edits.
   `explain` gives a symbol's definition, signature, callers, callees, tests and reach in one call.
 - **Steps:** each turn, and each verification round after it, gets the full step budget. A single budget shared across
@@ -76,11 +78,14 @@ Checked in this order (`tools/code/run_command.py`, `tools/code/policy.py`, `too
    `DEFAULT_SAFE_COMMANDS`, and "Always allow" adds to it. The server works the prefix out from the command.
 5. **Otherwise:** what the mode says.
 
-A command asks about the network only if it may need it. On this computer that is a question about intent and not a limit,
+Options and spellings do not hide a command: `git -C x push`, `git.exe push` and `git reset -q --hard` are judged as `git push`
+and `git reset --hard`.
+
+A command asks about the network only if it may need it; package managers such as `npm ci`, `uv` and `poetry` count. On this computer that is a question about intent and not a limit,
 which is why the top bar always says where commands run. Only Docker enforces it.
 
 Files are protected separately (`sandbox/protected.py`): `.git` and the app's data folder are refused, while `.env`, keys and
-credentials ask before they are read, searched or written.
+credentials (`.envrc`, `.pgpass` and `.kube` among them) ask before they are read, searched or written.
 
 ### What is enforced, and what is not
 
@@ -120,10 +125,18 @@ Ollama reuses what a request shares with the one before it, up to the first diff
 
 ## Going back
 
-- **Undo** on a turn's report restores the snapshot from before that turn.
+- **Undo** on a turn's report restores the snapshot from before that turn, with each file's own line endings, and names any
+  file it had to leave.
 - **Rewind** on a prompt restores its files, its messages, or both. Files go first, so if they cannot be restored, nothing moves.
   The messages stay as another version of the conversation.
 - Nothing is lost by either: restoring takes a snapshot of what it replaces.
+
+## Leaving and coming back
+
+A run belongs to the backend, not to the window. Opening another task, or a second window on the same one, leaves it working:
+what it did is replayed on return, an approval already answered is not asked again (`approval_resolved`), and Stop, steering
+and queued messages reach the run they were meant for. "Allow for this session", "Always allow" and "Take over" are kept by the
+tools that asked.
 
 ## Customizing
 

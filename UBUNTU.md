@@ -63,7 +63,6 @@ cd frontend
 npm run generate:api
 npm run typecheck
 npm test
-npm test
 npm run build
 ```
 
@@ -101,8 +100,8 @@ The release gate must confirm:
 1. the frozen backend starts on loopback;
 2. the renderer reaches bootstrap;
 3. onboarding can be skipped;
-4. every launch opens the Chat/Coding/Research workflow chooser;
-5. mode homes do not persist abandoned draft sessions;
+4. every launch opens a new Work task (there is no opening page, ADR-074);
+5. a new task that is never sent leaves no session behind;
 6. Research works with no search profile, through the built-in DuckDuckGo
    fallback and the key-free scholarly sources ("Limited sources");
 7. the disconnected workbench opens with no external services;
@@ -136,12 +135,13 @@ and Settings › Providers & models › Local model allows it, Flow starts
 argument list, the credential-scrubbed environment and its own session, and
 stops it with its process group when Flow exits. An Ollama run as a systemd
 service is used as it is. The Settings UI can discover, inspect, and pull a
-model; the top bar's model chip loads and unloads it.
+model; the model chip in the message box loads and unloads it.
 
 ## Qdrant
 
-Qdrant is optional and disabled by default. Point Settings to an existing local
-or cloud endpoint:
+Semantic memory is off by default. Turned on, it runs Qdrant embedded in the
+backend, with no server to install. To use a Qdrant you run yourself, choose the
+server backend in Settings and give its address:
 
 ```text
 http://127.0.0.1:6333
@@ -173,7 +173,7 @@ steps:
   - create the clean backend release environment from the Ubuntu lock
   - run Ruff, compilation, pip checks, secret scan, audit, and backend tests
   - npm ci and generate API contracts
-  - run dependency-tree/audit checks and frontend typecheck/tests twice/build
+  - run dependency-tree/audit checks and frontend typecheck/tests/build
   - run desktop Linux packaging
   - run frozen-backend boot check
   - smoke-test AppImage in a Linux runner

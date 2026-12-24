@@ -9,7 +9,173 @@ released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
 
 Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
-ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
+ADR-062 to ADR-080 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### Review of every file (2026-12-23)
+
+The project was reviewed file by file, and what was wrong or got in the way was fixed. The most serious
+defects have a row in [AUDIT.md](AUDIT.md) (B-223 onward).
+
+**Before you update**
+
+- The first launch after this update starts once with an empty layout and no unsent drafts. From then on both are
+  kept (see Desktop app).
+- Long sign-ins for connected apps are now stored in several pieces, because Windows limits the size of one. An
+  older Flow cannot read them, so going back means signing in to those apps again.
+- Commands that Flow runs no longer receive environment variables that hold an address with a password, such as a
+  private package index. Put such an address in the tool's own settings file instead.
+- In a folder where an older Flow already kept snapshots, and whose `.gitattributes` has `text=auto`, undoing a turn
+  can still give restored files Windows line endings. New folders are restored exactly.
+
+**Your work is safer**
+
+- Unsaved edits to files, the canvas and reports stay when you change tab, close the panel, open another task or
+  restart Flow. If a file changes on disk meanwhile, you choose between the new version and your edits. When there is
+  more than Flow can store, the edit you are typing is kept and the oldest last only until you close Flow.
+- Undo in the editor no longer brings another file's text into the open one after you switch files, and text typed
+  while a file was saving is no longer marked as saved.
+- Word, Excel and PowerPoint files that Flow changes in Work are copied first. The version before is kept for 30
+  days, and a document that cannot be copied is not changed.
+- In Word, replacing a word with text that holds it ("Flow" with "Flow 3.0") no longer replaces it twice, and a
+  replacement keeps the formatting around it, and a picture or page break beside it. In Excel, "02134" stays "02134".
+- A commit the agent makes no longer takes files you had staged yourself.
+- The agent's edits keep a file's byte order mark, and a line replaced by number no longer joins the next one.
+  Undoing a turn keeps each file's line endings.
+- If the connection drops in the middle of an answer, your question and the answer so far stay.
+- Attached files, uploads and drafts belong to the task you added them to; they could end up in whichever task was
+  open. A message that is too long stays in the box with the reason, instead of being cleared and refused.
+- Typing "30" as the history limit no longer deletes everything older than 3 days on the way. The limit is saved
+  when you finish, and a shorter one asks first. **Pinned tasks are kept** until you delete them.
+- One damaged setting no longer makes all of them unreadable.
+
+**Privacy and safety**
+
+- **Screenshots are sent to a cloud model only if you turned that on** (Settings → Apps). The switch was shown and
+  saved, but not checked. Models that Ollama runs in its own cloud count as cloud and are labelled so.
+- An approval applies what the card shows. When the agent proposed the same change twice, the card could show the
+  part you had chosen while the whole change was applied.
+- "Allow for this task", "Always allow" and "Take over" now do what they say; the answer did not reach the tool.
+- A new approval ignores Enter and Space for the first 0.4 seconds, and the second half of a double-click, so
+  typing never answers one.
+- More commands ask first: `git -C x push`, `git.exe push`, `git reset -q --hard`, and package installs such as
+  `npm ci` and `uv add`. Full auto will ask a little more often. `.envrc`, `.pgpass` and `.kube` files count as
+  secrets.
+- In an app you shared, one "allow" no longer covers later steps. A key pressed on Send or Delete is judged like a
+  click on it.
+- What Work reads on the web or in your library counts as outside content, so typing text you did not write asks
+  first afterwards.
+- A connected app you remove, turn off or sign out of stops at once, and an offline moment no longer signs you out.
+- **Each Work task has its own page in Flow's browser.** Two tasks that browsed at once shared one, and could read or
+  click in each other's.
+- Before Flow sends an Outlook draft, the approval shows everyone it goes to, Bcc included, and what it says. A draft
+  that changes after you agreed is not sent. A send that got no answer is no longer offered as "try again", which
+  could have sent it twice.
+- A "deny" for the terminal in the general rules now also covers folders without a rule of their own.
+- Opening a folder someone shared with you no longer lets its Git settings start programs, not even those of a project
+  inside it.
+- Support bundles leave out your custom instructions and presets. Pictures from the web in an answer are shown as
+  links and never loaded.
+- Deleting a task also deletes its attached files and the full output of its tools.
+
+**Tasks and search**
+
+- **All tasks** lists your whole history, not the newest 50, and Select all covers every match. An older task opened
+  as an empty new one.
+- **Ctrl+K** finds any task by its title or by what was said in it, opens every Settings section, and offers only
+  what the screen you are on has.
+- **Open another task while one is working.** It carries on, and is still working and up to date when you come back.
+- **Flow tells you about your other tasks:** a notification when it is in the background, a message with Open when
+  it is in front. A task that waits for your approval shows "Needs you" in the sidebar even when it is not open.
+- A saved task can be read when its model is gone or not running, with a button to carry on with your current
+  model. It used to stay on "Restoring the history…".
+- `/` commands filter as you type and work from the keyboard. Turning Research on or off keeps what you typed, and
+  a draft already waiting in the other box.
+- Queued messages no longer get stuck after a reload, and a message sent with Alt+Enter goes to its own task.
+- **A name you give a task stays.** Flow's own suggestion, which comes a few seconds after the first answer from a
+  cloud model, could replace it.
+- Text copied from Word or Excel pastes as text, not as a picture.
+- You can choose how a Code session may act before its first message.
+- Steps say what they did in plain words, and a step that failed is still shown as failed when you reopen the task.
+
+**Desktop app**
+
+- **Copy buttons work.** The desktop app refused every one of them.
+- **Flow remembers** its layout, your unsent drafts and the task you had open from one launch to the next.
+- Closing Flow after a computer-use task closes it. It kept running with no window, and opening it again did nothing.
+- Closing Flow while something runs asks first. If its local part or its window stops by itself, Flow offers to
+  restart it, also when that happens in the middle of a start, and a failed restart no longer stays on the start screen.
+- A right-click menu with spelling suggestions, copy and paste. On Linux the spelling check is off, because it would
+  download a dictionary first.
+- With update checks turned on, Flow looks once a day while it stays open, not only when it starts.
+- The license agreement names the version it comes with.
+- "Launch on startup" works with the portable version. It pointed to a temporary folder that is deleted on closing.
+
+**Files and terminal**
+
+- **Your own shell keeps running** when you change tab, close the panel or open another task. **End shell** ends it.
+- The code graph and the search open a file at the right line. The map no longer blinks each time the agent writes.
+- Files in deep folders can be opened and mentioned, one very large folder no longer hides the rest, and names with
+  accents open from the Git list.
+- Diffs show the file's own line numbers. "What ran" lists each step on one line that opens to its output.
+- A damaged code graph index is built again by itself, one unusual file no longer ends the whole index, and renamed
+  folders move in the graph.
+- Very long lines and very large code blocks no longer freeze an answer.
+- Tests and checks run with your project's own Python (`.venv` or `venv`) when it has one, and the approval shows it.
+  They used the first Python on the computer, often without the project's packages.
+
+**Settings**
+
+- **Every change saves itself, and no longer undoes a newer one.** Changing the theme from an older copy could bring
+  back a rule you had just changed.
+- Command lists accept spaces and new lines. Numbers, addresses and shortcuts that are not finished are held back
+  with the reason and do not block other settings.
+- Permissions lists what is really enforced, in plain words: Flow's browser, connected apps, your own shell and the
+  apps on this computer were called unavailable or left out. "Research tools in Code" is gone, because it did nothing.
+- Removing a search service, a preset or a key, and restarting the local part, ask first.
+- Shortcuts work on keyboards with another alphabet. Teal buttons are readable, and in dark mode so are the line
+  numbers and the text cursor of a change you review.
+- **In use** says in plain words what is off, instead of names such as `no-exec`.
+
+**Models**
+
+- Flow talks to Ollama directly, never through your system's proxy, and a model download no longer fails after 90
+  seconds of silence.
+- Several tools asked for at once stay separate, and an answer cut off in the middle of one no longer makes the task
+  impossible to continue.
+- Messages name the real cause: a request too long for the model, a limit on the account, or a refused text, instead
+  of blaming the API key.
+- An installed model is found when it is written without `:latest`.
+- Closing Flow stops the local model even when another part fails to stop.
+
+**Research and exports**
+
+- **Research works in any language.** Questions in Russian, Hindi, Tamil, Arabic or Chinese, among others, found no
+  evidence.
+- Each numbered citation opens the passage behind its own sentence, not the page's first one, and addresses are
+  shown as they were found.
+- Stop keeps the part of the answer already written. One failed section, an odd reply or a damaged page cache no
+  longer ends a run or stops Flow from starting.
+- The time you take to allow a search is not taken from the research. A spending limit of 0 means "spend nothing",
+  and local models carry on.
+- With a Tavily service, pages are read through it as intended, within the credit limit per run, so a run may use more
+  credits than before. A search service that hangs gives way to the next one.
+- Up to 500,000 characters of a file you attach are read, instead of the first 20,000.
+- PDF exports keep symbols such as ≤ and −, and long tables no longer stop them. A PDF cannot yet show Arabic, Hebrew
+  or Indian scripts; it says so and suggests Word or HTML. Word exports keep links and list numbers.
+- Text files in UTF-16, saved web pages and Word tables are read properly.
+
+**For developers**
+
+- `GET /sessions` pages with `cursor` and `cursor_id`; `GET /sessions/{id}?history=false` leaves out the messages;
+  the folder tree goes up to 64 levels deep.
+- A stored socket event, `approval_resolved`, follows every approval that was answered, expired or stopped.
+- The backend holds its port alone on Windows, exits with code 3 when it cannot start, and sends the page with
+  `Cache-Control: no-cache`.
+- The desktop app asks for the same port at each launch (`desktop/electron/port.cjs`).
+- The secret scan also knows Anthropic, OpenAI, Slack, Google and fine-grained GitHub keys, and pre-commit covers
+  `backend/evals`.
+- New decisions: ADR-075 (settings), ADR-076 (where a model runs, and screenshots), ADR-077 (kept edits and shells),
+  ADR-078 (the fixed port), ADR-079 (pinned tasks) and ADR-080 (previous versions of documents).
 
 ### Added
 

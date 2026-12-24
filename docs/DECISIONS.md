@@ -1629,3 +1629,100 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** the first screen is the one where work starts, and the app has one way around it (the
   sidebar). Approvals are still Flow's modal review dialog, not inline cards; making them inline is a separate
   change. Saved panel widths are per mode now, so a width saved before this change is not reused.
+
+## ADR-075 — Settings save one at a time, and only what was edited
+
+- **Status:** Implemented (2026-12-23), from the file-by-file review.
+- **Context:** the whole settings object is saved each time, and four places held a copy of it: an open Settings
+  window, the theme switch, the web search choice and the folder picker. A save from an old copy silently undid
+  whatever changed since. The case that matters is safety: an "Always allow" removed in Settings could come back,
+  and one given in a task could vanish. Permissions also had a save route of their own beside it.
+- **Decision:**
+  - **One path in the app.** Settings has one ordered queue of saves; everything outside it goes through
+    `changeSettings` (`store/app.ts`), which reads the current settings first. Both apply an edit with `rebase`
+    (`lib/mergeSettings.ts`): field by field, only what was edited is written over what is there now.
+  - **The server does not rely on it.** `SettingsService.save_settings` takes one save at a time and keeps
+    permission changes that are newer than the copy being saved.
+  - **Nothing half-typed is saved.** A field out of range is held back with its reason. A shorter history limit
+    waits for Enter or leaving the field, and asks, because "30" typed one digit at a time saved 3 on the way
+    and the next load deleted the rest.
+- **Consequences:** no "Save" button is left in Settings. If another window saves between the app's read and its
+  write, that change can still be lost, except a permission change; closing that gap needs a revision check on
+  every field. After the backend restarts, permission edits made in a Settings window opened before it are ignored.
+
+## ADR-076 — Where a model runs is decided in one place, and screenshots wait for consent
+
+- **Status:** Implemented (2026-12-23). Closes a gap in ADR-071.
+- **Context:** Settings promised that screenshots stay off a cloud model until the user agrees, and stored the
+  answer in `apps.cloud_screenshots`, which nothing read. The words "On this device" came from the provider's
+  name, although Ollama also runs models in its maker's cloud, through the same local address.
+- **Decision:**
+  - `app/llm/locality.py` gives the one answer to "does this model run on this device?". It is yes only for a
+    loopback Ollama, a model without Ollama's `cloud` tag, and an `/api/show` that names no remote host.
+    Anything else, a failed question included, counts as the cloud.
+  - Every picture a tool took (computer use, the browser, a connected app) is checked when it is about to be
+    sent, in new and in resent turns. To a cloud model without consent goes a line of text that says so and where to
+    allow it. Pictures the user attached are the user's own choice and are sent.
+  - It is asked for each request, not remembered, because a local name can be given to another model at any time.
+  - The labels in the window use the same names (`runsInCloud` in `providers.ts`).
+- **Consequences:** one short local question before a request that would carry a picture. If Ollama does not
+  answer it, a local vision model gets no picture that time. Consent is one switch for every cloud provider.
+
+## ADR-077 — Work in progress outlives the panel that shows it
+
+- **Status:** Implemented (2026-12-23).
+- **Context:** open files, canvas and report drafts and the user's shell lived in the component that drew them.
+  Choosing another tab, closing the panel or opening another task unmounted it, so an edit was gone and a running
+  command was ended, with nothing said.
+- **Decision:**
+  - Open files and every edit not saved yet live in stores outside the panels (`store/workspaceFiles.ts`,
+    `store/unsavedDrafts.ts`), and the user's shells in `components/shellSessions.ts`, one per folder. The panels
+    only show them.
+  - Unsaved text is also written to the window's local storage, so a restart loses nothing. It is dropped when it
+    is saved or discarded, when its task is deleted, and after 30 days.
+  - **Never for secrets.** A file the server treats as holding secrets (`.env`, keys, credential files) is not
+    stored that way; a test keeps the app's list equal to the server's. With history turned off nothing is stored,
+    and what was is removed.
+  - A file that changed on disk under unsaved edits offers both versions. A save never overwrites a change it has
+    not shown.
+  - There is no "unsaved changes" question on closing. In Electron a page that refuses to unload can leave a
+    window that does not close; keeping the text is better than asking about it.
+- **Consequences:** text from the user's files can sit in local storage, up to a million characters a file, beside
+  the files themselves. A shell uses memory until it is ended.
+
+## ADR-078 — The desktop app keeps its port
+
+- **Status:** Implemented (2026-12-23).
+- **Context:** the backend took a random port at each launch. A browser profile stores what a page remembers by
+  address, port included, so layout, drafts, the open task and the pre-painted theme were lost at every start.
+- **Decision:** the first launch picks a free port between 21000 and 29999, below the range systems hand out for
+  outgoing connections, and later launches ask for the same one (`desktop/electron/port.cjs`). If it is taken, that
+  launch uses another; taken twice running, the new one is kept. On Windows the backend holds its port alone, so
+  no other program can listen on it beside Flow, and waits up to two seconds for a port still being released. The
+  page is sent with `Cache-Control: no-cache`, because the same address would otherwise show an old page after an
+  upgrade.
+- **Consequences:** the port is predictable to programs on the same computer. It was never a secret: every request
+  needs the launch token, which is still new each time. The first launch after this change starts from an empty
+  layout once.
+
+## ADR-079 — A pinned task outlives the history limit
+
+- **Status:** Implemented (2026-12-23).
+- **Context:** tasks not used for 90 days (Settings → Privacy & retention) are deleted for good. Pinned ones went
+  with the rest, although pinning is how people say "keep this".
+- **Decision:** the limit skips pinned tasks and sessions; Settings says so beside the limit and in the question a
+  shorter one asks. Unpinning puts a task back under it. When a task is deleted, by the limit or by hand, what was
+  kept on disk for it (attached files, full tool output) goes too.
+- **Consequences:** someone who relies on the limit to clear everything has to unpin first; the setting says that.
+
+## ADR-080 — The version before is kept when Flow writes over a document
+
+- **Status:** Implemented (2026-12-23).
+- **Context:** Code's changes can be undone from snapshots. Work's Office tools write into folders the user shared,
+  where there is no snapshot, so a document Flow changed or replaced could not be brought back. UX.md §5 plans an
+  undo journal that is not built.
+- **Decision:** before `office_write` or `office_edit` writes over an existing file, Flow copies it to
+  `previous-versions/<date>/` in its own data folder (`app/tools/office/previous.py`). If the copy cannot be made,
+  the document is left alone. Copies are kept for 30 days and at most 1 GB, oldest removed first. The step's result says where the copy is.
+- **Consequences:** bringing a version back is a copy by hand: there is no Undo button for Work yet. A document's
+  earlier text stays in Flow's data folder for up to 30 days after it was changed or deleted.

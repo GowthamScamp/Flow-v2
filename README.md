@@ -26,8 +26,9 @@ Flow runs a model in two ways (ADR-035):
 
 Profiles of providers Flow no longer offers (vLLM, Anthropic, generic
 OpenAI-compatible endpoints) are archived by the settings upgrade and their
-stored keys are deleted. Conversations that used them still open and can be
-rebound to Ollama or OpenRouter.
+stored keys are deleted. Tasks and sessions that used them still open, with
+everything in them, and **Use the current model** carries on with Ollama or
+OpenRouter.
 
 In Settings → Providers & models, use Discover or Test to save the selected model's reported
 capabilities and context/output limits. Reasoning selectors show only reported effort
@@ -48,7 +49,7 @@ Install Ollama from [ollama.com](https://ollama.com) and pull a model
   runs the model on that one, as Ollama does by default. An Ollama you run
   yourself (the Ollama app) is used as it is.
 - **Loads the selected model as Flow starts** and keeps it in memory until Flow
-  closes, then unloads it. The model chip in the top bar shows whether it is
+  closes, then unloads it. The model chip beside Send shows whether it is
   loading, in memory, not loaded or offline, with its memory, CPU or GPU, and
   context; **Unload from memory** frees it, and only a message or **Load now**
   brings it back.
@@ -56,8 +57,8 @@ Install Ollama from [ollama.com](https://ollama.com) and pull a model
   reading the conversation.
 - **Reads less:** every caller sends the same context size, so nothing reloads
   the model; an opened conversation is read into the model's cache before you
-  send; and thinking is off by default — the **Think** button beside the message
-  box turns it on for a conversation.
+  send; and thinking is off by default — **Thinking** in the message box's ＋
+  menu turns it on for a task.
 
 Settings → Providers & models → Local model has each of these: starting Ollama,
 the integrated GPU, loading at start, how long the model stays loaded (until
@@ -219,10 +220,10 @@ dependencies changed (e.g. after `git pull`).
   Tools from step 1, then re-run `npm ci`.
 - **Port already in use** — close any previous Flow process still running
   (check Task Manager for `python.exe` / `electron.exe`), then retry.
-- **"Connect a model" on a conversation you imported or reopened** — the
-  conversation's provider is missing or unhealthy. Pick a provider in
-  Settings > Providers & models and press Test, or choose one in Conversation
-  settings.
+- **A card asks you to set up or check a model above a task you reopened** —
+  the model it used was removed or did not answer its last check. You can still
+  read the task. Press **Use the current model**, or pick and Test one in
+  Settings > Providers & models.
 - **A research run or report says "Limited sources"** — no web search profile
   is selected, or the selected one failed. The run searched arXiv, OpenAlex,
   Semantic Scholar and Wikipedia, plus the built-in DuckDuckGo fallback if it
@@ -246,10 +247,11 @@ first message is sent. **Work | Code** at the top of the sidebar switches mode.
 The sidebar has **New task** (New session in Code), **Search**, **All tasks**,
 **Extensions**, your **Projects** and **Recents**. Each Recents row says when a
 task needs you, is working, or failed, stopped or was interrupted; a task that
-needs you leads Today. **All tasks** lists every task and scrolls; tick the
+needs you leads Today. **All tasks** lists every task you have; tick the
 checkbox on any row (or Select all) to delete a batch after a single
 confirmation that names the count, with Undo for a few minutes after. Tasks can
-be renamed and deleted from either list.
+be renamed and deleted from either list. You can open another task while one
+works: it carries on, and Flow says when it is done or needs you.
 
 Inside a task:
 
@@ -289,13 +291,13 @@ Work asks before it uses anything you have not shared, and always before it
 sends, submits, deletes, pays, installs or signs in. It never types into a
 password field. See [Use Flow safely](docs/USE_FLOW_SAFELY.md).
 
-**How the agent may act (coding).** The menu beside the workspace sets it for the
-conversation. **Ask** only reads. **Plan** reads and writes a plan, then a card continues
+**How the agent may act (coding).** The menu in the message box sets it for the
+session, before or after the first message. **Ask** only reads. **Plan** reads and writes a plan, then a card continues
 as Edit or Auto. **Edit**, the default, asks before each write and command. **Auto** applies
 writes and runs tests, linters and read-only commands, and asks about anything destructive,
 unknown or reaching the network. **Full auto** is a workspace option in Settings. A review
 can **Always allow** a command in this folder (see them in Settings > Permissions), and a
-rejection can say what to do instead. The chip beside the menu says where commands run: only
+rejection can say what to do instead. The chip beside the folder in the top bar says where commands run: only
 Docker isolates them, and on this computer the rules decide what runs, not a boundary.
 
 **Working with the agent (coding).** Type while it works, and it reads your message at its next
@@ -310,7 +312,10 @@ or a research task's report and sources) and **In use** (the folder, the model
 and tools, and in Work the document library). Code adds **Changes**, **Files**
 and **Graph**. It opens by itself once per task, the first time a run makes a
 plan or an output. Approved commands, tests, and Problems use the resizable
-runtime panel, which Work does not have. Both become drawers on narrow windows.
+runtime panel, which Work does not have; its **Shell** tab is your own terminal in
+the folder, and it keeps running until you end it or close Flow. Both become
+drawers on narrow windows. Edits you have not saved in Files, a canvas or a
+report are kept when you move away or close Flow, unless history is turned off.
 
 **Document library (Work).** Turn on semantic memory in Settings > Vector
 memory, then add text, Markdown, source code, or PDF files of up to 20 MB from
@@ -337,8 +342,8 @@ key-free scholarly and reference sources — arXiv, OpenAlex, Semantic Scholar
 and Wikipedia — so a run with no search profile still finds evidence; it is
 labelled **Limited sources** in the run and in the report.
 
-**How a research run works (ADR-040, ADR-058).** Pick a mode and a format from
-the two menus beside the message box, then ask. Depth is set by the work each
+**How a research run works (ADR-040, ADR-058).** Pick a mode and a format in the
+message box's ＋ menu, then ask. Depth is set by the work each
 mode does, and a stage ends as soon as its work is done:
 
 - **Standard** (moderate research): up to three searches with passages (and
@@ -393,8 +398,8 @@ export as Markdown, HTML, PDF or DOCX, tables included, and their sources as
 BibTeX or RIS. When the answer is in, the block suggests up to three questions
 to research next; one click starts that run.
 
-**Web search: Off, Ask or Auto (ADR-057).** One globe menu beside the message
-box, the same in Work, Research and Code, and also in Settings. **Off** gives
+**Web search: Off, Ask or Auto (ADR-057).** One choice in the message box's ＋
+menu, the same in Work, Research and Code, and also in Settings. **Off** gives
 the model no web tools (Research then uses only your files and documents).
 **Ask**, the default, asks before each search or page read in Work and Code,
 and once per round of searches in Research, showing that round's queries.
@@ -460,8 +465,9 @@ were on, which stays mounted — so streaming, transcript scroll, and composer
 text survive opening and closing it. Task Center, in the top bar, shows runs
 that remain active while you move between tasks.
 
-**Getting around.** The command palette (`Ctrl K` by default) searches
-conversations, workspaces, artifact surfaces, runtime output, and Settings.
+**Getting around.** The command palette (`Ctrl K` by default) finds any task or
+session by its title or by what was said in it, and opens folders, the side
+panel's views and every section of Settings.
 Every shortcut shown in the interface reflects the configured binding.
 
 Default keys:
@@ -469,7 +475,7 @@ Default keys:
 | Action | Default |
 | --------------------------- | -------------- |
 | Command palette | `Ctrl K` |
-| New conversation | `Ctrl N` |
+| New task or session | `Ctrl N` |
 | Toggle sidebar | `Ctrl B` |
 | Toggle the side panel | `Ctrl .` |
 | Show tool output | `Ctrl J` |
@@ -478,20 +484,23 @@ Default keys:
 
 **Appearance.** Theme, theme family, accent colour, font scale, and reduced
 motion are under Settings > Appearance and apply across the whole interface.
-Five theme families (Flow, Aurora, Forest, Sand, Mono) each define a full
+Six theme families (Flow, Flow classic, Aurora, Forest, Sand, Mono) each define a full
 surface/text ramp for both light and dark; the accent stays independent of the
 family. The smallest text in the product is 11px at 100% scale. Reduced motion
 disables every transition and animation, including the hover feedback on
 controls.
 
-**Desktop behaviour.** Settings > Desktop carries three preferences the shell
-acts on, all off or conservative by default:
+**Desktop behaviour.** Settings > Desktop carries the preferences the shell
+acts on:
 
 | Preference | Effect |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Launch on startup | Registers Flow as a login item. |
-| Restore window and panels | Reopens at the last size, position, and maximised state, clamped to a currently-connected display. On by default. |
+| Reopen the window at its last size and place | Reopens at the last size, position, and maximised state, clamped to a currently-connected display. On by default. |
 | Open logs when startup fails | Reveals the log file in the file manager if the backend cannot start. |
+| Notify me when Flow needs me, or a long run ends | While Flow is in the background: a Windows notification when a task waits for your answer, or when a run of a minute or more finishes or fails. A click opens the task. On by default. |
+
+Closing the window while something runs asks first, because it stops the run.
 
 If the backend does fail to start, the shell offers **Try again / Open logs /
 Quit** rather than dead-ending — a port still held by a previous run usually
@@ -499,8 +508,8 @@ clears on the retry. The window and splash open in the theme you last used, not
 a fixed dark, because the renderer reports its resolved background colour for
 the next launch.
 
-**Confirmations.** Anything destructive or trust-changing — deleting a
-conversation, removing a provider or workspace, discarding unsaved edits,
+**Confirmations.** Anything destructive or trust-changing — deleting several
+tasks at once, shortening how long history is kept, removing a provider or workspace, discarding unsaved edits,
 enabling full permissions, trusting a workspace for host execution — asks first
 in an in-app dialog. Focus lands on the safe choice, and Escape always means no.
 
@@ -569,8 +578,8 @@ OLLAMA_MODEL=
 FLOW_MANAGE_LOCAL_MODELS=1
 ```
 
-No explicit headless provider keeps the deterministic development mock.
-Selecting a real provider never falls back to the mock. A retired provider
+Without `LLM_PROVIDER` no model is set up, and a prompt is answered with what to
+set. Nothing ever falls back to a scripted model. A retired provider
 name (`vllm`, `anthropic`, `openai_compatible`) is refused at startup.
 
 ## Qdrant memory
@@ -639,8 +648,9 @@ warn on first run.
 server. To turn them on, either add a `publish` provider to the release's
 electron-builder config (which writes `app-update.yml` into the app), or start
 the app with `FLOW_UPDATE_URL` set to an `https` URL of a generic
-update feed (the folder holding `latest.yml` and the installers). Updates then
-download in the background and install when the app quits.
+update feed (the folder holding `latest.yml` and the installers). Flow then
+looks when it starts and once a day while it stays open. Updates download in
+the background and install when the app quits.
 
 ## Production verification
 

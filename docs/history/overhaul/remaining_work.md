@@ -84,7 +84,7 @@ This is the hand-off for the coding agent that finishes the production overhaul.
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.
 
-- **Repository:** `C:\Users\Gowtham\Documents\APP\Projects\CODE_CHAT` (Windows 11, PowerShell 5.1).
+- **Repository:** the `CODE_CHAT` folder (Windows 11, PowerShell 5.1).
 - **Remote:** `origin` = `https://github.com/GowthamScamp/Orion-Studio.git`.
 - **Branch:** `overhaul/production`. Phase 0 finished at commit `712c441`.
 - **Product name in the UI:** "Flow", version 2.1.3. The folder is CODE_CHAT; the repo is Orion-Studio.

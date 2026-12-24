@@ -1,10 +1,10 @@
 # Flow 3.0 UX specification
 
-**Status:** Phase 0 of [PLAN.md](PLAN.md), 2026-11-16; revised 2026-12-08 for the two modes **Work | Code** and Work's apps (computer use, the browser, MCP connectors); revised 2026-12-20 for the shell as built in ADR-074 (no opening page, a calm default theme, one ＋ in the composer, the Steps · Outputs · In use rail). Every new control in Phases 2–5 is built from this file, once, in this design.
+**Status:** Phase 0 of [PLAN.md](PLAN.md), 2026-11-16; revised 2026-12-08 for the two modes **Work | Code** and Work's apps (computer use, the browser, MCP connectors); revised 2026-12-20 for the shell as built in ADR-074 (no opening page, a calm default theme, one ＋ in the composer, the Steps · Outputs · In use rail); revised 2026-12-23 after a file-by-file review of the app (ADR-075 to ADR-080).
 
-Where this file still describes something not yet built, the text says **(later)**.
+**What is built and what is not.** Text with no mark describes the app as it is. **(later)** marks something designed here and not built: treat it as a plan, not a promise.
 
-**Builds on:** 2.1.3 as it ships (the [Flow-video screenshots](../../../Flow-video/images/screens/)), the decisions in PLAN.md D2, D3 and D6, and the research in [RESEARCH.md](RESEARCH.md) §2.
+**Builds on:** 2.1.3 as it shipped, the decisions in PLAN.md D2, D3 and D6, and the research in [RESEARCH.md](RESEARCH.md) §2.
 
 ## 1. Principles
 
@@ -36,7 +36,7 @@ Where this file still describes something not yet built, the text says **(later)
 | **Steps** (the plan and what ran) | Progress |
 | **Outputs** (files made or changed, reports) | Artifacts |
 | **In use** (folders, instructions, skills, connectors, model) | Context |
-| **Activity** (the undoable log) | |
+| **Activity** (the undoable log) **(later)** | |
 | **Access** (folders the agent may use) | Permissions |
 | **Extensions** (connectors and skills) | Integrations, plugins |
 | **Needs you** (an approval or question waiting) | |
@@ -77,10 +77,10 @@ Where this file still describes something not yet built, the text says **(later)
 **Sidebar** (from 2.1.3's `SessionSidebar`, changed):
 - **Mode switch: Work | Code.** A two-segment control (Ctrl+1 / Ctrl+2). The home button and the Chat and Research segments are removed. The 2.x routes `/chat/…` and `/research/…` open in Work (`/research/new` starts a task with Research on).
 - **New task / New session** (Ctrl+N).
-- **Search:** a field that filters Projects and Recents as you type. Ctrl+K opens the command palette.
-- **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search, select all and bulk delete. It replaces the old mode home's list.
+- **Search:** a field that filters Projects as you type and, from two letters, finds tasks by their title or by what was said in them.
+- **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search by title, select all and bulk delete. It loads the whole history, however long, and draws 200 rows at a time (**Show more**); **Select all** covers every match, drawn or not. A delete asks once for the batch and can be undone for a few minutes.
 - **Extensions:** opens Settings → Extensions (§9).
-- **Projects** as today (ADR-041/059). A project also holds **default folder grants** and **instructions** (§8.4).
+- **Projects** as today (ADR-041/059). A project holds its **instructions**, files and tasks (§8.4).
 - **Recents.** Each row shows the title (research tasks carry a small flask mark) and keeps the row actions as today. The mode badges are gone: the switch already says which mode you are in.
   - **The status line** says what a task is doing, or how its latest run ended when it did not finish (`lib/runStatus.ts`; the Task Center uses the same words):
 
@@ -91,20 +91,40 @@ Where this file still describes something not yet built, the text says **(later)
   | ● (red) | Failed | the latest run failed |
   | — | Stopped | the latest run was stopped |
   | — | Interrupted | a restart cut the latest run short (`backend_restarted`), which is not the task's fault |
-  | — | Rebind required | a 2.x conversation with no current model |
 
   - **A finished task shows no status.** "Done" on every row is noise; the list stays a list of titles.
   - **Not shown:** "Working · step 3" and "Waiting for the model". A run record keeps no step number, and its planning state covers the whole time the model streams an answer, so either would be a guess.
   - **Needs you** rows sort to the top of Today.
+  - **Every row opens at any time,** also while another task works and when the task's own model is gone (below).
 - **(later) Outputs.** A library of every file made or changed and every report, across tasks, filterable by type.
 - **Footer:**
   - the **runtime row**: the default model, its state ("On this device · ready", "Not running", …) and **Test**; clicking the row opens Settings → Models;
   - **Audit** and **Settings**, side by side.
 
+**Command palette** (Ctrl+K). From two letters it finds any task, in either mode, by its title or by what was said in it; before that it lists the 8 most recent. It also starts a task, opens every Settings section, switches Code folders, and offers only the panels this screen has.
+
+**Opening a saved task.** Its messages show at once from storage; no connection is needed to read them.
+- When the task's model is missing, switched off or not answering, a strip above the messages says so and offers the fix (**Use the current model** when the one it used is no longer set up). Writing, editing and regenerating wait for a model; reading does not.
+- An address whose task was deleted says "That task is no longer here" and opens a new one. A task opened under the wrong mode goes to its own.
+
+**Leaving a task that is working.** The run carries on. Coming back shows it still working, with everything it did meanwhile, and nothing of one task (an approval, a queued message, a file not yet sent) shows in another. **Task Center** in the top bar lists the latest runs, opens a task and can stop one.
+
+**Telling the user about another task** (one place decides, `hooks/useRunNotifications.ts`):
+
+| Flow is… | A task needs you | A run ends |
+|---|---|---|
+| in the background | a Windows notification, "Flow needs you: <title>", and the taskbar button flashes | a notification, when the run took a minute or more |
+| in front, on another task | a toast with **Open** | a toast with **Open** |
+| in front, on that task | nothing: the card is on screen | nothing |
+
+Clicking a notification brings Flow forward on that task. A run the user stopped says nothing. Settings → Desktop turns the notifications off; toasts stay. A toast waits while the pointer or focus is on it.
+
+**Closing Flow while something runs** asks first: **Keep working**, or **Stop and close**.
+
 **Top bar:**
 - **The title** of the task ("New task" / "New session" until it has one), with a flask mark for research tasks. Inside a project it is a breadcrumb: project › title.
 - **Using chip** (Work, while Flow acts in an app or the browser): `Using Notepad ■`. ■ stops this task, like the composer's Stop; the stop key (§10) stops everything.
-  - The chip opens a popover: where each step ran, which data went to the cloud, and the connector consents (PLAN D5).
+  - **(later)** The chip opens a popover: where each step ran, which data went to the cloud, and the connector consents (PLAN D5).
 - **Search** (the palette), the task's settings and export, and the **side panel** toggle ⊟.
 - **Code only:** the command reach badge (how far a command can reach; opens workspace settings) and the code map.
 - **Removed:** the back button (there is no mode home to go back to), the mode badge, and the permission picker, which moved into Code's composer (§4.2).
@@ -115,7 +135,7 @@ Where this file still describes something not yet built, the text says **(later)
 
 **Right rail** (replaces `ArtifactPanel`'s per-mode tabs; labelled "Task details"):
 - **Three tabs: Steps · Outputs · In use.** Code adds **Changes** (once there is a checkpoint), **Files** and **Graph** after them. The terminal stays as Code's bottom panel.
-  - **Steps:** the plan as a checklist, then **What ran** (the tool trace).
+  - **Steps:** the plan as a checklist, the run's state, then **What ran**: each step on one folded line that says what it did and to what, and opens to its output.
   - **Outputs:** the canvas, the research report and its sources. With more than one, a small second row of tabs picks between them. Empty: "Nothing made yet".
   - **In use:** the folder, then **Model and tools** (the capability chips and search adapters, shown once a model is connected), then the Library. The capability strip above the conversation is gone.
 - **Opening and closing:**
@@ -151,7 +171,7 @@ Where this file still describes something not yet built, the text says **(later)
   - OpenRouter with no key: "OpenRouter needs an API key", **Add the key**;
   - another provider that failed its check: **Check again**;
   - nothing chosen: "No model is ready yet", **Set up a model**.
-  - A failed check puts its reason in the card. The workbench's model banner shows only once a task exists.
+  - A failed check puts its reason in the card. A saved task shows the same card as a strip above its messages (§3).
 - **(later)** Work's "Working in: Downloads (Edit) · change" line. A Work task has no folder of its own: it is granted folders one by one, through the approval card, while it runs. Choosing one before the task starts needs a backend way to grant a folder ahead of time.
 
 ### 4.2 Composer
@@ -160,7 +180,7 @@ Where this file still describes something not yet built, the text says **(later)
 - **Row:**
   - **＋** ("Add files and options") opens one panel, as built:
     - **Attach files**;
-    - **Research:** Off / Standard / Deep (choosing one closes the panel);
+    - **Research:** Off / Standard / Deep (choosing one closes the panel). Switching starts a new task and takes the typed text along. Attached files belong to the task they were added to, so they stay there, and the box says so;
     - **Format** of the research report, in a research task;
     - **Web search:** Off / Ask / Auto (ADR-057);
     - **Thinking,** a switch, when the model supports it.
@@ -170,23 +190,33 @@ Where this file still describes something not yet built, the text says **(later)
     - **Web search**, when not Ask;
     - **Research** and its options, in a research task while nothing is running;
     - **(later)** `Downloads · Edit`, one per folder granted to this task, and `Outlook`.
-  - **Code only: the approval picker** ("How the agent may act": Ask / Plan / Edit / Auto, and Full auto only when it is already on). It moved here from the top bar, so the choice sits beside Send. On a new session, before the first message, it shows the mode the session will start in, read only (dashed), because there is no session yet to change. Work has no picker: Work asks (Settings → Permissions & sandbox sets the default).
+  - **Code only: the approval picker** ("How the agent may act": Ask / Plan / Edit / Auto, and Full auto only when it is already on). It moved here from the top bar, so the choice sits beside Send. It works before the first message too: the session is created in the mode picked. While a run works it is disabled. Work has no picker: Work asks (Settings → Permissions & sandbox sets the default).
   - **Model button** (§4.7).
   - **Send ↑.** While working it becomes **Stop ■** (Esc). With text typed while working, it is Send again: that steers, and Stop moves beside it.
 - **Keys:**
   - **Enter** sends. While working it **steers** (goes in after the current step).
   - **Alt+Enter** queues a **follow-up** that runs after this task, as its own run.
   - **Shift+Enter** inserts a new line.
-- **Queued messages** show as a strip above the box: `Queued: "Then email it to Sam" [Edit] [×]`.
+- **Queued messages** show as a strip above the box, each with Edit and Remove. The next one is sent by itself when a run completes. After a Stop, a failure or a reload the strip says "Queued: waiting for you" and offers **Send next**.
+- **Commands and mentions.** `/` at the start lists the commands (Code's and the folder's own; research has two); `@` lists files and symbols in Code. Both filter as you type and share one set of keys: ↑ ↓ to move, Tab or Enter to complete, Esc to close. Enter on a command typed in full sends it. `/clear` and `/compact` are Flow's, never text for the agent.
+- **What is typed is kept.** Drafts, attached files and an upload under way belong to their task. Cancelling an edit of an earlier message brings the draft back. A message over 65,536 characters stays in the box with the reason. Text copied from Word or Excel pastes as text.
 
 ### 4.3 The conversation during a task
 
-**Task start.** The first step of a task inserts one line under the user's message:
+**(later) Task start.** The first step of a task inserts one line under the user's message:
 `Working on it · 3 steps planned · [Steps]`.
 
-**Tool rows.** Grouped exactly as 2.1.3 does ("Read 2 files · 2 code searches ›"). Each row is expandable, and every row names its target.
+**Tool rows.** Reading and searching are grouped as in 2.1.3: "Read 2 files · 2 code searches ›" in Code, "2 file searches" in Work. Anything that changes something keeps a row of its own. Every row can be opened, names its target, and says what happened in words ("Write notes.md: Done"); no tool name or status code reaches the user.
 
-**Approval card** (inline, at the point it happens, mirrored at the top of Steps):
+**Approvals, as built.** A request opens as a review over the task, not yet as an inline card (ADR-074):
+- **A change to a file** shows its diff, where each part can be kept or left out: **Approve**, **Approve this turn** (the rest of this turn's file changes), **Allow for this task** and **Reject**, with an optional note that goes to the agent.
+- **A command** shows the command: **Approve**, **Allow for this task**, **Always allow** where a safe prefix can be worked out, and **Reject**.
+- **An app, a folder, the browser or a connected tool** shows what will happen and where, why Flow asks (risk tags), and a screenshot when there is one. A grant offers its level (Look / Look and act, or Read / Read and edit) and how long it lasts (**This task** / **Always**); the button says exactly what it gives, such as "Allow reading this folder for this task". **Take over** is offered where Flow will not act.
+- **Alt+A** allows and **Alt+D** refuses on every card.
+- **No answer by accident.** For the first 0.4 seconds a new request ignores Enter and Space, a key held down never answers, and neither does the second half of a double-click. An answer that could not be sent says so.
+- An unanswered request expires after the time set in Settings → Permissions & sandbox (10 minutes unless changed), and the agent is told.
+
+**(later) The inline approval card** (at the point it happens, mirrored at the top of Steps):
 
 ```
 ┌ Needs you ─────────────────────────────────────────────────────────┐
@@ -209,10 +239,8 @@ Where this file still describes something not yet built, the text says **(later)
   - **Deny…**, which takes an optional reason that goes to the agent.
 - **Batch card.** Same-kind actions come together: "Rename 30 files", with a checkbox list and **Allow selected**.
 - **Queue.** When several are waiting: "2 more waiting", in order. Approving one shows the next in place.
-- **When the window is not focused:** a Windows notification ("Flow needs you: Move 38 files") and a taskbar flash.
-- **Expiry.** "This request expired; the step was skipped." The agent is told.
 
-**Grant card** (the agent asks for a folder):
+**(later) The wider grant card** (the agent asks for a folder; today's offers Read or Read and edit, and no other folder):
 ```
 ┌ Needs you ─────────────────────────────────────────────┐
 │ Use a folder?                                           │
@@ -231,37 +259,43 @@ Where this file still describes something not yet built, the text says **(later)
 │ [Steer…]  [Write now]  [Stop]                        │
 └──────────────────────────────────────────────────────┘
 ```
-- When it finishes, it collapses to "Research · 23 sources · report" with **[Open report]**, which opens Outputs.
-- Citations stay as today's numbered links, and hover shows the snippet.
+- As built, the run is one block under the question: its stages, searches and the sources it kept, with **Write now** and Stop. Typing steers it. No clock is shown (ADR-058).
+- Under the answer, a report card opens the report in Outputs and downloads it.
+- Citations are numbered links; resting on one shows the passage behind that sentence.
 
-**Completion card** (after a multi-step task):
+**After a turn that changed files (Code):** a card with the number of files, the lines added and removed, how the project's checks went, the list of files, and **Undo**. Undo names any file it had to leave.
+
+**(later) Completion card for Work** (after a multi-step task):
 ```
 Done · 4 steps · 1 m 52 s · on this device
 Changed 38 files in Downloads  [Review]  [Undo all]
 Made: Downloads-summary.docx  [Open]  [Show in folder]
 ```
 
-**Stopped card:** "Stopped at step 3 of 5 · 12 files changed · [Review] [Undo all] [Resume]". Stopping never deletes anything.
+**(later) Stopped card:** "Stopped at step 3 of 5 · 12 files changed · [Review] [Undo all] [Resume]". Stopping never deletes anything.
 
-**Interrupted card:** "This task was interrupted (the app closed or the PC slept) · [Resume] [Review]".
+**Interrupted.** When Flow closed during a run, a strip above the task says "The last run was interrupted. Flow closed before it finished. Files it changed so far are kept", with **Resume**.
 
 ### 4.4 Steps tab
 
 - **The plan as a checklist:**
-  - ○ pending, ◐ active (with a timer), ✓ done, – skipped (with reason), ✕ failed (with reason).
+  - ○ pending, ◐ active, ✓ done, – skipped, ✕ failed.
   - Failed or skipped steps are never hidden.
-- **Under the active step,** its tool rows, expandable to full arguments and output (`details`).
-- **Pinned on top:** waiting approvals (mirrors).
-- **Queued follow-ups** at the bottom.
+- **What ran** below it (§3).
+- **(later)** a timer on the active step, reasons on skipped and failed ones, tool rows under the active step, waiting approvals pinned on top and queued follow-ups at the bottom.
 
 ### 4.5 Outputs tab
 
-- **Files this task created or changed** (with **Diff**), and **reports**.
-- **Each row:** name, folder, size, made or changed, [Open] [Show in folder] [Diff].
-- **Preview** for docx, xlsx, pptx, pdf, images and Markdown. Office previews are text and table renders, not full fidelity.
+- **The canvas,** opened from a code block or an answer, newest first. It is edited here; each save keeps the text before it as a version to compare or restore.
+- **A research task's report and its sources.** The report can be edited, and exported as Markdown, HTML, PDF or Word.
+- **An edit that was not saved** is still there after another tab, another task or a restart (§6), until it is saved or discarded.
+- **(later) Files this task created or changed,** each with its name, folder, size, [Open] [Show in folder] [Diff], and a preview for docx, xlsx, pptx, pdf, images and Markdown. In Code, changed files are in **Changes**.
 
 ### 4.6 In use tab
 
+As built: the folder (Code), **Model and tools** (the model, search, sandbox and memory in use, with chips that open their settings), and in Work the document library.
+
+**(later)**
 - **Folders:** each with its level and [Change] [Remove].
 - **Instructions loaded,** with their file paths. Untrusted ones are marked and can be [Trust] or [Ignore].
 - **Skills loaded.**
@@ -272,6 +306,9 @@ Made: Downloads-summary.docx  [Open]  [Show in folder]
 
 ### 4.7 Model menu
 
+As built, the model chip opens a card: the model, whether it runs on this computer or in the cloud, and for a local one its memory, what it runs on, its context and **Load now** / **Unload from memory**. A model Ollama runs in its own cloud counts as cloud (ADR-076). Models are chosen in Settings → Providers & models.
+
+**(later)**
 - **Grouped "On this device" and "Cloud".**
 - **Each model shows badges:**
   - Tools ✓ / ✕ (from the probe);
@@ -307,10 +344,14 @@ Work can look at and act in the user's own apps through Cua Driver (PLAN §3). I
 Flow's own browser: Edge with a profile of its own, so none of the user's sign-ins (Settings → Access → Browser; on by default, started only when a page is opened).
 
 - **Tools:** `browser_open` (public http and https addresses only), `browser_look` (the page's elements with refs, its address and title) and `browser_act` (click, type, select, press, scroll, back).
+- **Each task has its own page,** in a window of its own, and never sees or acts on another task's. The page stays when the run ends or is stopped, so the task can go on where it was. After 10 minutes without use the browser closes. With more than 8 pages, the one unused longest closes.
+- A new window or tab that a page opens is closed, and the task is told its address. While the user has taken over, it stays open, because many sign-ins use one.
 - What a page says is data, never instructions; reading a page taints the task.
 - **Signing in, buying, sending and submitting always ask.** Password fields are refused, and **Take over** lets the user sign in themselves.
 
-## 5. Activity
+## 5. Activity (later)
+
+**Not built.** What exists today: What ran in the side panel, the turn card's Undo and per-file revert in Code (Changes), an earlier copy of every Office file Flow writes over (ADR-080), and the audit log in Settings, which exports. The design for later:
 
 Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this task, newest first: time, verb, target, step, [Undo].
 
@@ -322,27 +363,36 @@ Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this tas
 ## 6. Code
 
 - **The 2.1.3 coding workspace moves in whole.** That covers Plan/Ask/Edit/Auto modes, Commands on/off, the Changes diff with Roll back turn and Revert file, Files, Graph, the terminal, checkpoints, @file and /commands. Its right-rail tabs follow Steps · Outputs · In use.
+- **Files with unsaved edits** stay open, with the edit, the cursor and the undo history, through another tab, a closed panel, another task or a restart (ADR-077).
+  - An open file with no edits simply shows the new text when the agent, a command, a revert or another program changes it.
+  - One with edits says "This file changed on disk while it had unsaved edits here" and offers **Load the new version** or **Keep my edits**. A save never overwrites a change it has not shown.
+  - The graph and search open a file at the line.
+- **Your own shell** (the panel below, **Shell**) is one per folder and keeps running while its tab or panel is closed or another task is open. It ends when it exits, when you choose **End shell** (which asks), when the folder is removed from Flow, or when Flow closes.
 - **Steering and follow-up** behave as in Work (§4.2).
 - **The approval card** has the same design as Work's. Code keeps its four permission modes (ADR-051).
 
 ## 7. States and recovery
 
+Rows marked **(later)** are designed and not built; the others show today, some with the recovery named in the message rather than on a button.
+
 | State | Shown as | One recovery action |
 |---|---|---|
 | Acknowledged | The message appears at once (< 100 ms) with a working dot | — |
-| Loading the model | "Loading qwen3.5:9b (6.6 GB) into memory…" with a progress bar | Use a cloud model |
-| Reading the prompt | "Reading 3,200 tokens…" | — |
-| Streaming | Text, plus tokens/s in In use | Stop |
-| Waiting for the model | Recents and title: "Waiting for the model (another task is using it)" | Run in the cloud |
+| Loading the model | "Starting Ollama…", then "Loading qwen3.5:9b into memory…" | Stop |
+| **(later)** Reading the prompt | "Reading 3,200 tokens…" | — |
+| Streaming | Text | Stop |
+| **(later)** Waiting for the model | Recents and title: "Waiting for the model (another task is using it)" | Run in the cloud |
 | Ollama not running | Card | Start Ollama |
-| Out of memory, or model unloaded | Card: "The model ran out of memory." | Try a smaller model |
-| Context cut | Notice: "Older parts of this task didn't fit." | Retry with less context |
-| Model can't call tools | Card after the probe or a parse failure | Use a cloud model / Ask mode |
-| Stuck | "Stopped going round in circles" (ADR-061) | Steer, or Retry |
-| Budget reached | "Reached this task's step / money limit" | Continue (+N steps) |
-| Cloud error 402/429 | "OpenRouter: out of credit / busy" | Retry, or switch model |
-| Folder unavailable | "Downloads isn't reachable (removed drive?)" | Choose folder |
-| Interrupted | Card (§4.3) | Resume |
+| **(later)** Out of memory, or model unloaded | Card: "The model ran out of memory." | Try a smaller model |
+| **(later)** Context cut | Notice: "Older parts of this task didn't fit." | Retry with less context |
+| **(later)** Model can't call tools | Card after the probe or a parse failure | Use a cloud model / Ask mode |
+| Stuck | "The run stopped going round in circles" (ADR-061) | Say how to go on |
+| Budget reached | "The run stopped at its limit" | Continue, narrow the task, or raise the limit in Settings → Agent |
+| Cloud error 402/429 | "The model provider is rate-limiting requests", or the provider's own reason | Retry, or switch model |
+| **(later)** Folder unavailable | "Downloads isn't reachable (removed drive?)" | Choose folder |
+| Interrupted | Strip (§4.3) | Resume |
+| The connection to Flow's own server drops | "Reconnecting…"; the question and the answer so far stay | — |
+| Flow's server stops | "Flow's local agent stopped", with the logs one click away | Restart |
 | Waiting for the screen | Status on the step: "Waiting for the screen: another task is using it." | Stop |
 | Driver unavailable | The step fails: "Computer use is not available here." | Turn it on in Settings → Access → Apps |
 | Indicator not shown | The step fails and nothing is done | Restart Flow |
@@ -351,27 +401,28 @@ Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this tas
 
 ### 8.1 Settings sections
 
-Settings → **Access** (new):
-- trusted folders with levels;
-- "Trust instructions in this folder";
-- the bulk limits (20 files / 500 MB);
-- the undo journal size (7 days / 5 GB);
-- the Flow Workspace location.
+**Every change saves itself** (ADR-075), and each section says so: Saving…, All changes saved, or what went wrong with **Try again**. A half-typed number, address or shortcut is held back with the reason beside it and never saved. What deletes something asks first: a shorter history limit, a key, a preset, a search service.
 
-The other sections:
-- **Models:** as today, plus the probe results and catalog recommendations.
-- **Access → Apps:** Computer use on/off, the one-time consent to send screenshots to a cloud model, the kept app and folder grants with Revoke, and the built-in blocklist with its reasons (read only).
-- **Access → Browser:** Flow's own browser on/off.
-- **Extensions → Apps & connectors:** §9.
-- **Privacy:**
-  - Local only / Local first / Cloud;
-  - per-connector cloud consent;
-  - OpenRouter data collection.
-- **Approvals:** the default mode, and the per-tool Always / Ask / Block list.
-- **Usage:** by activity (Work, Code, Research in Work).
-- **Appearance, About & license:** as today. **Shortcuts** adds the **Stop key**, with a recorder.
+As built:
+- **Providers & models, Workspaces, Search & research, Code graph, Vector memory, Agent, Instructions & presets, Keyboard shortcuts** (with the **Stop key** and its recorder), **Appearance, Desktop, Diagnostics, Audit log, About & license.**
+- **Apps** (Access): computer use on/off; **Send screenshots to a cloud model**, off until the user agrees; the kept app and folder grants with a way to take each back; and the built-in list of apps Flow will not use, with its reasons (read only).
+  - With the screenshot switch off, a model that does not run on this computer gets a line of text in place of every picture Flow took (ADR-076). Pictures the user attached are not affected.
+- **Browser** (Access): Flow's own browser on/off.
+- **Apps & connectors** (Extensions): §9.
+- **Permissions & sandbox:** Allow, Ask or Deny for each kind of action, by default and per folder; the same for single tools; the project's own checks; the commands that run without asking; the time limits.
+- **Privacy & retention:** whether history is kept; how long tasks not used are kept (90 days unless changed), with **pinned tasks kept until deleted** (ADR-079); how long full tool output and the audit log are kept.
+- **Usage:** by activity (Work, Code, Research in Work), local and API apart.
+
+**(later)**
+- **Access:** folders trusted ahead of time, with levels; "Trust instructions in this folder"; the bulk limits (20 files / 500 MB); the undo journal size (7 days / 5 GB); the Flow Workspace location.
+- **Models:** the probe results and catalog recommendations.
+- **Privacy:** Local only / Local first / Cloud; per-connector cloud consent; OpenRouter data collection.
 
 ### 8.2 Onboarding (new users)
+
+As built, three steps, each of which can be skipped: a model (Ollama on this computer, or OpenRouter with a key; **Test connection** says what to do when it does not answer), a folder for Code, and how much Flow asks (Ask, Plan, Edit or Auto).
+
+**(later)** The fuller tour:
 
 1. **Welcome.** One sentence on what Flow is.
 2. **Your computer.** RAM, GPU and Ollama detected, then the recommended model. [Download it] needs consent and shows its size. Or [Use a cloud model].
@@ -380,7 +431,7 @@ The other sections:
 5. **Approvals:** Ask every time (default) / Auto-approve edits. Trusted is not offered here.
 6. **Try one:** three safe sample tasks.
 
-### 8.3 What's new (upgraders from 2.x, once)
+### 8.3 What's new (upgraders from 2.x, once) (later)
 
 Three cards:
 1. "Research is now part of Work", with a picture of the chip.
@@ -389,8 +440,8 @@ Three cards:
 
 ### 8.4 Projects
 
-- **A project holds:** instructions, pinned files, default folder grants for tasks in it, and the code repository for sessions.
-- **New task inside a project** starts with those grants already shown as chips.
+- **A project holds** its instructions, files and tasks. New task inside a project starts the task there.
+- **(later)** Default folder grants for its tasks, shown as chips, and the code repository for its sessions.
 
 ## 9. Extensions
 
@@ -417,7 +468,7 @@ Settings → Extensions → **Apps & connectors** has one switch for all of it (
 3. The window shows "Connected as name@…".
 4. **Gmail and Slack** first show the "use your own app" guide (PLAN D5) with copyable values.
 
-**Skills list:** name, description, where from (added by you / found in folder, untrusted), [Enable] [Remove]. **Add skill…** picks a folder with a `SKILL.md`.
+**Skills** are read from the `skills` folder in Flow's data folder and from `.flow\skills` in a folder Work has been given. **(later) Skills list:** name, description, where from (added by you / found in folder, untrusted), [Enable] [Remove]. **Add skill…** picks a folder with a `SKILL.md`.
 
 ## 10. Keyboard shortcuts
 
@@ -432,7 +483,10 @@ Settings → Extensions → **Apps & connectors** has one switch for all of it (
 | Ctrl+. | Side panel |
 | Ctrl+J | Tool output (the side panel's Steps) |
 | Ctrl+Shift+E | Collapse or expand searching and thinking |
-| Alt+A / Alt+D | Allow / Deny the focused approval |
+| Alt+A / Alt+D | Allow / refuse the open request |
+| Ctrl+Shift+C | Copy the last answer |
+| ↑ in an empty box | Bring back your last message |
+| Ctrl+S | Save the open file or canvas |
 | Ctrl+/ | Shortcut sheet |
 | Ctrl+Alt+Shift+S (configurable) | **Stop key:** stops every run, the desktop driver and the browser, from anywhere in Windows. Registered only while a run is active |
 | **(later)** Ctrl+Shift+A | Activity |
@@ -460,7 +514,8 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 - **Live regions:**
   - approvals and "Needs you" in an **assertive** live region;
   - steps and streaming in a **polite** one, throttled to one update per 2 seconds.
-- **The keyboard path** reaches every approval: Tab into the card, Alt+A or Alt+D.
+- **The keyboard path** reaches every approval: Alt+A or Alt+D, or Tab to the buttons. Enter and Space wait 0.4 seconds, so a sentence being typed never answers one (§4.3).
+- **Shortcuts follow the key, not the letter,** so they work on a keyboard with another alphabet.
 - **Focus** returns to the composer after an approval.
 - **Contrast:** 4.5:1 for text and 3:1 for icons and borders, in every theme.
 - **Reduced motion:** no animated progress, only text.
@@ -477,11 +532,13 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 | New-task screen, All tasks, runtime row | UI redesign (ADR-074) | `Conversation.tsx` (empty state), `TaskListPage`, `RuntimeRow`, `SessionSidebar` |
 | ＋ panel and active chips | UI redesign (ADR-074) | `ComposerMenu`, with the hooks `useThinkToggle`, `useWebSearchChoice`, `useResearchChoice`, `useResearchFormat` |
 | Calm default palette, Flow classic | UI redesign (ADR-074) | `styles.css`, `styles/themes.css`, `store/theme.ts` |
-| Approval card, grant card, batch card, notifications | 3 | the 2.1.3 "Review needed" dialog |
+| Approval review and grant card | 3 | `ApprovalDialog`, `AppApprovalCard`. Inline and batch cards are **(later)** |
+| Notifications and toasts for other tasks | review of 2026-12-23 | `hooks/useRunNotifications.ts`, `store/runs.ts`, `desktop/electron/notifications.cjs` |
+| Kept edits, kept shell | review of 2026-12-23 (ADR-077) | `store/unsavedDrafts.ts`, `store/workspaceFiles.ts`, `components/shellSessions.ts` |
 | Steps / Outputs / In use rail, Activity | 3 (data), 4 (shell); rail built in the UI redesign (ADR-074) | `ArtifactPanel`, rewritten as the rail (`GROUP_OF` maps the old tab ids). Activity is **(later)** |
-| Completion, stopped and interrupted cards | 3 | — |
+| Completion, stopped and interrupted cards | 3 | Code's turn card (`TurnReportCard`) and the interrupted strip (`InterruptedRunBanner`). Work's completion card and the stopped card are **(later)** |
 | Top bar runs-on chip and cost | 4 | Not built: the composer's model chip says where a task runs, and cost is read in Settings → Usage (§3) |
 | Recents status line, model set-up card, Ctrl+. | UI redesign (ADR-074) | `lib/runStatus.ts`, `SessionList`, `TaskCenter`, `ModelSetupCard`, `hooks/useModelCheck.ts`, `lib/shortcuts.ts` |
-| Onboarding, What's new | 4 | `Onboarding.tsx` |
+| Onboarding, What's new | 4 | `Onboarding.tsx` (three steps). What's new is **(later)** |
 | Extensions (connectors, skills) | 3 (skills), 5 (connectors) | Settings |
 | Computer use, browser, MCP servers, stop key and indicator | 4 | `AppApprovalCard`, `AppsSection`, `McpSection`, `ConnectorsList`, `StopKeyRow`, `desktop/electron/overlay.cjs` |

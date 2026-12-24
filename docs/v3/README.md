@@ -10,4 +10,4 @@ browser and computer use, under one permission layer.
 | [UX.md](UX.md)                     | The interface: words, screens, cards and states           |
 | [RESEARCH.md](RESEARCH.md)         | The findings the plan rests on, with their sources        |
 
-The decisions taken from it are ADR-062 to ADR-073 in [../DECISIONS.md](../DECISIONS.md).
+The decisions taken from it are ADR-062 to ADR-080 in [../DECISIONS.md](../DECISIONS.md).

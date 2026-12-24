@@ -1,6 +1,7 @@
 # Flow 3.0 plan
 
-- **Status:** revised after two independent reviews, with the owner's decisions recorded (2026-11-16). Work starts with Phase 0's remaining items, then Phase 1.
+- **Status (2026-12-23):** Phases 0 to 6 are built, up to the release candidate; Phase 6 below has its status, what was not built, and what waits for the owner. After it came a redesigned interface (ADR-074) and a file-by-file review (ADR-075 to ADR-080, [CHANGELOG](../../CHANGELOG.md)). Where this plan and [UX.md](UX.md) differ, UX.md says what the app does. Not built from this plan: the undo journal and Activity (D3, P3.6), folders granted ahead of time and commands in Work (D3, P3.1, P3.5), inline and batch approval cards (P3.7), Work's completion check and card (P3.9), What's new (P4.3), the model catalog and probe (D7), and most of P3.11.
+- **Written:** 2026-11-16, revised after two independent reviews, with the owner's decisions recorded. The text below is the plan as it was then, with "As built" notes added since.
 - **Branch:** `release/3.0`, cut from `main` at `6a49dce` (2.1.3 with the license update). Local commits only; the owner pushes.
 - **Baseline on that branch:** `scripts/verify.py` green. Backend 2223 passed, 6 skipped; Vitest 746/746 (2026-11-16).
 - **Evidence:** [RESEARCH.md](RESEARCH.md) holds the findings and sources behind every decision here.

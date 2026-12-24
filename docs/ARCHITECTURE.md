@@ -37,12 +37,14 @@ renderer ◀──text_delta / tool / research_update / run events── ws.py
 ```
 
 The backend and renderer share a loopback origin in production. The desktop
-generates a new authentication token for every launch.
+generates a new authentication token for every launch, and asks for the same
+port each time (`port.cjs`, ADR-078), because the origin is what the window's
+stored state belongs to.
 
 ## Flow 3.0: one loop, two modes
 
 3.0 keeps everything below and puts one agent loop under two modes, **Work** and **Code**
-(ADR-062 – ADR-073, [v3/PLAN.md](v3/PLAN.md); the security analysis is in
+(ADR-062 – ADR-080, [v3/PLAN.md](v3/PLAN.md); the security analysis is in
 [v3/THREAT_MODEL.md](v3/THREAT_MODEL.md)):
 
 ```text
@@ -68,11 +70,12 @@ stop key · overlay Stop · Esc ──▶ POST /api/v1/runtime/stop-all ──�
 | `backend/app/mcp/` | Flow's own MCP client: stdio and Streamable HTTP, OAuth, servers started on first use and stopped when idle (`manager.py`), and each tool's name, pin and permission (`catalog.py`) |
 | `backend/app/connectors/` | Outlook, Teams, Slack and Gmail, written as MCP servers that run inside Flow (`mcp/inprocess.py`), so they are pinned and permitted like any server |
 | `backend/app/tools/apps.py` | `find_tools` and `use_tool`, the model's only view of MCP tools; their schemas never change, so the prompt cache holds whatever servers are added |
-| `backend/app/tools/office/`, `backend/app/skills/` | Office files (read Word, PDF, Excel and PowerPoint; write Word, Excel and PowerPoint) and Skills (`SKILL.md` folders) |
+| `backend/app/tools/office/`, `backend/app/skills/` | Office files (read Word, PDF, Excel and PowerPoint; write Word, Excel and PowerPoint) and Skills (`SKILL.md` folders). `previous.py` copies a document before it is written over (ADR-080) |
 | `backend/app/tools/computer/`, `backend/app/tools/browser/` | `computer_apps`, `computer_look`, `computer_act`; `browser_open`, `browser_look`, `browser_act` |
 | `backend/app/stop_all.py` | Cancels every run, then whatever else acts on the machine: the desktop driver, the browser and MCP calls |
 | `backend/app/api_apps.py` | `/api/v1/apps`: kept grants, the blocklist, MCP servers |
-| `desktop/electron/activity.cjs` | Follows `GET /api/v1/runtime/activity` and registers the global stop key only while something runs |
+| `desktop/electron/activity.cjs` | Follows `GET /api/v1/runtime/activity`, registers the global stop key only while something runs, and says whether closing should ask first |
+| `desktop/electron/notifications.cjs` | System notifications whose click opens their task, and the taskbar flash |
 | `desktop/electron/overlay.cjs` | The "Flow is using…" indicator: never focused, no script in its page; the backend refuses computer actions until it is on screen |
 
 Work's apps, the browser and computer use are imported on first use, never by starting the
@@ -90,7 +93,11 @@ the WebSocket accepts `mode=work` and runs it as `chat`, stored sessions keep `c
 - schema-versioned SQLite migrations;
 - provider/workspace/search/application settings;
 - OS credential-store abstraction;
-- active-provider filtering and hidden legacy rows.
+- active-provider filtering and hidden legacy rows;
+- one save at a time, which keeps permission changes newer than the copy being
+  saved (`service.py`, ADR-075);
+- a stored field that is no longer valid falls back to its default, with a copy
+  of the original in `backups/`, instead of making every setting unreadable.
 
 Internal provider records can deserialize historical kinds (archived by
 settings migration v12, ADR-035). New/public provider contracts allow only
@@ -112,6 +119,9 @@ Ollama and OpenRouter.
   list shows a discrete GPU too, loads the selected model once with the options
   every request shares (`client_options`), keeps it loaded, unloads it on
   request or at exit, and stops a server it started;
+- `locality.py` (ADR-076): whether a model runs on this device, the one answer
+  for what may be sent to it. Loopback Ollama that is not one of its cloud
+  models; anything uncertain counts as the cloud;
 - `provider_service.py`: discovery, connection tests, the startup preload and
   the runtime REST routes (`/providers/{id}/runtime`, `/load`, `/unload`,
   `/logs`).
@@ -169,6 +179,12 @@ SQLite uses WAL, busy timeout, transactions, constraints, and session-level
 coordination. At startup, runs and library documents left mid-flight by a
 previous process are marked failed with a reason, so nothing reports progress
 that no process owns.
+
+`GET /sessions` pages by `(updated_at, id)` in SQL, so a list can be read to its
+end however long it is, and `GET /sessions/{id}?history=false` leaves the
+messages out. Retention deletes tasks not used for the time the user set, except
+pinned ones (ADR-079); what was kept on disk for a deleted task (attached files,
+full tool output) goes with it.
 
 ### Vector memory
 
@@ -295,7 +311,10 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   root, refusing the root itself and any symlink, never overwriting an existing
   path, and audited per change;
 - versioned WebSocket envelopes;
-- one active run per session;
+- one active run per session, which carries on when its window leaves; a client
+  that comes back is replayed what it missed;
+- `approval_resolved` for every answered, expired or stopped approval, so a
+  replay never asks again what was answered;
 - deterministic event ordering;
 - exactly one terminal run event;
 - disconnect/cancellation persistence;
@@ -323,10 +342,20 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   there is no opening page (ADR-074), so `/`, `/work` and `/coding` open a new
   task, and audit, 2.x and legacy `/settings/:section` links are redirected
   from the current path;
-- `store/app.ts`: bootstrap plus sidebar, artifact, and runtime-panel state;
-- `store/session.ts`: conversation transport and timeline;
-- `store/composer.ts`: the prompt draft, shared by the composer and the
-  empty-state suggestions;
+- `store/app.ts`: bootstrap plus sidebar, artifact, and runtime-panel state, and
+  `changeSettings`, the one way to save a setting from outside Settings;
+- `lib/mergeSettings.ts`: `rebase`, which replays only what was edited onto the
+  newest settings (ADR-075);
+- `store/session.ts`: conversation transport and timeline; reads a saved task
+  without a connection when its model is not ready;
+- `store/composer.ts`: the prompt draft and the files waiting to be sent, per
+  task;
+- `store/runs.ts` + `hooks/useRunNotifications.ts`: the one `/runs` poller, and
+  the one place that tells the user another task needs them or is done;
+- `store/unsavedDrafts.ts` + `store/workspaceFiles.ts`: open files and every
+  edit not saved yet, kept outside the panels that show them (ADR-077);
+- `store/shells.ts` + `components/shellSessions.ts`: the user's own shells, one
+  per workspace, which the runtime panel only displays;
 - `store/theme.ts`: theme selection;
 - `store/modelRuntime.ts` + `components/ModelStatus.tsx`: the top bar's model
   chip (loading, in memory, not loaded, offline) with Load and Unload;
@@ -338,7 +367,7 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 - `components/Onboarding.tsx`: skippable two-provider setup (Ollama,
   OpenRouter);
 - `components/TaskListPage.tsx`: All tasks (`?view=tasks`), every task in a
-  mode with search and bulk delete;
+  mode, however many, with search and bulk delete;
 - `components/RuntimeRow.tsx`: the sidebar's foot, the model new tasks use,
   where it runs and its last check;
 - `components/ComposerMenu.tsx`: the composer's ＋, attach files and the
@@ -350,7 +379,8 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   picker, and `PermissionPicker` (shown in Code's composer);
 - `components/ArtifactPanel.tsx`: the right rail, Steps, Outputs and In use,
   plus Code's Changes, Files and Graph;
-- `components/RuntimePanel.tsx`: streamed command/test output and problems;
+- `components/RuntimePanel.tsx`: streamed command/test output, the user's own
+  shell, and problems;
 - `components/tabKeyboard.ts`: shared roving-tab-stop, arrow, Home, and End
   keyboard behavior for artifact, workspace, and runtime tabs;
 - `components/Conversation.tsx`: transcript and reconnect states;
@@ -368,9 +398,11 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   per-file and whole-turn revert;
 - `components/ApprovalDialog.tsx`: write and command review, including the
   turn-scoped grant for the remaining file writes;
-- `components/CommandPalette.tsx`: conversations, workspaces, and commands;
-- `components/SettingsDrawer.tsx`: mounted, focus-managed settings overlay;
-- `components/TaskCenter.tsx`: cross-screen active-run status and cancellation.
+- `components/CommandPalette.tsx`: any task by title or text, Code folders,
+  settings sections and commands;
+- `components/SettingsDrawer.tsx`: the focus-managed settings window, mounted
+  only while open; `SettingsView.tsx` saves each change as it is made;
+- `components/TaskCenter.tsx`: cross-screen run status and cancellation.
 
 ### Navigation and shell layout
 
@@ -451,7 +483,7 @@ against a root font size the appearance setting controls. `--text-xs` (11px) is
 the floor; nothing in the product renders smaller.
 
 Stylesheets are split by area: `tokens`, `themes`, `globals`, `shell`, `chat`,
-`artifacts`, `settings`, `onboarding`. `styles.css` carries the Tailwind
+`hub`, `artifacts`, `settings`, `onboarding`. `styles.css` carries the Tailwind
 directives and the semantic colour layer and is imported before the rest.
 
 ## Desktop modules
@@ -459,12 +491,18 @@ directives and the semantic colour layer and is imported before the rest.
 `desktop/electron/`
 
 - single-instance lifecycle;
-- backend process launch and recovery;
+- backend process launch and recovery, including a restart offer when the
+  backend or the window's page stops by itself;
+- the same loopback port on every launch (`port.cjs`, ADR-078);
+- a question before closing while something runs;
+- notifications that open their task (`notifications.cjs`) and the right-click
+  menu (`context-menu.cjs`);
 - safe BrowserWindow settings;
 - preload bridge;
 - workspace/model folder pickers;
 - token delivery;
-- navigation, window-open, and permission denial;
+- navigation, window-open, and permission denial (clipboard writing from Flow's
+  own page is the one permission granted);
 - window/panel persistence;
 - diagnostics and logs.
 
@@ -511,7 +549,8 @@ address; OpenRouter's is fixed. The vLLM runtime fields went with vLLM
 
 ## Security invariants
 
-1. The production server listens only on loopback.
+1. The production server listens only on loopback, and on Windows holds its port
+   alone.
 2. REST and WebSocket require the launch token.
 3. Secrets are stored outside SQLite.
 4. Public schemas never expose secret references.
@@ -538,7 +577,10 @@ address; OpenRouter's is fixed. The vLLM runtime fields went with vLLM
     route to a remote host.
 16. Every mutation body is capped at 8 MiB before dispatch. Only the two library
     upload routes have a larger cap, derived from the 20 MB document limit.
-17. Blocking disk work never runs on the event loop: graph parsing, vector-store
+17. A picture Flow took of the screen, a page or a connected app goes only to a
+    model on this device, unless the user agreed to the cloud; that is decided
+    for each request (`llm/locality.py`, ADR-076).
+18. Blocking disk work never runs on the event loop: graph parsing, vector-store
     construction, and workspace path resolution happen in worker threads, so
     one session cannot stall another's stream.
 
@@ -550,16 +592,19 @@ handling untrusted content:
 - no `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `new Function` anywhere
   in the frontend — React escaping is the only rendering path;
 - `MarkdownMessage` linkifies only `https?://` URLs, so a `javascript:` target
-  renders as text and never becomes an anchor;
+  renders as text and never becomes an anchor; a remote picture is shown as a
+  link and never fetched;
 - `backend/app/main.py` serves the shell with `Content-Security-Policy`,
   `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
   `script-src` stays free of `'unsafe-inline'`: the one inline script (the
   pre-paint theme setter) is admitted by a sha256 hash computed from
   `index.html` at startup, so editing the shell cannot leave a stale hash
-  behind. The policy is a response header rather than a `<meta>` tag so the
+  behind. The page itself is sent with `Cache-Control: no-cache`, so an upgrade
+  never shows the old one. The policy is a response header rather than a `<meta>` tag so the
   Vite dev server, which needs inline scripts and eval for HMR, is unaffected;
 - Electron denies in-shell navigation, routes external links to the system
-  browser, and refuses every permission request.
+  browser, and refuses every permission request except writing to the clipboard
+  from Flow's own page.
 
 `backend/tests/test_static_frontend.py` locks the policy, the hash mechanism,
 and the SPA catch-all ordering.

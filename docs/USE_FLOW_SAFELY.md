@@ -35,7 +35,9 @@ page, a window, mail or a connected app, Flow also asks before typing any text y
 - Use terminals, password managers, Windows Security, Task Manager, credential prompts, remote-control apps
   or any window running as administrator.
 - Use the sign-ins in your own browsers.
-- Send screenshots to a cloud model unless you agreed once in Settings → Apps.
+- Send a screenshot it took to a cloud model, unless you turned that on in Settings → Apps. This covers
+  computer use, Flow's browser and connected apps, and models that Ollama runs in its own cloud. A picture
+  you attach yourself is yours to send.
 
 ## How to stop it
 
@@ -58,8 +60,23 @@ page, a window, mail or a connected app, Flow also asks before typing any text y
 - **Commands in Code.** On your own computer the approval mode decides what runs; only Docker isolates
   commands. Use Ask or Edit on projects you do not know.
 
+## If something goes wrong
+
+- **A Word, Excel or PowerPoint file Flow wrote over:** the version before is kept for 30 days, in the
+  `previous-versions` folder of Flow's data folder. The step's result, under Steps, says exactly where.
+- **A project in Code:** Undo on the card under the answer puts the turn's files back.
+- **A task you deleted:** choose Undo in the message that appears, within a few minutes.
+- **Text you typed and did not save** in a file, the canvas or a report is still there after a restart.
+
+There is no Undo for what left your computer: a sent message, a submitted form, a purchase.
+
 ## Your data
 
-Conversations, settings and memory stay on your computer, in Flow's data folder. Keys and sign-in tokens
+Tasks, sessions, settings and memory stay on your computer, in Flow's data folder. Keys and sign-in tokens
 are kept in Windows Credential Manager (on Linux, the system keyring). Flow sends no telemetry. Data
 leaves your computer only to the model, search service or app you configured.
+
+- **How long tasks are kept:** one you have not used for 90 days is deleted, unless you pinned it. Change
+  the limit in Settings → Privacy & retention; a shorter one asks first.
+- **Text you have not saved** in an editor is kept in the app's own storage for up to 30 days, but never
+  for a file that looks like it holds secrets, such as `.env`. Turning history off stops it.

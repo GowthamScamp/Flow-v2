@@ -30,8 +30,8 @@ node scripts/run-js-check.mjs lint
 node scripts/run-js-check.mjs format:check
 ```
 
-Use `backend/.venv/Scripts/python.exe -m ruff format backend/app backend/scripts
-backend/tests backend/live_tests scripts` and `npm --prefix frontend run format`
+Use `backend/.venv/Scripts/python.exe -m ruff format backend/app backend/evals
+backend/scripts backend/tests backend/live_tests scripts` and `npm --prefix frontend run format`
 to apply formatting. Keep mechanical formatting separate from behavior changes.
 
 ## Behavioral verification

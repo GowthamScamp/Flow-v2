@@ -7,12 +7,12 @@ FastAPI, React, Electron, SQLite, Qdrant, Ollama, and OpenRouter code.
 
 ## 1. High-level workflow
 
-Flow has three product layers:
+Flow opens on a new task (ADR-074); there is no opening page and no mode home:
 
-1. Choose Work or Code (or Research a topic, which is a Work task).
-2. Open that mode's home and choose a new or existing task.
-3. Work in a focused agent workbench while Flow persists and supervises the
-   run.
+1. Write what you want in the box, in Work or in Code (a small switch in the
+   sidebar), or open an earlier task from Recents, All tasks or Ctrl+K.
+2. Work in that task while Flow persists and supervises the run. It carries on
+   when you open another task.
 
 One agent loop (`backend/app/harness/core.py`) runs both modes; an
 `AgentProfile` (`backend/app/agent/profiles/`) gives each its tools and prompt,
@@ -22,13 +22,9 @@ and the permission layer (`backend/app/access/`) sits under both.
 Electron desktop
   -> starts an authenticated loopback FastAPI service
   -> loads the React application from the same trusted origin
-  -> opens the launch screen
-       -> Work home
-            -> new draft (optionally researching) or existing task
-            -> Work workbench
-       -> Code home
-            -> new draft or existing coding session
-            -> Code workbench
+  -> opens a new Work task
+       -> Work: a new task (optionally researching) or an earlier one
+       -> Code: a new session or an earlier one
 
 Workbench prompt
   -> lazy session creation on first send
@@ -41,7 +37,7 @@ Workbench prompt
 
 The application can open with no provider, workspace, search service, Ollama,
 or Qdrant. Configuration is optional during onboarding and remains available
-later in the Settings drawer.
+later in Settings.
 
 Ollama (on this computer) and OpenRouter (in the cloud) are the only model
 providers (ADR-035). Tavily, Exa, Brave and SearXNG are optional research
@@ -54,8 +50,10 @@ only vector-memory backend; SQLite remains the authoritative relational store.
 
 1. Electron acquires the single-instance lock.
 2. A loading/recovery window is shown immediately.
-3. Safe window bounds and panel state are restored.
-4. Electron creates a cryptographically random token for this launch.
+3. The window reopens at its last size and place, when that is still on a
+   screen.
+4. Electron creates a cryptographically random token for this launch, and picks
+   the port it used last time when that is free (ADR-078).
 5. It locates the packaged backend:
    - Windows: `flow-server.exe`;
    - Ubuntu: `flow-server`;
@@ -69,9 +67,10 @@ only vector-memory backend; SQLite remains the authoritative relational store.
 The renderer has no unrestricted Node.js access. The preload bridge exposes
 only narrow operations: obtain the launch token, select folders/files, open
 approved external locations, request diagnostics/restart actions, and show a
-sanitized desktop notification.
+sanitized desktop notification that opens its own task when clicked.
 
-Electron denies unexpected permissions, top-level navigation, arbitrary new
+Electron denies every permission but writing to the clipboard from Flow's own
+page, top-level navigation, arbitrary new
 windows, and untrusted IPC senders.
 
 ### 2.2 Backend startup
@@ -100,35 +99,35 @@ Provider keys and the launch token are not supplied to any subprocess,
 Stable routes are:
 
 ```text
-/                         launch screen
-/work                     Work home
 /work/new                 a new Work task (`?research=1`: one that researches)
-/work/:sessionId          Work workbench
-/coding                   Code home
+/work/:sessionId          a Work task
 /coding/new               a new Code session
-/coding/:sessionId        Code workbench
-/audit                    deep link that opens the Audit section of the drawer
-?settings=<section>       Settings drawer over the current route
+/coding/:sessionId        a Code session
+/, /work                  redirect to /work/new
+/coding                   redirects to /coding/new
+/audit                    deep link: a new task with the Audit log open
+?settings=<section>       Settings over the current route
+?project=<projectId>      that project's page over the current route
+?view=tasks               All tasks (or All sessions) over the current route
 ?in=<projectId>           the new task joins that project
 ```
 
-In-app entry points to Audit — the sidebar, the launch screen, and the command
-palette — all use `?settings=audit`, so the screen you were on stays mounted.
-`/audit` matches no screen of its own, so navigating to it replaces the current
-screen with the launch screen; it exists only for external links.
+In-app entry points to Audit — the sidebar and the command palette — use
+`?settings=audit`, so the task you were on stays mounted. An address whose task
+was deleted says so and opens a new one; a task under the wrong mode goes to
+its own.
 
 The 2.x routes redirect, keeping their query string: `/chat/*` and
 `/research/*` go to `/work/*`, and `/research/new` to `/work/new?research=1`.
-Legacy `/settings/:section` addresses open the drawer on that section.
+Legacy `/settings/:section` addresses open Settings on that section.
 
-Every application launch begins at `/`. Selecting a workflow opens its mode
-home, not an empty persisted conversation. Browser/Electron Back and Forward
-use normal route history. Returning to the launch screen does not cancel
-backend-owned runs.
+Every launch opens a new task, not an empty persisted one. Ctrl+1 and Ctrl+2
+return to each mode's last task. Browser/Electron Back and Forward use normal
+route history. Leaving a task never cancels its run.
 
 Work and Code are immutable for a persisted session. Starting the other mode
-creates a new draft. Recent lists are filtered by mode and may show active-run
-indicators.
+creates a new draft. Recents is filtered by mode and shows what needs you, what
+is working and what did not finish.
 
 ## 4. Bootstrap, onboarding, and disconnected operation
 
@@ -149,19 +148,19 @@ The provider page has exactly two choices:
 - Ollama, on this computer;
 - OpenRouter, with one API key.
 
-Saving a provider and testing a provider are separate. Every page offers
-Continue, Configure later, and Back. A connection failure never blocks
-progress. Workspace selection can also be skipped. The permission page defaults
-to Supervised. Completing or skipping the flow stores
+Saving a provider and testing a provider are separate. The first two pages
+offer Continue and Configure later. A connection failure says what to do and
+never blocks progress. Workspace selection can also be skipped. The permission
+page defaults to Edit. Completing or skipping the flow stores
 `onboarding_completed=true`.
 
 ### 4.3 Disconnected workbench
 
 With no healthy provider Flow still exposes:
 
-- workflow and mode homes;
-- historical conversations;
-- project and report browsing;
+- the new-task screen, whose card says why no model is ready and offers the fix;
+- every saved task, read from storage, with its report and files;
+- projects;
 - sources, audit, diagnostics, and Settings;
 - provider, search, and Qdrant tests.
 
@@ -170,27 +169,26 @@ Send explains why it is unavailable. After a healthy provider is selected,
 bootstrap refresh enables transport without reloading the page or discarding
 the draft.
 
-## 5. Mode homes and lazy session creation
+## 5. New tasks and lazy session creation
 
-Both homes show the connected model and offer recent conversations (searchable,
-with batch delete) and suggestions.
+A new task is the home: a greeting, the message box and a few suggestions. The
+sidebar shows the model new tasks use, projects, and Recents; All tasks lists the
+whole history with search and batch delete.
 
-The Code home provides New session and Open project folder. A general
-programming question does not require a project.
+A new Code session shows the folder it works in, with Change folder. A general
+programming question does not require one.
 
-The Work home provides New task and Research a topic. A Work task has no
+A Work task has no
 workspace; it reaches the folders, apps and connectors you grant (section 11).
 With semantic memory on, its runs get the read-only `search_documents` and
-`recall_memory` tools, and its artifact panel gets the Library tab (section
+`recall_memory` tools, and In use shows the document library (section
 13.1). A task that researches runs the pipeline of section 10 and shows its
-Sources and Report.
+sources and report under Outputs.
 
-Every list that shows a conversation — the mode homes, the launch screen's
-recent work, and the workbench sidebar — can open, rename, and delete it, using
-the same inline rename and the same confirmation. Managing your history does not
-require first opening a conversation you did not want. Deleting the conversation
-currently open also leaves its route, so the address bar never names a session
-the backend no longer has.
+Every list that shows a task — Recents, All tasks, a project's page — can open,
+rename, and delete it in the same way. A delete can be undone for a few minutes.
+Deleting the task currently open also leaves its route, so the address never
+names a session the backend no longer has.
 
 Choosing New Task creates a client-side draft route. It does not insert a
 session row. The composer stores text by draft/session identity. On first Send:
@@ -211,22 +209,27 @@ Leaving an unsent draft creates no empty conversation.
 Desktop layout:
 
 ```text
-conversation sidebar | transcript | contextual artifact panel
-                     | terminal/problems runtime panel below
+sidebar | transcript and message box | side panel: Steps, Outputs, In use
+        | Code: commands, your shell and problems below
 ```
 
-The header shows Back, workspace, Git branch, mode, the model chip, permission
-posture, and connection state. The model chip says whether a local model is
-starting, loading, in memory, not loaded or offline, with its memory, CPU or
-GPU, and context, and offers Load and Unload; an OpenRouter model shows as
-cloud. Token usage is in the task's (or session's) settings, not the header.
-The artifact panel is collapsed by default and exposes Plan, Files, Changes,
-Sources, Report, and Trace when relevant. The runtime panel opens for command,
-test, or problem output and is resizable.
+The top bar shows the task's title (after its project's name, inside one), what
+app Flow is using, search, Task Center, the task's settings and the side panel's
+button; Code adds where commands run and the code map. The model chip sits beside
+Send. It says whether a local model is starting, loading, in memory, not loaded
+or offline, with its memory, CPU or GPU, and context, and offers Load and Unload;
+an OpenRouter model, and one Ollama runs in its own cloud, show as cloud.
 
-At medium widths, the artifact panel is a drawer. At narrow widths, sidebar,
-artifact, runtime, and Settings surfaces use accessible drawers while the
-composer, Stop, approval, and provider state remain reachable.
+The side panel has the same three tabs in every task; Code adds Changes, Files
+and Graph. It opens by itself once per task, when a run first makes a plan or an
+output. In Code the runtime panel opens for command, test, or problem output and
+is resizable; closing it leaves the user's own shell running.
+
+Open files, unsaved edits, canvas and report drafts are kept when a panel, tab or
+task changes, and after a restart (ADR-077).
+
+Below 1100 px the sidebar and the side panel open over the task, with their own
+way back and Stop, while the message box, approvals and the model stay reachable.
 
 ### 6.2 Transcript and composer
 
@@ -247,21 +250,25 @@ The transcript:
   (wheel, keys, touch or the scrollbar) stays put, and "Jump to latest" or
   scrolling back to the end follows again.
 
-The composer preserves a draft per session/draft task, supports multiline and
-IME input, file references, attachments, slash commands, and Stop during a run.
-For a local model that can think, a Think toggle turns thinking on for the
-conversation; it is off by default, because on a CPU the thinking is most of
-the wait. The globe menu sets web search to Off, Ask or Auto in every mode. In
-research, the mode (Standard or Deep), the format (Answer or Report), source
-rules and budgets sit on one row under the box. Failed sends leave the text intact.
+The message box keeps a draft and its attached files per task, supports multiline
+and IME input, `@` file references, slash commands, and Stop during a run. One ＋
+holds attaching and the choices for the next message: Research (Off, Standard,
+Deep) and its format, web search (Off, Ask, Auto), and Thinking for a model that
+can. Thinking is off by default, because on a CPU it is most of the wait. A choice
+that is not on its default stays in view as a chip. While a run works, Enter sends
+the message to the agent at its next step and Alt+Enter queues it to run next.
+Failed sends leave the text intact.
 
-### 6.3 Settings drawer
+### 6.3 Settings
 
-Settings is a resizable right-side drawer over the mounted current screen.
-Opening or closing it does not recreate the workbench, alter transcript scroll,
-or stop streaming. `Esc` and Close restore focus. Closing discards an unsaved
-draft and reverts the live appearance preview to what is persisted, so closing
-without saving means what it says.
+Settings is a centred window over the mounted current screen. Opening or closing
+it does not recreate the workbench, alter transcript scroll, or stop streaming.
+`Esc` and Close restore focus.
+
+Every change saves itself (ADR-075). Saves go one at a time, in order, and only
+what was edited is written over newer settings, so an open Settings window cannot
+undo an "Always allow" given in a task. A half-typed number, address or shortcut
+is held back with its reason and does not block the rest.
 
 Sections cover Providers & models (with Local model for Ollama), Workspaces,
 Permissions & sandbox, Apps (computer use), Browser, Apps & connectors (MCP),
@@ -271,8 +278,8 @@ Privacy & retention, Desktop, Diagnostics, Audit log, and About & license.
 
 Provider/workspace/permission changes affect future runs. They never silently
 retarget an active session. A historical session with an archived provider or
-missing workspace stays readable and requires explicit rebinding before tools
-run again.
+missing workspace stays readable, without a connection; carrying on needs an
+explicit choice of model or folder.
 
 ## 7. Session snapshot and transport
 
@@ -323,9 +330,13 @@ Events include:
 ready, prompt_ack, run_snapshot, run_state, task_progress,
 message_delta, message_completed, tool_started, tool_output_delta,
 tool_completed, plan_updated, artifact_upserted, approval_required,
+approval_resolved, steer_accepted, model_status, research_update,
 research_basis_changed, capabilities_updated, usage, notification,
 error, run_completed
 ```
+
+`approval_resolved` is stored for every approval that was answered, expired or
+stopped, so a replay does not ask it again.
 
 Every tool event includes `tool_call_id`. Run events are persisted by sequence.
 Reconnect requests events after the last received sequence. Exactly one
@@ -345,10 +356,11 @@ queued -> planning -> executing -> verifying -> awaiting_approval
 ```
 
 The backend owns the task, not the mounted React component. Navigating to
-another screen detaches the transport but does not cancel execution. The Task
-Center polls active runs, shows approval/completion/failure state, opens the
-associated session, and can explicitly cancel. Desktop notifications are
-sanitized and emitted for completion, failure, or required approval.
+another screen detaches the transport but does not cancel execution, and coming
+back replays what was missed. The Task Center shows approval, completion and
+failure, opens the task, and can stop its run. One notifier covers every task:
+a system notification while Flow is in the background (a task needs you, or a run
+of a minute or more ended), a toast with Open while it is in front.
 
 Prompt execution:
 
@@ -373,15 +385,15 @@ Prompt execution:
 Cancellation interrupts provider streaming, tool batches, command process
 trees, managed containers/runtimes, and pending approvals.
 
-## 9. Coding workflow
+## 9. Code workflow
 
-Without a workspace, Coding answers general programming and educational
+Without a folder, Code answers general programming and educational
 questions with no file/Git/terminal tools.
 
 With a workspace:
 
 1. canonicalize the project path;
-2. load bounded `AGENTS.md`, `CLAUDE.md`, and relevant README guidance;
+2. load bounded `CODE_CHAT.md`, `AGENTS.md` and `CLAUDE.md` guidance;
 3. inspect files and repository state with read-only tools;
 4. publish a visible plan for non-trivial work;
 5. prepare hash-checked patch hunks or bounded full-file writes;
@@ -398,9 +410,9 @@ With a workspace:
 
 A workspace's code graph is Flow's own tree-sitter index (ADR-029), kept in
 app data, built in the background on session start and kept current by a file
-watcher; the parse runs off the event loop. Once it is ready, the first turn
-starts with a short repository map, and the agent answers structural questions
-with `graph_query` before text search. The user can browse the same graph in
+watcher; the parse runs off the event loop. The agent can answer structural
+questions with `graph_query`; a short repository map in its instructions is off
+unless turned on (ADR-054). The user can browse the same graph in
 the Graph panel's Map and Overview tabs, and can `@` mention files or graph
 symbols in the composer.
 
@@ -521,12 +533,15 @@ hard security rule
   -> supervised fallback
 ```
 
-Strict, Supervised, and Full are shortcuts that populate capability decisions.
-Hard rules still block system-destructive, out-of-workspace, credential
+The modes Ask, Plan, Edit, Auto and Full auto are shortcuts that populate
+capability decisions. Hard rules still block system-destructive, out-of-workspace, credential
 exposure, command-injection, and unsafe-network behavior even in Full.
 
-Approval choices are Allow once, Always allow for this workspace, Deny, and
-Edit proposed content where supported. The resolved policy is snapshotted for
+Approval choices are Approve, Approve this turn (file changes), Allow for this
+task, Always allow (a command prefix in this folder) and Reject, which can carry
+a note to the agent; a proposed file can be edited, or accepted change by change.
+A new request ignores Enter and Space for 0.4 seconds, and an unanswered one
+expires. The resolved policy is snapshotted for
 the run and every decision is audited.
 
 Work's folders, apps and browser go through the permission layer
@@ -585,7 +600,7 @@ that reading short (ADR-036):
   Work or Code conversation is read into the cache ahead of the next message;
   a local model writes no conversation title, and research workers take turns.
 - **Think only when asked.** Thinking is off by default for models that can
-  turn it off; the composer's Think toggle turns it on per conversation.
+  turn it off; Thinking, under the message box's ＋, turns it on per task.
 - **Say what the wait is.** `model_status` events drive the waiting row and the
   model chip: starting Ollama, loading the model, ready.
 
@@ -614,8 +629,8 @@ database is used.
 
 ### 13.1 Document library
 
-1. The user adds a text, Markdown, code, or PDF file of up to 20 MB from the
-   Library tab. The request body limit for this route is derived from that cap.
+1. The user adds text, Markdown, code, Word or PDF files of up to 20 MB each from
+   the library in In use, or a web page by its address. The request body limit for this route is derived from that cap.
 2. The backend extracts the text; an unreadable file is refused and leaves no
    row behind.
 3. The document row is created, the passages are stored in SQLite, and the
@@ -652,6 +667,10 @@ Migrations:
 - reject databases stamped with a newer session schema before modifying them;
 - never silently rebind legacy sessions.
 
+Retention runs at most once an hour, when the window loads. It deletes tasks not
+used for the time set in Settings (90 days by default), except pinned ones, with
+their attached files and tool output (ADR-079).
+
 Context compaction preserves system instructions, plan, recent complete turns,
 unresolved tool rounds, and referenced artifacts. Older context is summarized;
 if summarization fails, only oldest complete rounds are dropped.
@@ -665,10 +684,13 @@ if summarization fails, only oldest complete rounds are dropped.
 - `store/app.ts` owns sidebar, artifact, runtime, and bootstrap UI state.
 - `store/modelRuntime.ts` owns the selected model's runtime state for the
   model chip.
-- `store/composer.ts` owns draft text by draft/session identity.
+- `store/composer.ts` owns draft text and unsent files by draft/session identity.
+- `store/unsavedDrafts.ts` owns every editor's unsaved text; `store/workspaceFiles.ts`
+  owns open files; `components/shellSessions.ts` owns the user's shells.
+- `store/runs.ts` owns the one `/runs` poller, which the sidebar, the Task Center
+  and the notifier share.
 - `store/session.ts` normalizes timeline, plan, artifacts, approval, usage,
   research basis, and active transport state.
-- The root Task Center owns cross-screen run visibility.
 - SQLite is authoritative after persistence; local stores optimize interaction.
 
 Large lists are virtualized, stream updates are frame-batched, editor and
@@ -698,16 +720,17 @@ redaction, and stable error codes apply before business logic.
 
 ## 17. Shutdown, failure, and recovery
 
-Normal shutdown stops accepting prompts, cancels live runs/approvals, unloads
+Closing Flow while something runs asks first. Normal shutdown stops accepting prompts, cancels live runs/approvals, unloads
 the local model when it is kept until Flow closes, stops an Ollama server Flow
 started and any command trees, closes storage, and persists safe window/panel
 state. Unloading the model and stopping Flow's Ollama are bounded (3 seconds
-each, then a forced stop) so they fit in the desktop's 15-second grace period.
+each, then a forced stop) so they fit in the desktop's 15-second grace period. A
+step that fails does not skip the ones after it.
 
 If the renderer navigates away, active runs continue. If transport drops, the
 client reconnects only for transient failures and requests missed sequences. If
-the backend crashes, Electron exposes Restart backend, Diagnostics, and Open
-logs. Already committed history remains readable.
+the backend stops by itself, Electron says so and offers Restart and Open logs.
+Already committed history remains readable.
 
 ## 18. Build and release workflow
 
@@ -753,12 +776,15 @@ drivers, and models are detected but never installed automatically.
 ## 19. Production acceptance checklist
 
 - Launch succeeds with no external services.
-- Every launch shows the launch screen.
-- Mode homes do not create empty sessions.
+- Every launch opens a new task, and creates no empty session.
+- Layout, drafts and the last-open task are there after a restart.
+- A saved task can be read with no model ready.
 - Settings opens over the active screen without interrupting a run.
 - Research works with no search profile (built-in DuckDuckGo and scholarly
   sources, labelled "Limited sources"), and with no web access answers from
   model knowledge without citations.
+- With screenshot consent off, a cloud model receives no picture Flow took.
+- Copy buttons, notifications and the close question work in the installed app.
 - Search failures do not create infinite reconnect/error loops.
 - Model-only answers contain no fabricated citations.
 - Active tasks continue across navigation and replay without duplication.

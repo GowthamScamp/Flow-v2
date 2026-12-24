@@ -2,7 +2,7 @@
 
 ## Context and mission
 
-You are working in `C:\Users\Gowtham\Documents\APP\Projects\CODE_CHAT` on Windows (PowerShell). CODE_CHAT is one app with three modes:
+You are working in the `CODE_CHAT` folder on Windows (PowerShell). CODE_CHAT is one app with three modes:
 
 | Mode     | What it must feel like                                                                                                                                                                  |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
