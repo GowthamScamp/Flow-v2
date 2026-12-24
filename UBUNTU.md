@@ -89,9 +89,10 @@ The script deliberately rejects WSL. Release binaries must be produced on a
 native Ubuntu host or by `.github/workflows/build-ubuntu.yml`; PyInstaller output
 is platform-native and must not be copied from a Windows environment.
 
-As of the 3.0.0-beta.1 verification (2026-12-18), this native Ubuntu pipeline has not
-been executed: the release host is Windows, and nothing has been pushed for CI. No AppImage, DEB, keyring, or Linux
-backend result is claimed until the Ubuntu workflow completes.
+This native Ubuntu packaging pipeline has not been executed: the release host is
+Windows. What has run on Ubuntu is the CI gate (`ci.yml`), three times on 2026-12-19
+(AUDIT.md, B-220 – B-222): the backend's tests ran there and what failed was fixed.
+No AppImage, DEB or keyring result is claimed until the Ubuntu workflow completes.
 
 ## Packaged smoke test
 
@@ -139,7 +140,7 @@ model; the model chip in the message box loads and unloads it.
 
 ## Qdrant
 
-Semantic memory is off by default. Turned on, it runs Qdrant embedded in the
+Memory is off by default. Turned on, it runs Qdrant embedded in the
 backend, with no server to install. To use a Qdrant you run yourself, choose the
 server backend in Settings and give its address:
 
@@ -150,7 +151,7 @@ http://127.0.0.1:6333
 Flow does not start Qdrant through Docker. FastEmbed runs in the packaged
 backend process and may prepare the configured embedding model on first use.
 
-The Qdrant test must report healthy before vector memory is enabled for release
+The Qdrant test must report healthy before Memory is enabled for release
 acceptance. A later outage degrades memory only; it does not stop model output.
 
 ## Linux credential storage

@@ -2,7 +2,7 @@
 
 Flow is a local-first desktop workspace for coding, research, and general AI
 assistance. It combines a FastAPI agent runtime, React workbench, Electron
-desktop shell, transactional SQLite storage, and optional semantic memory with
+desktop shell, transactional SQLite storage, and an optional memory with
 a document library, backed by embedded Qdrant.
 
 > **A note on the name.** This project was previously called Orion, and
@@ -43,7 +43,8 @@ Install Ollama from [ollama.com](https://ollama.com) and pull a model
 (`ollama pull qwen3.5:2b`). Flow does the rest (ADR-036):
 
 - **Starts Ollama** when nothing answers at the profile's address, and stops it
-  when Flow exits. An Ollama that Flow starts uses the integrated GPU, which
+  when Flow exits; on Windows it ends with Flow even after a crash. An Ollama that
+  Flow starts uses the integrated GPU, which
   Ollama otherwise leaves off; on an Intel Arc it read prompts about four times
   as fast as the CPU. A computer that also has a discrete GPU (NVIDIA or AMD)
   runs the model on that one, as Ollama does by default. An Ollama you run
@@ -87,7 +88,7 @@ ahead, and thinking by default.
   kept current as files change; the agent prefers it over repeated greps, and the
   Graph panel draws it as an interactive map.
 - Work can search a persistent document library and recall earlier
-  conversations once semantic memory is switched on.
+  conversations once Memory is switched on.
 - Qdrant is the only optional vector database, embedded in the app by default;
   SQLite remains the relational store.
 - Secrets never enter SQLite, agent subprocesses, normal logs, or API responses.
@@ -218,8 +219,9 @@ dependencies changed (e.g. after `git pull`).
   `backend\.venv\Scripts\python.exe` exists; re-run step 3 if not.
 - **`npm ci` fails on a native module** — install the Visual Studio Build
   Tools from step 1, then re-run `npm ci`.
-- **Port already in use** — close any previous Flow process still running
-  (check Task Manager for `python.exe` / `electron.exe`), then retry.
+- **The port Flow used last time is taken** — nothing to do: it starts on
+  another one. A headless backend started with a fixed `--port` does stop; give
+  it a different one.
 - **A card asks you to set up or check a model above a task you reopened** —
   the model it used was removed or did not answer its last check. You can still
   read the task. Press **Use the current model**, or pick and Test one in
@@ -233,9 +235,12 @@ dependencies changed (e.g. after `git pull`).
   ripgrep; from source, install it (`winget install BurntSushi.ripgrep.MSVC`)
   or point `FLOW_RG` at an `rg.exe`. Without it a slower built-in
   search is used.
+- **The stop key does nothing** — another app holds that combination, and Flow
+  says so when it finds out. Choose a different one in Settings > Keyboard
+  shortcuts.
 - **Anything else** — Settings > Diagnostics > Export diagnostics writes a
-  zip of redacted logs, versions and health checks (no keys, no transcripts)
-  that you can attach to a report.
+  zip of redacted logs, versions and health checks (no keys, no transcripts, no
+  search words) that you can attach to a report.
 
 ## Using Flow
 
@@ -249,7 +254,7 @@ The sidebar has **New task** (New session in Code), **Search**, **All tasks**,
 task needs you, is working, or failed, stopped or was interrupted; a task that
 needs you leads Today. **All tasks** lists every task you have; tick the
 checkbox on any row (or Select all) to delete a batch after a single
-confirmation that names the count, with Undo for a few minutes after. Tasks can
+confirmation that names the count, with Undo for a minute after. Tasks can
 be renamed and deleted from either list. You can open another task while one
 works: it carries on, and Flow says when it is done or needs you.
 
@@ -284,8 +289,8 @@ open in Work. Research is not a mode: it is in the ＋ menu of Work's message bo
   bar on screen. **Ctrl+Alt+Shift+S** stops everything Flow is doing, from any
   window.
 - **Skills:** folders with a `SKILL.md` in the `skills` folder of Flow's data
-  folder, or in `.flow\skills` inside a folder you work in. Those come with
-  the folder, so Work reads them as its content, not as your instructions.
+  folder. Settings → Apps & connectors lists them, says why one could not be
+  read, and opens the folder. New tasks use them.
 
 Work asks before it uses anything you have not shared, and always before it
 sends, submits, deletes, pays, installs or signs in. It never types into a
@@ -307,8 +312,8 @@ really changed and offers **Undo**. It can run a dev server or long test in the 
 stops them when you leave the conversation. See [docs/CODING_AGENT.md](docs/CODING_AGENT.md).
 
 **Context and runtime.** The side panel (`Ctrl .`) has three tabs in every
-task: **Steps** (the plan as a checklist, then what ran), **Outputs** (a canvas,
-or a research task's report and sources) and **In use** (the folder, the model
+task: **Steps** (the plan as a checklist, then what ran), **Outputs** (the
+documents the task wrote, a canvas, or a research task's report and sources) and **In use** (the folder, the model
 and tools, and in Work the document library). Code adds **Changes**, **Files**
 and **Graph**. It opens by itself once per task, the first time a run makes a
 plan or an output. Approved commands, tests, and Problems use the resizable
@@ -317,8 +322,7 @@ the folder, and it keeps running until you end it or close Flow. Both become
 drawers on narrow windows. Edits you have not saved in Files, a canvas or a
 report are kept when you move away or close Flow, unless history is turned off.
 
-**Document library (Work).** Turn on semantic memory in Settings > Vector
-memory, then add text, Markdown, source code, or PDF files of up to 20 MB from
+**Document library (Work).** Turn on Memory in Settings > Memory, then add text, Markdown, source code, or PDF files of up to 20 MB from
 the Library tab. Each file is split into passages and indexed once, so any
 later Work task can search it. The model calls `search_documents`, and
 the passages it uses appear as citation chips naming the document. A file too
@@ -340,7 +344,9 @@ answer's provenance is never silently different from what you selected. Turn
 that off with "Fall back to built-in DuckDuckGo search". Research also searches
 key-free scholarly and reference sources — arXiv, OpenAlex, Semantic Scholar
 and Wikipedia — so a run with no search profile still finds evidence; it is
-labelled **Limited sources** in the run and in the report.
+labelled **Limited sources** in the run and in the report. OpenAlex allows only
+a little use a day without a key; when that is used up, research goes on with
+arXiv.
 
 **How a research run works (ADR-040, ADR-058).** Pick a mode and a format in the
 message box's ＋ menu, then ask. Depth is set by the work each
@@ -360,7 +366,7 @@ Standard and ten for Deep (the owner, 2026-11-08). No time is shown in the
 conversation. Every stage has a fallback, so a slow model or search makes the
 answer thinner, never missing. Greetings and rewording are answered directly,
 and a follow-up that earlier evidence covers is answered from it. A permission
-set to *deny* for network tools still wins, and so does web search set to Off
+set to _deny_ for network tools still wins, and so does web search set to Off
 (the run then uses your files and library only, labelled **Limited sources**).
 
 - **Format:** **Answer**, a cited answer in the conversation, or **Report**, a
@@ -376,12 +382,15 @@ set to *deny* for network tools still wins, and so does web search set to Off
   source's own words. Citations `[n]` appear as the answer streams. A check
   then confirms that each cited statement's numbers and dates appear in its
   evidence. Deep also has a model confirm the riskiest claims, and marks any
-  claim it cannot confirm *(unverified)*. Every answer ends with its
-  confidence and a numbered source list showing each source's site, tier
-  (primary, reference, other) and date.
+  claim it cannot confirm _(unverified)_. Every answer ends with what it rests
+  on ("Based on 5 sources from 4 sites: 3 read in full, 2 only as excerpts.")
+  and a numbered source list showing each source's site, tier (primary,
+  reference, other) and date.
 - **Your own sources:** attach text or PDF files to the question, or paste
   links in it, and the run reads them first. They are cited like any source
-  (a file as "your file"); any that cannot be read are named in the answer.
+  (a file as "your file"). A PDF you link may be as large as one in the library
+  (20 MB); a page or PDF that research finds itself is read up to 2 MB. When one
+  of yours cannot be read, the answer says why.
 - **Limits:** a Standard run spends at most 6 Tavily credits and a Deep run at
   most 40. Settings › Research sets a spend cap per run for API models
   (default US$0.50). Settings › Usage › Research runs lists each run's time,
@@ -392,11 +401,19 @@ searches, the sources found, **Write now** (write the answer from what has been
 found so far) and **Stop**. It closes when
 the answer starts; Mod+Shift+E opens or closes every such block. A message sent
 while a run is going steers it ("prefer official sources") instead of starting
-another. An interrupted run is offered for **Resume** when you reopen the
+another. Once the answer is being written it is too late for that, and the message
+waits as your next one. An interrupted run is offered for **Resume** when you reopen the
 conversation. Hovering a `[n]` citation shows the excerpt behind it. Reports
 export as Markdown, HTML, PDF or DOCX, tables included, and their sources as
 BibTeX or RIS. When the answer is in, the block suggests up to three questions
 to research next; one click starts that run.
+
+**Saving and coming back.** A task or session is exported from its settings as
+Markdown, Word, PDF, HTML or JSON (JSON keeps every version and can be imported
+again; Word, PDF and HTML take up to 5 MB of text). In the desktop app a saved
+file shows **Show in folder**. After a crash or a power cut, the question and what
+was written until then are back in the task at the next start, the last answer
+marked "Incomplete answer"; tasks with history turned off are not restored.
 
 **Web search: Off, Ask or Auto (ADR-057).** One choice in the message box's ＋
 menu, the same in Work, Research and Code, and also in Settings. **Off** gives
@@ -482,23 +499,26 @@ Default keys:
 | Work / Code | `Ctrl 1` / `Ctrl 2` |
 | Stop everything Flow is doing (any window, while it works) | `Ctrl Alt Shift S` |
 
-**Appearance.** Theme, theme family, accent colour, font scale, and reduced
-motion are under Settings > Appearance and apply across the whole interface.
+**Appearance.** Theme, theme family, accent colour, text size (80 to 200 %), and
+reduced motion are under Settings > Appearance and apply across the whole interface.
 Six theme families (Flow, Flow classic, Aurora, Forest, Sand, Mono) each define a full
 surface/text ramp for both light and dark; the accent stays independent of the
 family. The smallest text in the product is 11px at 100% scale. Reduced motion
 disables every transition and animation, including the hover feedback on
-controls.
+controls and the code map's camera.
 
 **Desktop behaviour.** Settings > Desktop carries the preferences the shell
 acts on:
 
 | Preference | Effect |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Launch on startup | Registers Flow as a login item. |
-| Reopen the window at its last size and place | Reopens at the last size, position, and maximised state, clamped to a currently-connected display. On by default. |
+| Launch on startup | Registers Flow as a login item. If you disable that in Task Manager, it stays disabled. |
+| Reopen the window at its last size and place | Reopens at the last size, position, and maximised state, on the monitor it was on and never larger than that one. On by default. |
 | Open logs when startup fails | Reveals the log file in the file manager if the backend cannot start. |
 | Notify me when Flow needs me, or a long run ends | While Flow is in the background: a Windows notification when a task waits for your answer, or when a run of a minute or more finishes or fails. A click opens the task. On by default. |
+
+**Open Flow's data folder**, on the same page, shows what [Runtime data](#runtime-data)
+describes.
 
 Closing the window while something runs asks first, because it stops the run.
 
@@ -562,7 +582,10 @@ cd backend
 ## Headless provider environment
 
 The desktop uses persisted Settings profiles. Environment variables are only
-for source/headless development.
+for source/headless development: the installed app reads those that start with
+`FLOW_`, and `FASTEMBED_CACHE_PATH`, and leaves the others (a `LOG_LEVEL` or
+`QDRANT_URL` of another program) alone. From source, a value Flow does not know
+stops it with the variable's name.
 
 ```text
 LLM_PROVIDER=openrouter | ollama
@@ -584,8 +607,7 @@ name (`vllm`, `anthropic`, `openai_compatible`) is refused at startup.
 
 ## Qdrant memory
 
-Semantic memory is off by default. Switch it on in **Settings → Vector
-memory**. It powers conversation recall in every mode and the chat document
+Memory is off by default. Switch it on in **Settings → Memory**. It powers conversation recall in every mode and the chat document
 library.
 
 The default backend is **local**: Qdrant runs embedded in the backend process
@@ -836,7 +858,11 @@ These are reported as unavailable, never as passing:
 
 ## Runtime data
 
-The application data directory contains:
+Flow keeps everything of yours in one folder: `%APPDATA%\code-chat\data` on
+Windows, `~/.config/code-chat/data` on Linux. **Settings → Desktop → Open Flow's
+data folder** opens it. The installed app and the portable version share it, and
+uninstalling Flow leaves it in place; delete the `code-chat` folder yourself to
+remove your tasks and settings. It contains:
 
 - `settings.db` — application/provider/workspace/search settings and opaque
   credential references;
@@ -848,6 +874,8 @@ The application data directory contains:
 - `graphs/` — code graph indexes;
 - `research/page_cache.db` — pages the research engine has read;
 - `tool-output/` — long tool output, kept out of the transcript;
+- `previous-versions/` — Word, Excel and PowerPoint files as they were before
+  Flow wrote over them, kept for 30 days;
 - `vectors/` — the embedded Qdrant store, when the local memory backend is on;
 - `models/fastembed/` — the embedding model, downloaded on first use;
 - `skills/` — skills installed for Work;
@@ -857,7 +885,9 @@ The application data directory contains:
 - `backups/` — a copy of each database as it was before a schema upgrade
   (the last five of each);
 - `logs/` — bounded backend, Ollama and stall logs;
-- rotated audit JSONL files, exports, and the bounded desktop log.
+- rotated audit JSONL files.
+
+The desktop log and the window's size and place are beside it, in `code-chat`.
 
 With the server memory backend, vectors live in that Qdrant service instead.
 Provider, Qdrant, connector and MCP sign-in secrets remain in the OS
@@ -867,8 +897,9 @@ credential store.
 
 - loopback-only backend;
 - per-launch REST/WebSocket authentication;
-- strict request schemas and body limits (8 MiB per request, except the two
-  library upload routes, whose limit is derived from the 20 MB document cap);
+- strict request schemas and body limits (8 MiB per request; more only for
+  library uploads, from the 20 MB document cap, for attachments and task import,
+  64 MiB, and for a canvas);
 - protected WebSocket origins;
 - Electron navigation/permission denial;
 - supervised approval posture;
@@ -885,7 +916,7 @@ credential store.
   Flow's browser;
 - MCP tools pinned by hash when added, so a changed tool needs review; tools
   that send are blocked until Sending is on, and then ask every time;
-- one global stop key (Ctrl+Alt+Shift+S) that cancels every run and
+- one global stop key (Ctrl+Alt+Shift+S, or the one you choose) that cancels every run and
   interrupts any computer-use, browser or MCP action in progress.
 
 ## License

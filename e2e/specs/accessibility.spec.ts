@@ -316,6 +316,25 @@ test.describe("accessibility", () => {
     await context.close();
   });
 
+  test("a Windows contrast theme still shows which row is chosen", async ({ browser }) => {
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
+    try {
+      // Such a theme replaces every background and shadow, which was all that
+      // told the chosen row of the palette from the others.
+      await page.emulateMedia({ forcedColors: "active" });
+      await page.goto("/work/new");
+      await page.locator("textarea.composer-input").waitFor();
+      await page.keyboard.press("Control+K");
+      await page.locator("[cmdk-root]").waitFor();
+      await page.keyboard.press("ArrowDown");
+      const chosen = page.locator('[cmdk-item][aria-selected="true"]');
+      await expect(chosen).toHaveCount(1);
+      await expect(chosen).not.toHaveCSS("outline-style", "none");
+    } finally {
+      await context.close();
+    }
+  });
+
   test("the reduced-motion preference turns motion off", async ({ browser }) => {
     const { context: app, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
     await page.emulateMedia({ reducedMotion: "reduce" });

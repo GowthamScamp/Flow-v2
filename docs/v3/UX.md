@@ -78,7 +78,7 @@
 - **Mode switch: Work | Code.** A two-segment control (Ctrl+1 / Ctrl+2). The home button and the Chat and Research segments are removed. The 2.x routes `/chat/…` and `/research/…` open in Work (`/research/new` starts a task with Research on).
 - **New task / New session** (Ctrl+N).
 - **Search:** a field that filters Projects as you type and, from two letters, finds tasks by their title or by what was said in them.
-- **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search by title, select all and bulk delete. It loads the whole history, however long, and draws 200 rows at a time (**Show more**); **Select all** covers every match, drawn or not. A delete asks once for the batch and can be undone for a few minutes.
+- **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search by title, select all and bulk delete. It loads the whole history, however long, and draws 200 rows at a time (**Show more**); **Select all** covers every match, drawn or not. A delete asks once for the batch and can be undone for a minute; a deleted task's unsent text, files and queue go with it and come back with the Undo. One line says after how many days an unused task is deleted, with a link to the setting.
 - **Extensions:** opens Settings → Extensions (§9).
 - **Projects** as today (ADR-041/059). A project holds its **instructions**, files and tasks (§8.4).
 - **Recents.** Each row shows the title (research tasks carry a small flask mark) and keeps the row actions as today. The mode badges are gone: the switch already says which mode you are in.
@@ -91,7 +91,6 @@
   | ● (red) | Failed | the latest run failed |
   | — | Stopped | the latest run was stopped |
   | — | Interrupted | a restart cut the latest run short (`backend_restarted`), which is not the task's fault |
-
   - **A finished task shows no status.** "Done" on every row is noise; the list stays a list of titles.
   - **Not shown:** "Working · step 3" and "Waiting for the model". A run record keeps no step number, and its planning state covers the whole time the model streams an answer, so either would be a guess.
   - **Needs you** rows sort to the top of Today.
@@ -125,8 +124,8 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - **The title** of the task ("New task" / "New session" until it has one), with a flask mark for research tasks. Inside a project it is a breadcrumb: project › title.
 - **Using chip** (Work, while Flow acts in an app or the browser): `Using Notepad ■`. ■ stops this task, like the composer's Stop; the stop key (§10) stops everything.
   - **(later)** The chip opens a popover: where each step ran, which data went to the cloud, and the connector consents (PLAN D5).
-- **Search** (the palette), the task's settings and export, and the **side panel** toggle ⊟.
-- **Code only:** the command reach badge (how far a command can reach; opens workspace settings) and the code map.
+- **Search** (the palette), the task's settings and export (Markdown, Word, PDF, HTML or JSON), and the **side panel** toggle ⊟. In the desktop app a saved export or download shows a toast with **Show in folder**; the window gets the file's name and an id for it, never its path.
+- **Code only:** the command reach badge (how far a command can reach; opens "Where commands run" in Settings → Permissions & sandbox) and the code map.
 - **Removed:** the back button (there is no mode home to go back to), the mode badge, and the permission picker, which moved into Code's composer (§4.2).
 - **Not in the top bar:**
   - a runs-on chip: the model chip in the composer and the runtime row already say where a task runs;
@@ -135,8 +134,8 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 
 **Right rail** (replaces `ArtifactPanel`'s per-mode tabs; labelled "Task details"):
 - **Three tabs: Steps · Outputs · In use.** Code adds **Changes** (once there is a checkpoint), **Files** and **Graph** after them. The terminal stays as Code's bottom panel.
-  - **Steps:** the plan as a checklist, the run's state, then **What ran**: each step on one folded line that says what it did and to what, and opens to its output.
-  - **Outputs:** the canvas, the research report and its sources. With more than one, a small second row of tabs picks between them. Empty: "Nothing made yet".
+  - **Steps:** the plan as a checklist, the run's state, then **What ran**: each step on one folded line that says what it did and to what, and opens to its output. When the run ends, a step that was under way stops pulsing and reads as not finished.
+  - **Outputs:** the documents the task made or changed (name, folder and **Copy path**, the newest first, from its own finished steps), the canvas, the research report and its sources. With more than one, a small second row of tabs picks between them. Empty: "Nothing made yet".
   - **In use:** the folder, then **Model and tools** (the capability chips and search adapters, shown once a model is connected), then the Library. The capability strip above the conversation is gone.
 - **Opening and closing:**
   - It opens once, by itself, the first time a task produces a plan or an output. It never opens again by itself in that task, and never on a compact window.
@@ -199,6 +198,9 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
   - **Shift+Enter** inserts a new line.
 - **Queued messages** show as a strip above the box, each with Edit and Remove. The next one is sent by itself when a run completes. After a Stop, a failure or a reload the strip says "Queued: waiting for you" and offers **Send next**.
 - **Commands and mentions.** `/` at the start lists the commands (Code's and the folder's own; research has two); `@` lists files and symbols in Code. Both filter as you type and share one set of keys: ↑ ↓ to move, Tab or Enter to complete, Esc to close. Enter on a command typed in full sends it. `/clear` and `/compact` are Flow's, never text for the agent.
+- **What the server does not take comes back.** A message refused because another session works in the folder returns to its task's box with its files, and an edit returns as the edit it was; the conversation is as it was before.
+- **Steering research** takes up to 1,000 characters. One that comes after writing has begun runs next, from the queue.
+- **A model known to have no tools:** one line above the box says so, with **Choose another model**.
 - **What is typed is kept.** Drafts, attached files and an upload under way belong to their task. Cancelling an edit of an earlier message brings the draft back. A message over 65,536 characters stays in the box with the reason. Text copied from Word or Excel pastes as text.
 
 ### 4.3 The conversation during a task
@@ -214,7 +216,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - **An app, a folder, the browser or a connected tool** shows what will happen and where, why Flow asks (risk tags), and a screenshot when there is one. A grant offers its level (Look / Look and act, or Read / Read and edit) and how long it lasts (**This task** / **Always**); the button says exactly what it gives, such as "Allow reading this folder for this task". **Take over** is offered where Flow will not act.
 - **Alt+A** allows and **Alt+D** refuses on every card.
 - **No answer by accident.** For the first 0.4 seconds a new request ignores Enter and Space, a key held down never answers, and neither does the second half of a double-click. An answer that could not be sent says so.
-- An unanswered request expires after the time set in Settings → Permissions & sandbox (10 minutes unless changed), and the agent is told.
+- An unanswered request expires after the time set in Settings → Permissions & sandbox (10 minutes unless changed), and the agent is told. The transcript shows it as a notice, not an error.
 
 **(later) The inline approval card** (at the point it happens, mirrored at the top of Steps):
 
@@ -263,7 +265,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - Under the answer, a report card opens the report in Outputs and downloads it.
 - Citations are numbered links; resting on one shows the passage behind that sentence.
 
-**After a turn that changed files (Code):** a card with the number of files, the lines added and removed, how the project's checks went, the list of files, and **Undo**. Undo names any file it had to leave.
+**After a turn that changed files (Code):** a card with the number of files, the lines added and removed, how the project's checks went, the list of files, and **Undo**. The question names the files that will be removed (the first five, then how many more), and Undo names any file it had to leave. After it, **Undo roll back** puts the turn's changes back.
 
 **(later) Completion card for Work** (after a multi-step task):
 ```
@@ -272,24 +274,23 @@ Changed 38 files in Downloads  [Review]  [Undo all]
 Made: Downloads-summary.docx  [Open]  [Show in folder]
 ```
 
-**(later) Stopped card:** "Stopped at step 3 of 5 · 12 files changed · [Review] [Undo all] [Resume]". Stopping never deletes anything.
+**(later) Stopped card:** "Stopped at step 3 of 5 · 12 files changed · [Review] [Undo all] [Resume]". Stopping never deletes anything. Today a turn you stopped has **Continue** on its last row (not in research, which has its own Resume).
 
-**Interrupted.** When Flow closed during a run, a strip above the task says "The last run was interrupted. Flow closed before it finished. Files it changed so far are kept", with **Resume**.
+**Interrupted.** When Flow closed during a run, a strip above the task says "The last run was interrupted. Flow closed before it finished. Files it changed so far are kept", with **Resume**. The question and everything written until then are in the task, the last answer marked "Incomplete answer", also after a crash or a power cut.
 
 ### 4.4 Steps tab
 
-- **The plan as a checklist:**
-  - ○ pending, ◐ active, ✓ done, – skipped, ✕ failed.
-  - Failed or skipped steps are never hidden.
-- **What ran** below it (§3).
-- **(later)** a timer on the active step, reasons on skipped and failed ones, tool rows under the active step, waiting approvals pinned on top and queued follow-ups at the bottom.
+- **The plan as a checklist:** ○ pending, ◐ active, ✓ done. Those are the only three states the plan has (`tools/plan.py`): the model cannot mark a step skipped or failed.
+- **What ran** below it (§3). A step that failed is marked there, with its reason.
+- **(later)** – skipped and ✕ failed in the plan, never hidden and with their reasons; a timer on the active step, tool rows under the active step, waiting approvals pinned on top and queued follow-ups at the bottom.
 
 ### 4.5 Outputs tab
 
 - **The canvas,** opened from a code block or an answer, newest first. It is edited here; each save keeps the text before it as a version to compare or restore.
 - **A research task's report and its sources.** The report can be edited, and exported as Markdown, HTML, PDF or Word.
 - **An edit that was not saved** is still there after another tab, another task or a restart (§6), until it is saved or discarded.
-- **(later) Files this task created or changed,** each with its name, folder, size, [Open] [Show in folder] [Diff], and a preview for docx, xlsx, pptx, pdf, images and Markdown. In Code, changed files are in **Changes**.
+- **Documents this task made or changed** (Work): the Word, Excel and PowerPoint files its own steps wrote, with their folder and **Copy path**.
+- **(later)** The same for every file, with its size, [Open] [Show in folder] [Diff], and a preview for docx, xlsx, pptx, pdf, images and Markdown. Files an MCP server or another app made are not known to Flow. In Code, changed files are in **Changes**.
 
 ### 4.6 In use tab
 
@@ -336,7 +337,7 @@ Work can look at and act in the user's own apps through Cua Driver (PLAN §3). I
   | Never | Flow itself, terminals, password managers, Windows Security, Task Manager, credential prompts, elevated windows, password fields | refused |
 
 - **Take over** is offered where Flow will not act (password fields, sign-in): the user does the step, then tells Flow to go on.
-- **Indicator.** While Flow acts, an always-on-top strip says "Flow is using Notepad — Stop (Ctrl+Alt+Shift+S)" and the top bar shows the using chip. If the strip cannot be shown, Flow does not act (fail closed).
+- **Indicator.** While Flow acts, an always-on-top strip says "Flow is using Notepad — Stop (Ctrl+Alt+Shift+S)", with the stop key chosen in Settings and only while that key works, and the top bar shows the using chip. If the strip cannot be shown, Flow does not act (fail closed).
 - **One task uses the screen at a time;** another shows "Waiting for the screen". A task stops after 150 actions, and when the window stops changing.
 
 ### 4.9 Browser
@@ -367,7 +368,7 @@ Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this tas
   - An open file with no edits simply shows the new text when the agent, a command, a revert or another program changes it.
   - One with edits says "This file changed on disk while it had unsaved edits here" and offers **Load the new version** or **Keep my edits**. A save never overwrites a change it has not shown.
   - The graph and search open a file at the line.
-- **Your own shell** (the panel below, **Shell**) is one per folder and keeps running while its tab or panel is closed or another task is open. It ends when it exits, when you choose **End shell** (which asks), when the folder is removed from Flow, or when Flow closes.
+- **Your own shell** (the panel below, **Shell**) is one per folder and keeps running while its tab or panel is closed or another task is open. It ends when it exits, when you choose **End shell** (which asks), when the folder is removed from Flow, or when Flow closes. The panel opens by itself for the commands of a run under way, never for those of a saved session.
 - **Steering and follow-up** behave as in Work (§4.2).
 - **The approval card** has the same design as Work's. Code keeps its four permission modes (ADR-051).
 
@@ -383,9 +384,11 @@ Rows marked **(later)** are designed and not built; the others show today, some 
 | Streaming | Text | Stop |
 | **(later)** Waiting for the model | Recents and title: "Waiting for the model (another task is using it)" | Run in the cloud |
 | Ollama not running | Card | Start Ollama |
-| **(later)** Out of memory, or model unloaded | Card: "The model ran out of memory." | Try a smaller model |
+| Out of memory (local model) | Card: "The model ran out of memory" | Close other apps, lower the context size, or choose a smaller model |
+| **(later)** The model was unloaded | Card | Load it again |
 | **(later)** Context cut | Notice: "Older parts of this task didn't fit." | Retry with less context |
-| **(later)** Model can't call tools | Card after the probe or a parse failure | Use a cloud model / Ask mode |
+| Model known to have no tools | One line above the message box | Choose another model |
+| **(later)** A model that calls tools badly | Card after the probe or a parse failure | Use a cloud model / Ask mode |
 | Stuck | "The run stopped going round in circles" (ADR-061) | Say how to go on |
 | Budget reached | "The run stopped at its limit" | Continue, narrow the task, or raise the limit in Settings → Agent |
 | Cloud error 402/429 | "The model provider is rate-limiting requests", or the provider's own reason | Retry, or switch model |
@@ -396,6 +399,7 @@ Rows marked **(later)** are designed and not built; the others show today, some 
 | Waiting for the screen | Status on the step: "Waiting for the screen: another task is using it." | Stop |
 | Driver unavailable | The step fails: "Computer use is not available here." | Turn it on in Settings → Access → Apps |
 | Indicator not shown | The step fails and nothing is done | Restart Flow |
+| The stop key is held by another app | A Windows notification, and the "Flow is using…" bar leaves the key out | Choose a different one in Settings → Keyboard shortcuts |
 
 ## 8. Settings and onboarding
 
@@ -404,7 +408,8 @@ Rows marked **(later)** are designed and not built; the others show today, some 
 **Every change saves itself** (ADR-075), and each section says so: Saving…, All changes saved, or what went wrong with **Try again**. A half-typed number, address or shortcut is held back with the reason beside it and never saved. What deletes something asks first: a shorter history limit, a key, a preset, a search service.
 
 As built:
-- **Providers & models, Workspaces, Search & research, Code graph, Vector memory, Agent, Instructions & presets, Keyboard shortcuts** (with the **Stop key** and its recorder), **Appearance, Desktop, Diagnostics, Audit log, About & license.**
+
+- **Providers & models, Workspaces, Search & research, Code graph, Memory, Agent, Instructions & presets, Keyboard shortcuts** (with the **Stop key** and its recorder; the key chosen works at once, also in a run under way), **Appearance** (with **Text size**, 80 to 200 %), **Desktop** (with **Open Flow's data folder**), **Diagnostics, Audit log, About & license.**
 - **Apps** (Access): computer use on/off; **Send screenshots to a cloud model**, off until the user agrees; the kept app and folder grants with a way to take each back; and the built-in list of apps Flow will not use, with its reasons (read only).
   - With the screenshot switch off, a model that does not run on this computer gets a line of text in place of every picture Flow took (ADR-076). Pictures the user attached are not affected.
 - **Browser** (Access): Flow's own browser on/off.
@@ -445,9 +450,10 @@ Three cards:
 
 ## 9. Extensions
 
-Settings → Extensions → **Apps & connectors** has one switch for all of it (off stops every server at once), then two lists.
+Settings → Extensions → **Apps & connectors** has one switch for the servers (off stops every one at once), then three lists.
 
-**MCP servers the user added** (a program on this computer, or a remote https server):
+**MCP servers the user added** (a program on this computer, or a server at an address: https, or http for one that runs on this computer):
+
 - **Add a server.** A program's exact command line is shown and confirmed before it first runs.
 - **Check its tools** lists them; each tool's description and schema are pinned, and a later change pauses the server's tools until **Review changes**.
 - **Sign in** for a remote server that needs it: the system browser opens, and the result is kept in Windows Credential Manager.
@@ -463,12 +469,15 @@ Settings → Extensions → **Apps & connectors** has one switch for all of it (
 - **Sending:** off by default; turning it on asks for the send scope.
 
 **Connect flow:**
-1. [Connect] opens the system browser.
+
+1. [Connect] opens the system browser. While the sign-in waits, the button reads **Start again**: the new sign-in replaces the first.
 2. The user signs in there.
 3. The window shows "Connected as name@…".
 4. **Gmail and Slack** first show the "use your own app" guide (PLAN D5) with copyable values.
 
-**Skills** are read from the `skills` folder in Flow's data folder and from `.flow\skills` in a folder Work has been given. **(later) Skills list:** name, description, where from (added by you / found in folder, untrusted), [Enable] [Remove]. **Add skill…** picks a folder with a `SKILL.md`.
+**Skills** are read from the `skills` folder in Flow's data folder, when a task starts. The **Skills list** below the connectors shows each one's name and description, "Not used" with the reason for one that could not be read, where the folder is, **Open skills folder** (desktop app only) and **Look again**.
+
+**(later)** Turning a skill off, **Add skill…** from a folder with a `SKILL.md`, and skills that come with a folder Work has been given (`.flow\skills`), marked untrusted.
 
 ## 10. Keyboard shortcuts
 
@@ -488,7 +497,7 @@ Settings → Extensions → **Apps & connectors** has one switch for all of it (
 | ↑ in an empty box | Bring back your last message |
 | Ctrl+S | Save the open file or canvas |
 | Ctrl+/ | Shortcut sheet |
-| Ctrl+Alt+Shift+S (configurable) | **Stop key:** stops every run, the desktop driver and the browser, from anywhere in Windows. Registered only while a run is active |
+| Ctrl+Alt+Shift+S (configurable) | **Stop key:** stops every run, the desktop driver and the browser, from anywhere in Windows. Registered only while a run is active; when Windows refuses it, the user is told |
 | **(later)** Ctrl+Shift+A | Activity |
 | **(later)** Ctrl+Shift+R | Research: cycle Off → Standard → Deep |
 | **(later)** Ctrl+Shift+M | Approval mode |
@@ -518,7 +527,10 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 - **Shortcuts follow the key, not the letter,** so they work on a keyboard with another alphabet.
 - **Focus** returns to the composer after an approval.
 - **Contrast:** 4.5:1 for text and 3:1 for icons and borders, in every theme.
-- **Reduced motion:** no animated progress, only text.
+- **Reduced motion:** no animated progress, only text. The code map's camera follows it too, whether it is set in Windows or in Flow.
+- **A Windows contrast theme** keeps an outline on focus and on the selected, current or pressed item.
+- **After a row is deleted or an edit is closed,** focus goes to the next row's same button, or to the button that opened it.
+- **Message text takes its direction from its own words,** so Arabic and Hebrew read right to left.
 - **Screen readers** hear where a task runs: "Runs on this device".
 - **The responsive grid** is tested at 6 widths × 3 heights (as today). The rail becomes an overlay under 1100 px, and the sidebar collapses under 800 px.
 

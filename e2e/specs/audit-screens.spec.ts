@@ -6,8 +6,9 @@
  * console error/warning, page error and failed request to report.json beside
  * them. A screen that cannot be reached is recorded with its error rather than
  * aborting the pass: this is an audit, and the failure is itself a finding.
- * Content that runs past the window's right edge is the one finding that fails
- * the test (B-036, B-039): at 360px it is cut off with no way to reach it.
+ * Controls or text cut off at the side, by the window or by a box inside the app,
+ * are the one finding that fails the test (B-036, B-039): there is no way to
+ * reach the rest.
  *
  * Each size runs as its own test and writes its own report, so one failed size
  * does not cost the others. The seeded conversations are kept in the run
@@ -30,6 +31,7 @@ import {
   turnOnThinking,
   waitForRunToFinish,
 } from "../support/app";
+import { cutOff } from "../support/layout";
 
 const LABEL = process.env.AUDIT_LABEL ?? "before";
 const OUT = path.resolve(__dirname, "..", "..", "qa-artifacts", LABEL);
@@ -68,11 +70,7 @@ function seededSessions(): Sessions {
   return JSON.parse(readFileSync(sessionsFile(), "utf8")) as Sessions;
 }
 
-/**
- * Visible elements that stick out past the right edge of the window with no
- * scrolling or clipping container of their own -- so the window itself cuts
- * them off. Code blocks and tables scroll inside their own box and are fine.
- */
+/** Controls and text cut off at the side of the window or of a box in it (support/layout.ts). */
 async function horizontalOverflow(page: Page): Promise<string[]> {
   // Measure at rest: the settings drawer slides in from 18px past the edge, and
   // a busy main thread can hold that first frame past the settle wait.
@@ -87,33 +85,7 @@ async function horizontalOverflow(page: Page): Promise<string[]> {
       new Promise((resolve) => setTimeout(resolve, 2_000)),
     ]),
   );
-  return page.evaluate(() => {
-    const width = window.innerWidth;
-    const found: string[] = [];
-    const root = document.documentElement;
-    if (root.scrollWidth > width + 1) found.push(`the page is ${root.scrollWidth}px wide`);
-    for (const element of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
-      const box = element.getBoundingClientRect();
-      if (!box.width || !box.height || box.right <= width + 1 || box.left >= width) continue;
-      if (getComputedStyle(element).visibility === "hidden") continue;
-      let contained = false;
-      for (let parent = element.parentElement; parent && parent !== document.body;) {
-        if (getComputedStyle(parent).overflowX !== "visible") {
-          contained = true;
-          break;
-        }
-        parent = parent.parentElement;
-      }
-      if (contained) continue;
-      const name =
-        element.className && typeof element.className === "string"
-          ? `.${element.className.trim().split(/\s+/).join(".")}`
-          : "";
-      found.push(`${element.tagName.toLowerCase()}${name} ends at ${Math.round(box.right)}px`);
-      if (found.length >= 5) break;
-    }
-    return found;
-  });
+  return cutOff(page);
 }
 
 class Recorder {
@@ -133,7 +105,9 @@ class Recorder {
     } catch (caught) {
       error = caught instanceof Error ? caught.message.split("\n")[0] : String(caught);
     }
-    const overflow = await horizontalOverflow(this.app.page).catch(() => []);
+    const overflow = await horizontalOverflow(this.app.page).catch((caught: unknown) => [
+      `could not be measured: ${String(caught).split("\n")[0]}`,
+    ]);
     for (const text of overflow) this.app.problems.push({ kind: "layout.overflow", text });
     const dir = path.join(OUT, this.combo);
     mkdirSync(dir, { recursive: true });
@@ -149,7 +123,7 @@ class Recorder {
     });
   }
 
-  /** Fail on any screen that had content past the window's edge. */
+  /** Fail on any screen that had something cut off. */
   expectNoOverflow(): void {
     const overflowing = this.records.flatMap((record) =>
       record.problems

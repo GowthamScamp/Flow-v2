@@ -1517,7 +1517,9 @@ Short ADR-style records of significant choices made during the production overha
   per-tool Always / Ask / Block as any other server. Sign-in uses the provider's own page in the system browser; the
   tokens go to the system credential store. Teams asks only for permissions an ordinary user can consent to.
 - **Consequences:** Microsoft sign-in needs an Entra app (client) id, from Settings or `FLOW_MS_CLIENT_ID`; until one
-  is set, the connector shows "Needs an app id".
+  is set, the connector shows "Needs an app id". The redirect is `http://localhost:<port>` for Microsoft and
+  `http://127.0.0.1:<port>/callback` for the others; Flow listens on 127.0.0.1 and, for Microsoft, ::1 too, never
+  beyond this computer.
 
 ## ADR-067 — The new UI
 

@@ -137,7 +137,7 @@ Pi has no approvals or sandbox by design, and those are what Flow adds.
   - The composer chip **Research: Off / Standard / Deep** (Ctrl+Shift+R).
   - While research runs, an inline **research card** in the conversation shows plan → searching (n sources) → reading → writing, with the elapsed time. It is collapsible, and the report opens in **Outputs**.
   - While research runs, Enter steers it (`research_control: steer`) and Alt+Enter queues a follow-up for after the report.
-  - The agent may *suggest* research ("This looks like research: run Deep?") as a chip the user clicks. It never starts research by itself.
+  - The agent may _suggest_ research ("This looks like research: run Deep?") as a chip the user clicks. It never starts research by itself.
   - With Research off, Chat still searches the web when the web choice allows (ADR-057).
 - **Sources.** Research can also use granted folders (`search_documents`) and connected accounts. They are cited like web pages.
 - **In a conversation holding untrusted content** (D4), research shows its plan and queries for confirmation. Its planner receives only the user's request and the confirmed plan, never the raw file, mail or message text.
@@ -195,7 +195,7 @@ Pi has no approvals or sandbox by design, and those are what Flow adds.
 
 **D3b — Skills.**
 
-- A skill is a folder with a `SKILL.md` (name, description, instructions). Skills live in `DATA_DIR/skills` and in a project's `.flow/skills`.
+- A skill is a folder with a `SKILL.md` (name, description, instructions). Skills live in `DATA_DIR/skills` and in a project's `.flow/skills`. As built, only the first: a task is granted its folders while it runs, after its skills are read.
 - Only each skill's name and description go into the prompt. The agent loads a skill's full text with `use_skill(name)` when it needs it, as Pi and Claude do.
 - Skills the user adds in Settings → Skills are trusted. Skills found inside a granted folder are untrusted (D4) until the user approves them.
 
@@ -285,10 +285,10 @@ Flow's own words: **Workspace, Steps, Outputs, In use, Activity, Access, Extensi
   - **Recents**, with status badges: running, waiting for the model, **needs you**, done, failed, stopped, interrupted;
   - Projects; Outputs; Extensions (connectors, skills);
   - at the bottom, the runtime and Settings.
-- **Top bar:** the title; a **"runs on" chip** (*On this device*, or *Cloud · OpenRouter · model*); the cloud cost so far; panel toggles.
+- **Top bar:** the title; a **"runs on" chip** (_On this device_, or _Cloud · OpenRouter · model_); the cloud cost so far; panel toggles.
 - **Composer:**
   - "+" holds attach, add folder, connectors, skills. **Only active chips show** (Research, Web, Access, the approval mode); the rest wait under "+".
-  - One model menu, grouped *On this device* / *Cloud*, with badges for tools, vision, context, and speed measured on this PC.
+  - One model menu, grouped _On this device_ / _Cloud_, with badges for tools, vision, context, and speed measured on this PC.
   - Thinking, when the model supports it.
   - Send and Stop (Esc).
   - While a task runs, **Enter steers** and **Alt+Enter queues a follow-up**; queued messages show above the box.
@@ -317,7 +317,7 @@ Flow's own words: **Workspace, Steps, Outputs, In use, Activity, Access, Extensi
 - **Code:** today's coding workspace (diff, terminal, code map, checkpoints, Plan and Ask modes) moved into the same shell, losing nothing.
 - **Onboarding for new users:**
   1. Detect Ollama, RAM and GPU, and recommend a model (D7).
-  2. Choose *Local only / Local first / Cloud*.
+  2. Choose _Local only / Local first / Cloud_.
   3. Create the Flow Workspace.
   4. Choose the approval mode (default Ask).
   5. Offer three safe sample tasks.
@@ -333,7 +333,7 @@ Flow's own words: **Workspace, Steps, Outputs, In use, Activity, Access, Extensi
   - A model that fails gets a small tool set: no commands, no sends. Flow offers Ask mode and a one-click cloud model.
   - Never more than about 20 tools at once. Tool groups (access, web, connectors, memory, skills) load only when they apply.
 - **`backend/app/llm/catalog.json`** maps RAM and VRAM to recommended model tags. It is updated without code changes.
-  - A model is listed as *recommended* for a tier only if it reached at least **8 of 12** on the Chat eval with **no false finish**.
+  - A model is listed as _recommended_ for a tier only if it reached at least **8 of 12** on the Chat eval with **no false finish**.
 - **OpenRouter** already sends `require_parameters` with tools (`openrouter_client.py:137-140`). 3.0 adds an owner setting for `data_collection: "deny"`.
 
 ### D8 — Data, upgrade and downgrade
@@ -389,14 +389,14 @@ Every phase ends with every gate green (section 5), local commits, its ADR(s), a
 
 ### Phase 0 — Plan and baseline (S)
 
-- [X] Research by five agents ([RESEARCH.md](RESEARCH.md)).
-- [X] This plan, two independent reviews, the owner's decisions.
-- [X] Baseline gate: backend 2223 / 6 skipped, Vitest 746.
-- [X] **[UX.md](UX.md):** screens, components, states (section D6), shortcuts, accessibility, the trade dress rule.
-- [X] **Coding eval baseline:** ADR-061's measured numbers, 25/36 and 23/36 passes on `qwen3.5:2b` with 18 tasks × 2 seeds, stand as the bar.
-- [X] **Research eval baseline:** 5 Standard questions through the current Research mode, all within the ceiling, citations resolving; 20 credits (ledger 315 of 750). See [the baseline report](../evals/2026-11-16-3.0-baseline.md).
-- [X] **Performance baseline:** the e2e performance suite (startup, first token, a long conversation, scrolling, heap, the code map). See the same report.
-- [X] **Golden traces of the agent loop** (Phase 1, step 1): 21 paths in `backend/tests/golden/loop/`.
+- [x] Research by five agents ([RESEARCH.md](RESEARCH.md)).
+- [x] This plan, two independent reviews, the owner's decisions.
+- [x] Baseline gate: backend 2223 / 6 skipped, Vitest 746.
+- [x] **[UX.md](UX.md):** screens, components, states (section D6), shortcuts, accessibility, the trade dress rule.
+- [x] **Coding eval baseline:** ADR-061's measured numbers, 25/36 and 23/36 passes on `qwen3.5:2b` with 18 tasks × 2 seeds, stand as the bar.
+- [x] **Research eval baseline:** 5 Standard questions through the current Research mode, all within the ceiling, citations resolving; 20 credits (ledger 315 of 750). See [the baseline report](../evals/2026-11-16-3.0-baseline.md).
+- [x] **Performance baseline:** the e2e performance suite (startup, first token, a long conversation, scrolling, heap, the code map). See the same report.
+- [x] **Golden traces of the agent loop** (Phase 1, step 1): 21 paths in `backend/tests/golden/loop/`.
 - [ ] **The owner starts the long-lead items now** (section 8).
 
 ### Phase 1 — The engine (L)
@@ -432,7 +432,7 @@ Steps, keeping every existing test green at each one:
    | Budget stop, plus the new money limit | `test_loop`                                        |
 5. **CodingRun's verification becomes a `finish_turn` extension** that runs before late steering. `test_steering`, `test_coding_run` and `test_verification_scope` stay green.
 
-   **As built (2026-11-21):** the checks are a *follow-up* on Pi's outer loop (`core.run_with_follow_ups`, after Pi's `getFollowUpMessages`), not a `finish_turn` hook, for three reasons:
+   **As built (2026-11-21):** the checks are a _follow-up_ on Pi's outer loop (`core.run_with_follow_ups`, after Pi's `getFollowUpMessages`), not a `finish_turn` hook, for three reasons:
 
    - they run commands and ask for approval, and `finish_turn` is synchronous;
    - their feedback stays in the history as the user's;
@@ -784,7 +784,7 @@ Other users of `AgentLoop` checked at step 3:
 
 | When                             | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Now** (these take weeks) | 1. Register a multitenant public-client app in Microsoft Entra: redirect `http://localhost`, public client flows on. Send Flow its client ID. 2. Join the Microsoft AI Cloud Partner Program and complete publisher verification; it is free, but needs a custom domain. 3. **Check code-signing eligibility:** Azure Artifact Signing (formerly Trusted Signing) issued public certificates to individuals only in some countries (the US and Canada at last check). Keep a commercial OV certificate as the fallback |
+| **Now** (these take weeks) | 1. Register an app in Microsoft Entra ID (App registrations): accounts "in any organisational directory and personal Microsoft accounts"; platform "Mobile and desktop applications" with the redirect URI `http://localhost` (no port, no path); "Allow public client flows" on. Send Flow its client ID. 2. Join the Microsoft AI Cloud Partner Program and complete publisher verification; it is free, but needs a custom domain. 3. **Check code-signing eligibility:** Azure Artifact Signing (formerly Trusted Signing) issued public certificates to individuals only in some countries (the US and Canada at last check). Keep a commercial OV certificate as the fallback |
 | Before the beta                  | A website or download page (the EULA's "Official Source") with the privacy policy and the "Use Flow safely" page                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Before 3.0.0                     | A lawyer reviews the EULA and the privacy policy. Publish the beta, then the release. An update feed on GitHub Releases                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Any time                         | The OpenRouter test run; live connector checks with your own accounts; the Ubuntu build on Linux                                                                                                                                                                                                                                                                                                                                                                                                                               |

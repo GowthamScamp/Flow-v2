@@ -16,6 +16,7 @@ Keywords in the latest user message steer it:
   think  emit thinking before the answer, when the request asks for thinking
   edit   in coding mode, finish with an edit_file call on hello.py (needs approval)
   note   in coding mode, finish by writing a new note file (always needs approval)
+  absent in coding mode, finish by reading a file that is not there (a failed step)
   doc    in chat mode, call search_documents first
   office at the start, in Work: "office <path>.pdf" reads that file (asks for its folder)
   fail   answer with HTTP 500
@@ -407,6 +408,8 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
                         {"file_path": f"note-{uuid.uuid4().hex[:8]}.md", "content": "# Note\n\nWritten by the scripted model.\n"},
                     )
                 )
+            elif "absent" in lower:
+                script.append(("read_file", {"file_path": "no-such-file-anywhere.txt"}))
             elif "edit" in lower:
                 script.append(
                     ("edit_file", {"file_path": "hello.py", "old_string": 'return "hi"', "new_string": 'return f"hi {name}"'})

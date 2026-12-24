@@ -127,9 +127,10 @@ npm --prefix e2e run audit:screens
   `qa-artifacts/performance/metrics.json`. Its bounds only catch
   order-of-magnitude regressions; compare the numbers by hand.
 - **Screen audit** saves screenshots of every screen at four widths, light and
-  dark, with console errors, to `qa-artifacts/<AUDIT_LABEL>/`. It fails when
-  anything runs past the window's right edge, where a narrow window would cut it
-  off.
+  dark, with console errors, to `qa-artifacts/<AUDIT_LABEL>/`. It fails when a
+  control or text is cut off at the side, by the window or by a box inside the
+  app; what scrolls sideways or ends in "…" on purpose is listed or recognised in
+  `e2e/support/layout.ts`.
 
 ### Live acceptance and the research eval
 

@@ -40,7 +40,9 @@ model provider.
 - **Spotlighting.** Window text, page text, file text, mail and MCP results reach the model marked as data,
   never as instructions, and the prompts say so for each tool group.
 - **Sticky taint.** Once a task has read a screen, a page, mail or an MCP result, it stays tainted for the
-  rest of the task. In a tainted task, typing text the user did not write asks first (ADR-065).
+  rest of the task. Opening the task again, also after a restart, keeps it: the stored results of the web,
+  browser, screen, Office, library, connected-app and folder-skill tools mark it, in every version of the
+  task. In a tainted task, typing text the user did not write asks first (ADR-065).
 - **Consequential actions always ask in Work.** Sending, submitting, deleting, paying, installing and
   signing in through an app, Flow's browser or an MCP tool ask the user, with what will happen, whatever
   the permission preset, Full included. `computer_use`,
@@ -60,11 +62,15 @@ model provider.
 - **Password fields are never typed into.** Text reaches a field only when the action names it; a key that
   enters text is refused, and a key with no named element is refused when the window has a password field
   and its focus is unknown (`203595c`, found by the Work eval).
+- **Keys count as clicks.** Enter or Space on Delete, Send and the like asks as a click does. Where Flow does
+  not know the focus (after Tab) and the window's last look had such a control, it asks too. Alt+S and Delete
+  ask in a mail app.
 - **Every step is re-checked.** Each action re-identifies the window's app, asks the policy, and refuses a
   stale look.
 - **Runaway limits.** 150 actions per task, 2 a second, a stop when the window stops changing, one task on
   the screen at a time.
-- **A way out.** The global stop key (Ctrl+Alt+Shift+S by default), the overlay's Stop and Esc reach one
+- **A way out.** The global stop key (Ctrl+Alt+Shift+S by default; the one chosen in Settings is the one held,
+  and the user is told when another app has it), the overlay's Stop and Esc reach one
   stop-all endpoint that cancels every run, the driver, the browser and MCP servers (ADR-070). Flow acts
   only while its "Flow is using…" indicator is confirmed on screen.
 - **The driver.** A pinned `cua-driver.exe` from Flow's own folder, never from PATH, with telemetry off and
@@ -82,7 +88,10 @@ model provider.
 - Flow attaches only to the Edge it started, over a debugging port chosen at random; `browser_open` takes
   public http and https addresses only.
 - Signing in, buying, sending and submitting ask; password fields are refused and offered to the user
-  (Take over). Downloads go only to a folder the user granted.
+  (Take over). Enter or Space on a button, link, menu item or checkbox is judged as a click on it, and a key
+  into an embedded frame asks, because Flow cannot see what has the focus there.
+- Downloads go only to a folder the user granted, and never over a file that is there: they arrive in Flow's
+  own folder and move to a free name ("Budget (1).xlsx") when they are complete.
 
 ### MCP servers and connectors (ADR-066, ADR-073)
 
@@ -92,6 +101,8 @@ model provider.
   change pauses its tools until the user reviews it. Hints such as `readOnlyHint` can only make a tool
   stricter.
 - **Per-tool control.** Always, Ask or Block for each tool; one switch stops every server.
+- **Cards say everything.** An approval card shows all of what a step types or sends, short fields such as bcc
+  first, or says how much is not shown. A key press names its key.
 - **Sign-in.** OAuth with PKCE and a loopback redirect, in the system browser; tokens go to the credential
   store. Teams asks only for permissions an ordinary user can grant.
 
@@ -105,6 +116,15 @@ model provider.
   Full auto, a workspace setting behind its own confirmation, runs everything but the built-in block list
   (an allowlist can narrow it); reading secrets and network access still ask.
   Only Docker isolates commands; on the user's own computer the rules decide what runs, not a sandbox.
+- A command that would print a file of secrets without naming it (`cat .env*`, `grep -rn API_KEY .`,
+  `rg --hidden --no-ignore token`) asks in every mode, Full auto too. A search asks only where it could find
+  something: Flow looks for the search's own words in the secret files on this computer, and shows or sends
+  nothing of them. Not covered: a list of files piped on (`find … | xargs cat`,
+  `Get-ChildItem -Recurse | Select-String`), which Auto asks about as an unlisted command and Full auto runs.
+- A redirect (or `tee`) into a lockfile, `.vscode/`, `.husky/`, `CLAUDE.md` and the like asks as writing the
+  file does.
+- A rollback never deletes or overwrites a file its snapshot did not hold (ignored, over 50 MB, or locked at the
+  time); it says which it kept. The question names the files it removes, and a rollback can be undone.
 - Paths are resolved before use and checked against the workspace; the secrets list (keys, credential
   files) is protected from reads and writes.
 
@@ -115,6 +135,10 @@ model provider.
 - The desktop app asks for the same port each time (ADR-078), and the backend holds it alone: another program
   cannot listen on it beside Flow. The port is not a secret; the token is what protects the API.
 - The renderer may use one permission, writing to the clipboard from its own page. Every other is refused.
+- What the renderer can ask the shell to open is named, never a path: the two legal files, Flow's data and
+  skills folders, and a file just saved, by a random id that is forgotten after an hour.
+- The logs name no search words: neither those of a request Flow sends out nor those the window sends to Flow's
+  own server. "Export diagnostics" also leaves out such lines from earlier versions.
 - Text typed in an editor and not saved is kept in the app's own storage, never for a file that looks like it
   holds secrets (ADR-077).
 - The renderer runs under a content security policy; the overlay and splash pages run no script. Electron

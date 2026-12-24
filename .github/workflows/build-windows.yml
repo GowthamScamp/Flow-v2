@@ -122,7 +122,10 @@ jobs:
         shell: pwsh
         run: |
           $expectedVersion = '${{ steps.release.outputs.version }}'
-          $allowedVersions = @($expectedVersion, "$expectedVersion.0")
+          # Windows has only four numbers for a version, so the app itself says
+          # 3.0.0.0 for a beta; the installers keep the whole text.
+          $fourNumbers = "$($expectedVersion -replace '-.*$', '').0"
+          $allowedVersions = @($expectedVersion, "$expectedVersion.0", $fourNumbers)
           $targets = @(
             '${{ steps.release.outputs.windows_setup }}',
             '${{ steps.release.outputs.windows_portable }}',

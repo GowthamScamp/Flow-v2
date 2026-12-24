@@ -64,7 +64,7 @@ stop key · overlay Stop · Esc ──▶ POST /api/v1/runtime/stop-all ──�
 | `backend/app/harness/extensions.py` | Flow's safeguards as extensions on those hook points, each with its own switch in `HarnessFlags`, so the evals can turn them off one at a time |
 | `backend/app/harness/images.py` | `ImageWindow`: only the newest screenshots go to the model (one below a 32k-token window, three otherwise); the history keeps them all |
 | `backend/app/agent/profiles/` | `AgentProfile` and `ToolGroup`. `build_profile_loop` offers the groups that apply, trims them to the tool limit, and composes the prompt in a stable order for the prompt cache. `work.py` and `code.py` are the two modes |
-| `backend/app/access/` | The permission layer. `policy.decide` is its one decision; `risk.py` puts an action in one of five classes; `grants.py` holds folder (Read, Read and edit) and app (Look, Look and act) grants for a task, a chat or always; `taint.py` marks a chat that has read a screen, a page, mail or an MCP result; `blocklist.py` is the built-in never and always-ask list; `apps.py` says which app owns a window; `limits.py` caps a task at 150 actions, 2 a second, and stops it when the screen stops changing |
+| `backend/app/access/` | The permission layer. `policy.decide` is its one decision; `risk.py` puts an action in one of five classes; `grants.py` holds folder (Read, Read and edit) and app (Look, Look and act) grants for a task, a chat or always; `taint.py` marks a chat that has read a screen, a page, mail or an MCP result; `blocklist.py` is the built-in never and always-ask list; `apps.py` says which app owns a window; `limits.py` caps a task at 150 actions, 2 a second, and stops it when the screen stops changing. Task grants and the taint are kept per task while Flow is open (`ws.py`), so _Allow for this task_ holds after leaving a task and coming back; a restart asks again |
 | `backend/app/computer/` | The `Desktop` interface and `CuaDesktop`, over the bundled, pinned Cua Driver, which reads each window's UI Automation tree and acts without taking focus |
 | `backend/app/browser/` | Edge with Flow's own profile (`launcher.py`), a minimal DevTools Protocol client (`cdp.py`), and the `BrowserSession` interface the tools use |
 | `backend/app/mcp/` | Flow's own MCP client: stdio and Streamable HTTP, OAuth, servers started on first use and stopped when idle (`manager.py`), and each tool's name, pin and permission (`catalog.py`) |
@@ -109,7 +109,10 @@ Ollama and OpenRouter.
 
 - provider-neutral streaming protocol;
 - OpenRouter SSE adapter and error mapping, on the OpenAI-protocol base class
-  (`openai_compatible_client.py`);
+  (`openai_compatible_client.py`). Streamed `reasoning_details` fragments of one
+  thought are joined into one entry, its signature kept, before they go back in
+  the next tool round (`reasoning.py`); limits and token counts look at their
+  text, not at the JSON around it;
 - Ollama NDJSON adapter and model management, with `prefill()` to read a
   conversation into the model's cache ahead of the next message;
 - provider registry with exactly two active registrations;
@@ -134,7 +137,7 @@ after a body is assembled: per line (1 MB), per SSE event (2 MB), per stream
 (16 MB cumulative, 100k events), per JSON body (5 MB), and per error body (1 MB).
 
 Every outbound request declines content-codings (`Accept-Encoding: identity`).
-`aiter_bytes` yields *decoded* data, so HTTPX would otherwise expand a whole
+`aiter_bytes` yields _decoded_ data, so HTTPX would otherwise expand a whole
 transport chunk through the gzip/br/zstd decoder before any accounting could
 run — a few compressed kilobytes can become gigabytes inside that decoder, which
 no downstream limit can bound. For the same reason `Content-Length` is ignored
@@ -184,9 +187,15 @@ that no process owns.
 end however long it is, and `GET /sessions/{id}?history=false` leaves the
 messages out. Retention deletes tasks not used for the time the user set, except
 pinned ones (ADR-079); what was kept on disk for a deleted task (attached files,
-full tool output) goes with it.
+full tool output) goes with it. `/bootstrap` answers before the rest of that
+clean-up: old tasks (100 per transaction), the audit log and tool output are
+pruned in a task of their own, which is stopped when Flow closes.
 
-### Vector memory
+A run cut off by a crash is put back at the next start: `recovery.py` rebuilds its
+question and what was written from `run_events`, once. A run that has any message
+with its `run_id` was saved, and is left alone.
+
+### Memory
 
 `backend/app/memory/vector.py`
 
@@ -237,7 +246,10 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
   invalidates old caches).
 - `services.py` builds a networkx graph and answers the queries: fuzzy search,
   callers and callees, path, impact, cycles, hubs, entry points, communities,
-  module summaries, and bounded projections for the map.
+  module summaries, and bounded projections for the map. Communities (the map's
+  areas) are found in sorted order, so a saved file does not renumber them.
+- An import of a Python standard module stays external, even where the project has
+  a file of that name further in (`app/utils/logging.py`).
 - `runtime.py` owns one index per workspace, a debounced file watcher, and the
   `graph_progress` / `graph_status` / `graph_updated` events. Entries are
   bound to the event loop that created them.
@@ -294,7 +306,7 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 - Checking claims: `writer.check` confirms that each cited sentence's tags,
   numbers and dates appear in its evidence. In Deep, `engine._entail` has the
   model judge the riskiest sentences against their evidence, and those it cannot
-  confirm are marked *(unverified)*. The engine appends "Limitations and
+  confirm are marked _(unverified)_. The engine appends "Limitations and
   confidence", the source list and the methodology. `verify.py` splits a report
   into cited claims for the citation index and the research eval.
 - `reports.py` parses Markdown once and renders HTML, PDF and DOCX, so tables
@@ -306,7 +318,8 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 
 - authenticated REST under `/api/v1`;
 - strict body limits and redacted validation errors (8 MiB per mutation, with
-  a per-route override only for the two library upload routes);
+  a per-route override for library uploads, attachments, task import and a
+  canvas);
 - user-initiated workspace entry create/rename/delete, jailed to the workspace
   root, refusing the root itself and any symlink, never overwriting an existing
   path, and audited per change;
@@ -317,7 +330,16 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   replay never asks again what was answered;
 - deterministic event ordering;
 - exactly one terminal run event;
-- disconnect/cancellation persistence;
+- disconnect/cancellation persistence: a run's messages are saved before the
+  snapshot after the turn, and runs get 8 seconds to end when Flow closes
+  (`run_registry.SHUTDOWN_GRACE_S`; the desktop waits 15);
+- text that can always be stored and sent (`text_safety.py`): half a character
+  pair becomes the replacement mark;
+- one sample of every event in `frontend/src/ws/contract.json`, written by the
+  server's own code and a scripted run (`backend/tests/contract_run.py`) and read
+  by the renderer's decoder. After a change to an event, write it again with
+  `FLOW_UPDATE_GOLDEN=1 python -m pytest tests/test_event_contract.py`, then
+  Prettier and `vitest run src/ws/contract.test.ts`;
 - schema-v6 per-run retention, with active reconnect replay and atomic
   terminal-state content purging when history retention is disabled.
 
@@ -452,7 +474,7 @@ settings.
 
 ### Conversation mode
 
-Work or Code belongs to the *conversation* (a research task is a Work task that
+Work or Code belongs to the _conversation_ (a research task is a Work task that
 researches). It is chosen with the sidebar's Work | Code switch (Ctrl+1 /
 Ctrl+2) before the first message, and is fixed afterwards. There are no mode
 badges: the switch says which mode is on screen, and the sidebar and All tasks
@@ -499,12 +521,21 @@ directives and the semantic colour layer and is imported before the rest.
   menu (`context-menu.cjs`);
 - safe BrowserWindow settings;
 - preload bridge;
-- workspace/model folder pickers;
+- the workspace folder picker, and two fixed folders Settings can open (Flow's
+  data and its skills);
+- "Show in folder" after a download (`downloads.cjs`): the main process keeps the
+  path and gives the page a random id, forgotten after an hour;
+- the stop key chosen in Settings, held only while something runs, and said when
+  another app has it (`activity.cjs`);
+- the mark that tells the backend it is installed (`FLOW_INSTALLED`), so other
+  programs' variables are left alone (`config.py`);
 - token delivery;
 - navigation, window-open, and permission denial (clipboard writing from Flow's
   own page is the one permission granted);
 - window/panel persistence;
-- diagnostics and logs.
+- diagnostics and logs. `httpx` and `httpcore` only log warnings
+  (`logging_setup.py`): their request lines held every search word and address.
+  uvicorn's own lines keep the path and leave out what was asked for.
 
 The renderer has no unrestricted Node.js access.
 
@@ -569,14 +600,17 @@ address; OpenRouter's is fixed. The vLLM runtime fields went with vLLM
 12. Helpers have a wall-clock deadline, a bounded output capture, and
     process-group termination, and an Ollama server Flow started is stopped
     with its process tree at exit within the desktop's grace period, so no
-    child outlives the backend.
+    child outlives the backend. On Windows that server is also tied to Flow by a
+    Job Object without a memory limit (`process_tree.end_with_flow`), so it ends
+    even if Flow crashes or Setup closes it.
 13. Unsupported provider profiles cannot start new runs.
 14. Vector failure cannot replace or corrupt relational persistence.
 15. The app shell is served under a Content Security Policy whose
     `default-src`/`connect-src` are `'self'`, so the renderer has no egress
     route to a remote host.
-16. Every mutation body is capped at 8 MiB before dispatch. Only the two library
-    upload routes have a larger cap, derived from the 20 MB document limit.
+16. Every mutation body is capped at 8 MiB before dispatch. Larger caps, each on
+    its own routes: library uploads (from the 20 MB document limit), attachments
+    and task import (64 MiB). A canvas save has a smaller one (5 MiB).
 17. A picture Flow took of the screen, a page or a connected app goes only to a
     model on this device, unless the user agreed to the cloud; that is decided
     for each request (`llm/locality.py`, ADR-076).

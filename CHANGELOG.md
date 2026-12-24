@@ -11,6 +11,77 @@ Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
 ADR-062 to ADR-080 and the [threat model](docs/v3/THREAT_MODEL.md).
 
+### Final check before the beta (2026-12-24)
+
+Eight reviewers looked for what the tests and the earlier reviews miss, and what they found was fixed. The builds of
+3.0.0-beta.1 made before this have the faults below; use the newest. The most serious have a row in
+[AUDIT.md](AUDIT.md) (B-263 onward).
+
+**Your work is safer**
+
+- **A task with a failed or stopped step opens again.** In the build of 2026-12-24 at `e4b829a` it stayed at
+  "Restoring the history…". Nothing was lost.
+- **When Flow closes in the middle of a run,** the task gets back its question and everything written until then, and
+  Resume knows what it is about. Closing Flow right after an answer no longer loses that answer.
+- **"Roll back turn" never deletes a file its snapshot had left out,** such as an `.env` that was ignored. The question
+  names the files it will remove, and a rollback can be undone.
+- **A download in Flow's browser never replaces a file** of the same name; it is saved as `Budget (1).xlsx`.
+- A message Flow could not take goes back into the box with its files, and an edit that was refused brings the later
+  messages back. A message with a file attached and not sent yet is no longer deleted at the next start.
+- Undo after deleting a task stays for a minute. A deleted task is no longer quoted from memory.
+- Edit and Rewind act on your own message after automatic checks failed in Code.
+
+**Privacy and safety**
+
+- In Flow's browser, Enter or Space on a button such as "Delete account" asks as a click does. On the desktop, Enter,
+  Space, Alt+S and Delete ask where Flow cannot tell what they would do.
+- Approval cards show all of what will be typed or sent, or say how much is not shown.
+- Commands that would print a file with secrets without naming it (`cat .env*`, a search through the whole folder) ask
+  first, and so do redirects into protected files. To decide, Flow looks in such a file, on this computer only, for the
+  words the search is for.
+- A Work task remembers that it has read outside content when you come back to it, and "Allow for this task" holds
+  while Flow is open.
+- Logs and "Export diagnostics" no longer hold search words or the addresses Flow asks for.
+- A web page can no longer make Flow contact a network share.
+- The stop key you choose in Settings is the one that works, and Flow says so when another app holds it.
+
+**Models and research**
+
+- Models that think work through OpenRouter: long thinking no longer ends the answer or fills the context. "Check the
+  model" works for OpenAI's models.
+- Research writes its answer on models that think first, opens when its worker model has no key, and stops at once.
+  Citations after a full stop count, and a report is named after its question.
+- A model that does not fit in memory, a refusal and a spending limit are each named as that, with what to do.
+- An Ollama that Flow started ends with Flow on Windows, even after a crash. Yours is never touched.
+
+**Office files and connected apps**
+
+- Signing in to Outlook and Teams uses the address Microsoft accepts, and the setup text says exactly what to register.
+  A sign-in can be started again when its page was closed.
+- Text in table cells, tables inside tables and speaker notes is read, and Flow says which parts of a file it did not
+  read. A line that looks like a formula stays text.
+- A local MCP server that does not start says why; one on `http://localhost` can be added. Fixed: newsletters read as
+  "(no text)", Teams chats in the wrong order, meetings an hour off across a clock change, valid calls refused.
+
+**New**
+
+- Export a task or session as Word, PDF or HTML, beside Markdown and JSON.
+- Outputs lists the documents Work made or changed, with Copy path.
+- "Show in folder" after an export or download, "Open Flow's data folder", and a list of the installed skills with the
+  reason for each one that could not be read.
+- Continue on a stopped turn, and a line above the message box when the chosen model can't use tools.
+- Text size in percent, and All tasks says after how many days unused tasks are deleted.
+
+**Also**
+
+- Flow opens at once with a long history or audit log, when a project's drive is locked, and when another program has
+  set `LOG_LEVEL` or `QDRANT_URL`. The window comes back in the right place with several monitors or high scaling, and
+  "Disabled" in Task Manager stays disabled.
+- Keyboard focus keeps its place after deleting, renaming or moving a task. Windows contrast themes show focus and
+  selection. Arabic, Hebrew and other right-to-left text reads from the right.
+- Code map: an open area stays the same when a file is saved, `import logging` is Python's own, and open panels follow
+  edits.
+
 ### Review of every file (2026-12-23)
 
 The project was reviewed file by file, and what was wrong or got in the way was fixed. The most serious
@@ -191,9 +262,7 @@ defects have a row in [AUDIT.md](AUDIT.md) (B-223 onward).
   approval card; kept grants are listed in Settings → Apps (ADR-064).
 - **Office files** in Work: read Word, PDF, Excel and PowerPoint; create Word, Excel and PowerPoint files
   from Markdown; change a Word document.
-- **Skills:** folders with a `SKILL.md`, offered to Work: those in the `skills` folder of Flow's data
-  folder, and those in `.flow\skills` inside a folder you work in, which Work reads as that folder's
-  content, not as your instructions.
+- **Skills:** folders with a `SKILL.md` in the `skills` folder of Flow's data folder, offered to Work.
 - **Connected apps over MCP** (Settings → Apps & connectors): add any MCP server, local (its command line is
   shown first) or remote with sign-in. Each tool is pinned when checked, set to Always, Ask or Block, and
   paused if it changes; tools that send stay blocked until Sending is on (ADR-073).

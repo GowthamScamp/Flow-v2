@@ -180,13 +180,13 @@ programming question does not require one.
 
 A Work task has no
 workspace; it reaches the folders, apps and connectors you grant (section 11).
-With semantic memory on, its runs get the read-only `search_documents` and
+With Memory on, its runs get the read-only `search_documents` and
 `recall_memory` tools, and In use shows the document library (section
 13.1). A task that researches runs the pipeline of section 10 and shows its
 sources and report under Outputs.
 
 Every list that shows a task — Recents, All tasks, a project's page — can open,
-rename, and delete it in the same way. A delete can be undone for a few minutes.
+rename, and delete it in the same way. A delete can be undone for a minute.
 Deleting the task currently open also leaves its route, so the address never
 names a session the backend no longer has.
 
@@ -272,7 +272,7 @@ is held back with its reason and does not block the rest.
 
 Sections cover Providers & models (with Local model for Ollama), Workspaces,
 Permissions & sandbox, Apps (computer use), Browser, Apps & connectors (MCP),
-Search & research, Code graph, Vector memory, Agent, Instructions & presets
+Search & research, Code graph, Memory, Agent, Instructions & presets
 (custom instructions, presets, titles and import), Usage, Appearance, Keyboard shortcuts,
 Privacy & retention, Desktop, Diagnostics, Audit log, and About & license.
 

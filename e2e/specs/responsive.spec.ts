@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+import { cutOff } from "../support/layout";
 
 /**
  * Fits any window (the owner's review, 2026-11-08: "dynamic UI, not static"):
@@ -18,6 +19,39 @@ const SCREENS = [
   "/?settings=appearance",
   "/work/new?view=tasks",
 ];
+
+test("the check sees what is cut off inside the app, and leaves alone what is meant to be", async ({
+  browser,
+  request,
+}) => {
+  const dir = process.env.E2E_RUN_DIR;
+  if (!dir) throw new Error("Run through Playwright.");
+  await ensureSeeded(request, path.join(dir, "workspace"));
+  const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
+  try {
+    await page.goto("/work/new");
+    await page.locator("textarea.composer-input").waitFor();
+    expect(await cutOff(page)).toEqual([]);
+    await page.locator(".app-main").evaluate((main) => {
+      const long = "a long line of words ".repeat(40);
+      main.insertAdjacentHTML(
+        "afterbegin",
+        `<button style="width:3000px;flex:none">Too wide</button>
+         <div style="overflow-y:auto"><p style="white-space:nowrap">In a list ${long}</p></div>
+         <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Shortened ${long}</div>
+         <pre style="overflow:auto">Code ${long}</pre>
+         <div style="overflow:hidden;width:0;white-space:nowrap">Folded away ${long}</div>`,
+      );
+    });
+    const found = await cutOff(page);
+    // The shell hides its overflow, so before this neither was ever reported.
+    expect(found.find((item) => item.includes('"Too wide"'))).toBeTruthy();
+    expect(found.find((item) => item.includes('"In a list'))).toBeTruthy();
+    expect(found).toHaveLength(2);
+  } finally {
+    await context.close();
+  }
+});
 
 test.describe("fits any window", () => {
   test.beforeEach(async ({ request }) => {
@@ -59,38 +93,21 @@ test.describe("fits any window", () => {
             );
             const found = await page.evaluate(() => {
               const out: string[] = [];
-              const root = document.documentElement;
-              if (root.scrollWidth > window.innerWidth + 1) {
-                out.push(`page is ${root.scrollWidth}px wide`);
-              }
               // The top bar scrolls sideways below 820px, so the general check
-              // below skips it; its own controls must still be in view.
-              for (const name of ["Open command palette", "Toggle the side panel"]) {
-                const control = document.querySelector<HTMLElement>(
-                  `.topbar [aria-label="${name}"]`,
+              // (support/layout.ts) skips it; its own controls must still be in
+              // view. By how the label starts: the rest may name the project.
+              const bar = Array.from(document.querySelectorAll<HTMLElement>(".topbar button"));
+              for (const name of ["Search", "Toggle the side panel"]) {
+                const control = bar.find((item) =>
+                  (item.getAttribute("aria-label") ?? "").startsWith(name),
                 );
-                if (!control || control.offsetParent === null) continue;
-                const box = control.getBoundingClientRect();
-                if (box.left < -1 || box.right > window.innerWidth + 1) {
-                  out.push(`"${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`);
+                if (!control) {
+                  out.push(`the top bar has no "${name}"`);
+                  continue;
                 }
-              }
-              // A task row's buttons sit inside a scrolling list, which the
-              // general check below skips: on a phone one long title once
-              // pushed every row's Open, Rename and Delete past the edge.
-              for (const control of Array.from(
-                document.querySelectorAll<HTMLElement>(
-                  ".session-entry-open, .session-entry .session-actions button",
-                ),
-              )) {
-                if (control.offsetParent === null) continue;
                 const box = control.getBoundingClientRect();
-                if (box.right > window.innerWidth + 1) {
-                  const name = control.getAttribute("aria-label") || "Open task";
-                  out.push(
-                    `task row "${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`,
-                  );
-                  break;
+                if (box.width === 0 || box.left < -1 || box.right > window.innerWidth + 1) {
+                  out.push(`"${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`);
                 }
               }
               // An icon set in a line of text. Tailwind's preflight makes every
@@ -122,35 +139,9 @@ test.describe("fits any window", () => {
                   out.push(`chat box bottom at ${Math.round(box.bottom)}`);
                 }
               }
-              for (const element of Array.from(
-                document.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea"),
-              )) {
-                if (element.offsetParent === null) continue;
-                if (element.closest("[aria-hidden='true'], .virtual-transcript-row")) continue;
-                const box = element.getBoundingClientRect();
-                if (box.width === 0 || box.height === 0) continue;
-                // Inside a scrolling list it may sit past the edge on purpose.
-                let scroller = element.parentElement;
-                let clipped = false;
-                while (scroller && scroller !== document.body) {
-                  const style = getComputedStyle(scroller);
-                  if (/(auto|scroll|hidden)/.test(style.overflowX + style.overflowY)) {
-                    clipped = true;
-                    break;
-                  }
-                  scroller = scroller.parentElement;
-                }
-                if (clipped) continue;
-                if (box.right > window.innerWidth + 1 || box.left < -1) {
-                  const name =
-                    element.getAttribute("aria-label") ||
-                    element.textContent?.trim().slice(0, 30) ||
-                    element.tagName;
-                  out.push(`"${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`);
-                }
-              }
               return out;
             });
+            found.push(...(await cutOff(page)));
             for (const problem of found)
               failures.push(`${screen} at ${width}x${height}: ${problem}`);
           }

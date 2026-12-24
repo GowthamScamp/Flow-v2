@@ -42,8 +42,8 @@ page, a window, mail or a connected app, Flow also asks before typing any text y
 ## How to stop it
 
 - **Ctrl+Alt+Shift+S** (change it in Settings → Keyboard shortcuts) stops everything Flow is doing, from
-  any window.
-- **Stop** on the "Flow is using…" bar does the same.
+  any window. When another app holds the key you chose, Flow tells you: choose a different one.
+- **Stop** on the "Flow is using…" bar does the same. The bar shows the key only while it works.
 - **Esc**, or ■ on the "Using…" chip, stops the task on screen.
 
 ## What to watch for
@@ -64,17 +64,22 @@ page, a window, mail or a connected app, Flow also asks before typing any text y
 
 - **A Word, Excel or PowerPoint file Flow wrote over:** the version before is kept for 30 days, in the
   `previous-versions` folder of Flow's data folder. The step's result, under Steps, says exactly where.
-- **A project in Code:** Undo on the card under the answer puts the turn's files back.
-- **A task you deleted:** choose Undo in the message that appears, within a few minutes.
+- **A project in Code:** Undo on the card under the answer puts the turn's files back, and **Undo roll back**
+  takes that back again. The question names the files that would be removed.
+- **A task you deleted:** choose Undo in the message that appears, within a minute.
+- **Flow or the computer went down during a task:** open the task again. Your question and what was written until
+  then are there, and **Resume** goes on from there.
 - **Text you typed and did not save** in a file, the canvas or a report is still there after a restart.
 
 There is no Undo for what left your computer: a sent message, a submitted form, a purchase.
 
 ## Your data
 
-Tasks, sessions, settings and memory stay on your computer, in Flow's data folder. Keys and sign-in tokens
-are kept in Windows Credential Manager (on Linux, the system keyring). Flow sends no telemetry. Data
-leaves your computer only to the model, search service or app you configured.
+Tasks, sessions, settings and memory stay on your computer, in Flow's data folder (Settings → Desktop →
+**Open Flow's data folder**). Uninstalling Flow leaves that folder in place. Keys and sign-in tokens are kept
+in Windows Credential Manager (on Linux, the system keyring). Flow sends no telemetry. Data leaves your
+computer only to the model, search service or app you configured. Flow's logs, which "Export diagnostics"
+packs up, hold no transcripts, no search words and no keys.
 
 - **How long tasks are kept:** one you have not used for 90 days is deleted, unless you pinned it. Change
   the limit in Settings → Privacy & retention; a shorter one asks first.

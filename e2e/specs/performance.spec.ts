@@ -162,8 +162,11 @@ test.describe("performance", () => {
     expect(metrics.time_to_first_token_ms as number).toBeLessThan(15_000);
     expect(metrics.open_200_messages_ms as number).toBeLessThan(20_000);
     const scroll = metrics.scroll as { rendered_rows: number } | null;
-    // The transcript is virtualized: far fewer rows mounted than messages.
-    expect(scroll?.rendered_rows ?? 0).toBeLessThan(80);
+    // The transcript is virtualized: far fewer rows mounted than messages. With
+    // no transcript found there is nothing measured, which used to pass as 0 rows.
+    expect(scroll, "the transcript was found and scrolled").not.toBeNull();
+    expect(scroll?.rendered_rows).toBeGreaterThan(0);
+    expect(scroll?.rendered_rows).toBeLessThan(80);
     expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
     await context.close();
   });

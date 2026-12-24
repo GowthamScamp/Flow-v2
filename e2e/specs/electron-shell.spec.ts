@@ -182,6 +182,20 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
     ).flowDesktop.openLegal("../../secrets"),
   );
   expect(refused).toBe(false);
+  // The two folders it can open are named, never given as a path.
+  const folders = await win.evaluate(async () => {
+    const { openFolder } = (
+      window as unknown as { flowDesktop: { openFolder: (which: string) => Promise<boolean> } }
+    ).flowDesktop;
+    return [await openFolder("skills"), await openFolder("data"), await openFolder("C:/Windows")];
+  });
+  expect(folders).toEqual([true, true, false]);
+  const opened = await app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+  expect(opened.slice(1)).toEqual([
+    path.join(userData, "data", "skills"),
+    path.join(userData, "data"),
+  ]);
+  expect(existsSync(opened[1])).toBe(true);
   await win.keyboard.press("Escape");
 
   // A new provider must pass a connection test before it can run a turn.
@@ -213,6 +227,50 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await expect(win.locator(".markdown-message").first()).toBeVisible();
   await shot("03-chat");
 
+  // A saved file offers to show itself. The path stays with the shell; the
+  // question where to save is answered here, as no test can click that window.
+  const saved = path.join(userData, "saved.md");
+  await app.evaluate(({ session, shell }, target) => {
+    const shown: string[] = [];
+    (globalThis as unknown as { shown: string[] }).shown = shown;
+    shell.showItemInFolder = (file: string) => void shown.push(file);
+    session.defaultSession.once(
+      "will-download",
+      (_event: unknown, item: { setSavePath: (file: string) => void }) => item.setSavePath(target),
+    );
+  }, saved);
+  await win.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob(["# Saved"]));
+    link.download = "saved.md";
+    link.click();
+  });
+  await win.getByRole("button", { name: "Show in folder" }).click();
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as { shown: string[] }).shown))
+    .toEqual([saved]);
+
+  // The stop key chosen in Settings is the one held while something runs.
+  const chosen = "Control+Alt+Shift+Y";
+  const applied = await win.evaluate((stop_key) => {
+    const { applyDesktopSettings } = (
+      window as unknown as {
+        flowDesktop: { applyDesktopSettings: (value: object) => Promise<Record<string, unknown>> };
+      }
+    ).flowDesktop;
+    return applyDesktopSettings({ restore_window: true, stop_key });
+  }, chosen);
+  expect(applied).toMatchObject({ stop_key: chosen, stop_key_works: true });
+  const held = () =>
+    app.evaluate(
+      ({ globalShortcut }, key) => [
+        globalShortcut.isRegistered(key),
+        globalShortcut.isRegistered("Control+Alt+Shift+S"),
+      ],
+      chosen,
+    );
+  expect(await held()).toEqual([false, false]);
+
   // Closing the window ends what is running, so it asks first; "Keep working"
   // leaves both the window and the run alone.
   await app.evaluate(({ dialog }) => {
@@ -229,6 +287,7 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await expect(win.locator(".conversation-scroll")).toContainText("word5", { timeout: 30_000 });
   const shell = await app.browserWindow(win);
   // The shell hears that a run is going from the backend's activity stream.
+  await expect.poll(held).toEqual([true, false]);
   await win.waitForTimeout(2_000);
   await shell.evaluate((window) => window.close());
   await expect
@@ -237,6 +296,7 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await expect(win.locator(".composer-stop")).toBeVisible();
   await win.locator(".composer-stop").click();
   await expect(win.locator(".composer-stop")).toHaveCount(0, { timeout: 30_000 });
+  await expect.poll(held).toEqual([false, false]);
 
   await win.evaluate(() => {
     window.history.pushState(null, "", "/?settings=diagnostics");

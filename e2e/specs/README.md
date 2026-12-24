@@ -9,6 +9,7 @@ them in Chromium; the `electron` project runs `electron-shell.spec.ts` in the de
 | `acceptance.spec.ts`            | The acceptance scenarios that need no live model                                       |
 | `electron-shell.spec.ts`        | The desktop shell end to end: boot, onboarding, a task, closing, diagnostics, shutdown |
 | `everyday-use.spec.ts`          | A long history, a removed model, several tasks at once, and work that must not be lost |
+| `reopening.spec.ts`             | Reopening a session with a failed step, and a task cut off in the middle of an answer  |
 | `steering.spec.ts`              | Steering a run while it works, and the queue of follow-up messages                     |
 | `accessibility.spec.ts`         | Automated accessibility checks (axe)                                                   |
 | `console-clean.spec.ts`         | No console errors or warnings on the main flows                                        |
