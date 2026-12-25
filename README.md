@@ -898,8 +898,8 @@ credential store.
 - loopback-only backend;
 - per-launch REST/WebSocket authentication;
 - strict request schemas and body limits (8 MiB per request; more only for
-  library uploads, from the 20 MB document cap, for attachments and task import,
-  64 MiB, and for a canvas);
+  library uploads, from the 20 MB document cap, and for attachments and task
+  import, 64 MiB; less for a canvas, 5 MiB);
 - protected WebSocket origins;
 - Electron navigation/permission denial;
 - supervised approval posture;

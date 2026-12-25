@@ -11,11 +11,11 @@ Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
 ADR-062 to ADR-080 and the [threat model](docs/v3/THREAT_MODEL.md).
 
-### Final check before the beta (2026-12-24)
+### Final check before the beta (2026-12-24 and 25)
 
-Eight reviewers looked for what the tests and the earlier reviews miss, and what they found was fixed. The builds of
-3.0.0-beta.1 made before this have the faults below; use the newest. The most serious have a row in
-[AUDIT.md](AUDIT.md) (B-263 onward).
+Eight reviewers looked for what the tests and the earlier reviews miss, and eight more then looked for faults in the
+fixes. What both rounds found was fixed. The builds of 3.0.0-beta.1 made before this have the faults below; use the
+newest. The most serious have a row in [AUDIT.md](AUDIT.md) (B-263 onward).
 
 **Your work is safer**
 
@@ -23,11 +23,15 @@ Eight reviewers looked for what the tests and the earlier reviews miss, and what
   "Restoring the history…". Nothing was lost.
 - **When Flow closes in the middle of a run,** the task gets back its question and everything written until then, and
   Resume knows what it is about. Closing Flow right after an answer no longer loses that answer.
-- **"Roll back turn" never deletes a file its snapshot had left out,** such as an `.env` that was ignored. The question
-  names the files it will remove, and a rollback can be undone.
+- **"Roll back turn" changes only what it can give back.** A file its snapshot had left out, such as an ignored `.env`,
+  one that has grown too large to keep, or one another program holds open stays as it is, and Flow names it. The
+  question names the files it will remove. A rollback can be undone, one step at a time after several.
 - **A download in Flow's browser never replaces a file** of the same name; it is saved as `Budget (1).xlsx`.
 - A message Flow could not take goes back into the box with its files, and an edit that was refused brings the later
-  messages back. A message with a file attached and not sent yet is no longer deleted at the next start.
+  messages back. One sent just as the connection dropped is either answered or back in the box, never lost and never
+  sent twice. A message with a file attached and not sent yet is no longer deleted at the next start.
+- With the keyboard, deleting or removing something moves to the next row and not to its Delete button, and a key held
+  down deletes one. Removing a file from a project asks first.
 - Undo after deleting a task stays for a minute. A deleted task is no longer quoted from memory.
 - Edit and Rewind act on your own message after automatic checks failed in Code.
 
@@ -38,10 +42,13 @@ Eight reviewers looked for what the tests and the earlier reviews miss, and what
 - Approval cards show all of what will be typed or sent, or say how much is not shown.
 - Commands that would print a file with secrets without naming it (`cat .env*`, a search through the whole folder) ask
   first, and so do redirects into protected files. To decide, Flow looks in such a file, on this computer only, for the
-  words the search is for.
-- A Work task remembers that it has read outside content when you come back to it, and "Allow for this task" holds
-  while Flow is open.
-- Logs and "Export diagnostics" no longer hold search words or the addresses Flow asks for.
+  words the search is for. A command that reaches out of the project after a `cd` that fails asks too.
+- Stop ends everything a command started, also on a busy computer. Before, a server it had just started could go on.
+- What Flow starts (git hooks, MCP servers, the Shell panel) no longer sees where Flow keeps its own data.
+- A Work task remembers that it has read outside content when you come back to it, and "Allow for this task" for an app
+  or a folder holds while Flow is open.
+- Flow no longer writes search words, request addresses or the sites research visits to its logs, and "Export
+  diagnostics" leaves out what earlier versions wrote.
 - A web page can no longer make Flow contact a network share.
 - The stop key you choose in Settings is the one that works, and Flow says so when another app holds it.
 
@@ -49,8 +56,11 @@ Eight reviewers looked for what the tests and the earlier reviews miss, and what
 
 - Models that think work through OpenRouter: long thinking no longer ends the answer or fills the context. "Check the
   model" works for OpenAI's models.
-- Research writes its answer on models that think first, opens when its worker model has no key, and stops at once.
-  Citations after a full stop count, and a report is named after its question.
+- Long tasks with Claude through OpenRouter go on after many screenshots and long thinking. The summary of older
+  messages also works on models that think first, and a refused request is booked at its real cost.
+- Research writes its answer on models that think first, and does not switch thinking on where it is off. It opens when
+  its worker model has no key, and stops at once. A direction you type while it runs is kept for Resume. Citations after
+  a full stop count, and a report is named after its question.
 - A model that does not fit in memory, a refusal and a spending limit are each named as that, with what to do.
 - An Ollama that Flow started ends with Flow on Windows, even after a crash. Yours is never touched.
 
@@ -59,24 +69,28 @@ Eight reviewers looked for what the tests and the earlier reviews miss, and what
 - Signing in to Outlook and Teams uses the address Microsoft accepts, and the setup text says exactly what to register.
   A sign-in can be started again when its page was closed.
 - Text in table cells, tables inside tables and speaker notes is read, and Flow says which parts of a file it did not
-  read. A line that looks like a formula stays text.
-- A local MCP server that does not start says why; one on `http://localhost` can be added. Fixed: newsletters read as
-  "(no text)", Teams chats in the wrong order, meetings an hour off across a clock change, valid calls refused.
+  read, and where a replaced word is still left. A line that looks like a formula stays text.
+- Checking a local MCP server that does not start says why; one on `http://localhost` can be added. Fixed: newsletters
+  read as "(no text)", Teams chats in the wrong order, meetings an hour off across a clock change, valid calls refused.
+- When an MCP server refuses one call, other tasks keep their connection to it, and no call is sent twice. One that takes
+  up to 90 seconds to start works in tasks as it does in Settings.
 
 **New**
 
-- Export a task or session as Word, PDF or HTML, beside Markdown and JSON.
+- Export a task or session as Word, PDF or HTML, beside Markdown and JSON. File names keep letters of every script.
 - Outputs lists the documents Work made or changed, with Copy path.
 - "Show in folder" after an export or download, "Open Flow's data folder", and a list of the installed skills with the
   reason for each one that could not be read.
-- Continue on a stopped turn, and a line above the message box when the chosen model can't use tools.
+- Continue on a turn you have just stopped, and a line above the message box when the chosen model can't use tools.
 - Text size in percent, and All tasks says after how many days unused tasks are deleted.
 
 **Also**
 
 - Flow opens at once with a long history or audit log, when a project's drive is locked, and when another program has
-  set `LOG_LEVEL` or `QDRANT_URL`. The window comes back in the right place with several monitors or high scaling, and
-  "Disabled" in Task Manager stays disabled.
+  set `LOG_LEVEL` or `QDRANT_URL`. A project that cannot be opened says why. The window comes back in the right place
+  with several monitors or high scaling, and "Disabled" in Task Manager stays disabled.
+- The side panel opens by itself only for something this turn made. Large text no longer cuts off the sidebar or the
+  fields in Settings, and a PDF with damaged characters can be attached.
 - Keyboard focus keeps its place after deleting, renaming or moving a task. Windows contrast themes show focus and
   selection. Arabic, Hebrew and other right-to-left text reads from the right.
 - Code map: an open area stays the same when a file is saved, `import logging` is Python's own, and open panels follow

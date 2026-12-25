@@ -65,7 +65,8 @@ page, a window, mail or a connected app, Flow also asks before typing any text y
 - **A Word, Excel or PowerPoint file Flow wrote over:** the version before is kept for 30 days, in the
   `previous-versions` folder of Flow's data folder. The step's result, under Steps, says exactly where.
 - **A project in Code:** Undo on the card under the answer puts the turn's files back, and **Undo roll back**
-  takes that back again. The question names the files that would be removed.
+  takes that back again. The question names the files that would be removed. A file Flow could not give back later,
+  because it is too large or another program has it open, stays as it is, and Flow names it.
 - **A task you deleted:** choose Undo in the message that appears, within a minute.
 - **Flow or the computer went down during a task:** open the task again. Your question and what was written until
   then are there, and **Resume** goes on from there.
@@ -78,8 +79,9 @@ There is no Undo for what left your computer: a sent message, a submitted form, 
 Tasks, sessions, settings and memory stay on your computer, in Flow's data folder (Settings → Desktop →
 **Open Flow's data folder**). Uninstalling Flow leaves that folder in place. Keys and sign-in tokens are kept
 in Windows Credential Manager (on Linux, the system keyring). Flow sends no telemetry. Data leaves your
-computer only to the model, search service or app you configured. Flow's logs, which "Export diagnostics"
-packs up, hold no transcripts, no search words and no keys.
+computer only to the model, search service or app you configured. Flow writes no transcripts, search words or
+keys to its logs. Log files of earlier versions can still hold search words, and sites that research visited,
+until newer ones replace them; "Export diagnostics", which packs the logs up, leaves those lines out.
 
 - **How long tasks are kept:** one you have not used for 90 days is deleted, unless you pinned it. Change
   the limit in Settings → Privacy & retention; a shorter one asks first.

@@ -112,7 +112,9 @@ Ollama and OpenRouter.
   (`openai_compatible_client.py`). Streamed `reasoning_details` fragments of one
   thought are joined into one entry, its signature kept, before they go back in
   the next tool round (`reasoning.py`); limits and token counts look at their
-  text, not at the JSON around it;
+  text, not at the JSON around it. Claude's thinking is tied to everything before
+  it: a request refused after Flow shortened the conversation is sent once more
+  without it, and from 80% of the window only the newest round's is kept;
 - Ollama NDJSON adapter and model management, with `prefill()` to read a
   conversation into the model's cache ahead of the next message;
 - provider registry with exactly two active registrations;
@@ -249,7 +251,8 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
   module summaries, and bounded projections for the map. Communities (the map's
   areas) are found in sorted order, so a saved file does not renumber them.
 - An import of a Python standard module stays external, even where the project has
-  a file of that name further in (`app/utils/logging.py`).
+  a file of that name further in (`app/utils/logging.py`). A name the library does
+  not have (`email.sender`) is the project's.
 - `runtime.py` owns one index per workspace, a debounced file watcher, and the
   `graph_progress` / `graph_status` / `graph_updated` events. Entries are
   bound to the event loop that created them.
@@ -588,8 +591,10 @@ address; OpenRouter's is fixed. The vLLM runtime fields went with vLLM
 5. Provider and Qdrant URLs reject credential-bearing/unsafe targets.
 6. Every subprocess the backend starts (commands, git, ripgrep, the terminal,
    `ollama serve`) gets a credential-scrubbed environment: secret-shaped names
-   (keys, tokens, passwords, the launch token) and credentialed proxy URLs are
-   removed (`sandbox/process.py`, `scrubbed_environment`).
+   (keys, tokens, passwords, the launch token), credentialed proxy URLs and what
+   the desktop app sets for Flow alone (`DATA_DIR`, `FRONTEND_DIR`, its log's
+   place, `FLOW_INSTALLED`) are removed (`sandbox/process.py`,
+   `scrubbed_environment`).
 7. Every command passes one execution policy.
 8. Workspace writes are bounded, atomic, and hash-checked.
 9. `ollama serve` is started with an argument list, never a shell, and only for

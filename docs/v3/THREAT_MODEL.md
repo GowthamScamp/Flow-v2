@@ -137,8 +137,11 @@ model provider.
 - The renderer may use one permission, writing to the clipboard from its own page. Every other is refused.
 - What the renderer can ask the shell to open is named, never a path: the two legal files, Flow's data and
   skills folders, and a file just saved, by a random id that is forgotten after an hour.
-- The logs name no search words: neither those of a request Flow sends out nor those the window sends to Flow's
-  own server. "Export diagnostics" also leaves out such lines from earlier versions.
+- Flow writes no search words to its logs: neither those of a request it sends out nor those the window sends to
+  Flow's own server. Log files of earlier versions keep such lines until they rotate; "Export diagnostics"
+  leaves them out.
+- What the desktop app sets for its own backend (the launch token, the data folder's place, the installed mark) is
+  not passed on to commands, git and its hooks, MCP servers, Ollama, Flow's browser or the Shell panel.
 - Text typed in an editor and not saved is kept in the app's own storage, never for a file that looks like it
   holds secrets (ADR-077).
 - The renderer runs under a content security policy; the overlay and splash pages run no script. Electron

@@ -138,7 +138,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
   - **Outputs:** the documents the task made or changed (name, folder and **Copy path**, the newest first, from its own finished steps), the canvas, the research report and its sources. With more than one, a small second row of tabs picks between them. Empty: "Nothing made yet".
   - **In use:** the folder, then **Model and tools** (the capability chips and search adapters, shown once a model is connected), then the Library. The capability strip above the conversation is gone.
 - **Opening and closing:**
-  - It opens once, by itself, the first time a task produces a plan or an output. It never opens again by itself in that task, and never on a compact window.
+  - It opens once, by itself, the first time a run makes a plan or an output. What a task already had when it was opened does not count. It never opens again by itself in that task, and never on a compact window.
   - Its width is remembered per mode, so Code's wider tab row does not inherit Work's width.
   - **Ctrl+.** toggles it ("Toggle the side panel", configurable in Settings → Shortcuts), as in §10. It was Ctrl+Shift+I, which browsers use for their developer tools.
 - **Width:** 34% of the window in Work and 40% in Code by default; resizable.
@@ -200,8 +200,9 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - **Commands and mentions.** `/` at the start lists the commands (Code's and the folder's own; research has two); `@` lists files and symbols in Code. Both filter as you type and share one set of keys: ↑ ↓ to move, Tab or Enter to complete, Esc to close. Enter on a command typed in full sends it. `/clear` and `/compact` are Flow's, never text for the agent.
 - **What the server does not take comes back.** A message refused because another session works in the folder returns to its task's box with its files, and an edit returns as the edit it was; the conversation is as it was before.
 - **Steering research** takes up to 1,000 characters. One that comes after writing has begun runs next, from the queue.
-- **A model known to have no tools:** one line above the box says so, with **Choose another model**.
-- **What is typed is kept.** Drafts, attached files and an upload under way belong to their task. Cancelling an edit of an earlier message brings the draft back. A message over 65,536 characters stays in the box with the reason. Text copied from Word or Excel pastes as text.
+- **A message sent as the connection drops** stays on screen. Once connected again, Flow asks the server whether a run has it, and returns it to the box if none does. It is never sent again by itself.
+- **A model known to have no tools:** one line above the box says so of the model the task runs, with **Use** and the name of the model chosen in Settings or, when that one has none either, **Choose another model**.
+- **What is typed is kept.** Drafts, attached files and an upload under way belong to their task. Cancelling an edit of an earlier message brings the draft back. A message over 64 KB of text stays in the box with its size and the limit; a letter outside English may count two or three times. Text copied from Word or Excel pastes as text.
 
 ### 4.3 The conversation during a task
 
@@ -265,7 +266,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - Under the answer, a report card opens the report in Outputs and downloads it.
 - Citations are numbered links; resting on one shows the passage behind that sentence.
 
-**After a turn that changed files (Code):** a card with the number of files, the lines added and removed, how the project's checks went, the list of files, and **Undo**. The question names the files that will be removed (the first five, then how many more), and Undo names any file it had to leave. After it, **Undo roll back** puts the turn's changes back.
+**After a turn that changed files (Code):** a card with the number of files, the lines added and removed, how the project's checks went, the list of files, and **Undo**. The question names the files that will be removed (the first five, then how many more), and Undo names any file it had to leave, with the reason. After it, **Undo roll back** puts the turn's changes back. After several, it takes back one at a time and says when there is more to undo.
 
 **(later) Completion card for Work** (after a multi-step task):
 ```
@@ -529,7 +530,7 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 - **Contrast:** 4.5:1 for text and 3:1 for icons and borders, in every theme.
 - **Reduced motion:** no animated progress, only text. The code map's camera follows it too, whether it is set in Windows or in Flow.
 - **A Windows contrast theme** keeps an outline on focus and on the selected, current or pressed item.
-- **After a row is deleted or an edit is closed,** focus goes to the next row's same button, or to the button that opened it.
+- **After a row is deleted, removed or moved out with the keyboard,** focus goes to the next row itself, or the row before, or the list when none is left. It never lands on a button that deletes, and a key held down deletes once. When an edit is closed, focus goes back to the button that opened it. After a mouse click, focus is left alone.
 - **Message text takes its direction from its own words,** so Arabic and Hebrew read right to left.
 - **Screen readers** hear where a task runs: "Runs on this device".
 - **The responsive grid** is tested at 6 widths × 3 heights (as today). The rail becomes an overlay under 1100 px, and the sidebar collapses under 800 px.
