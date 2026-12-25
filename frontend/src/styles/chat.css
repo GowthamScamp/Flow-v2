@@ -2193,12 +2193,16 @@
   padding: var(--flow-space-1) 0;
 }
 
+.mermaid-figure {
+  padding: var(--flow-space-3);
+  background: var(--code-ink);
+}
+
 .mermaid-diagram {
   display: block;
   max-width: 100%;
+  height: auto;
   margin: 0 auto;
-  padding: var(--flow-space-3);
-  background: var(--code-ink);
 }
 
 .mermaid-loading,

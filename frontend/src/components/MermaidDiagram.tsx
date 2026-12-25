@@ -1,5 +1,11 @@
 import { useEffect, useId, useState } from "react";
 
+/** The width Mermaid drew it at. Its SVG only says "100%" and the shape. */
+function drawnWidth(svg: string): number | null {
+  const box = /^<svg[^>]*\sviewBox="[-\d.]+[ ,]+[-\d.]+[ ,]+([\d.]+)[ ,]+[\d.]+"/.exec(svg);
+  return box ? Math.ceil(Number(box[1])) : null;
+}
+
 /**
  * A Mermaid diagram from model output, shown as an image.
  *
@@ -10,7 +16,7 @@ import { useEffect, useId, useState } from "react";
  */
 export default function MermaidDiagram({ code }: { code: string }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const [url, setUrl] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState<{ url: string; width: number | null } | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -43,7 +49,11 @@ export default function MermaidDiagram({ code }: { code: string }) {
         suppressErrorRendering: true,
       });
       const { svg } = await mermaid.render(`mermaid-${id}`, code);
-      if (active) setUrl(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+      if (!active) return;
+      setDrawn({
+        url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        width: drawnWidth(svg),
+      });
     })().catch(() => {
       if (active) setFailed(true);
     });
@@ -62,6 +72,17 @@ export default function MermaidDiagram({ code }: { code: string }) {
       </>
     );
   }
-  if (!url) return <p className="mermaid-loading">Drawing diagram…</p>;
-  return <img className="mermaid-diagram" src={url} alt="Diagram" />;
+  if (!drawn) return <p className="mermaid-loading">Drawing diagram…</p>;
+  return (
+    <div className="mermaid-figure">
+      <img
+        className="mermaid-diagram"
+        src={drawn.url}
+        alt="Diagram"
+        // At its own size: without one, two boxes were stretched over the whole
+        // answer, and a chart from top to bottom was several screens tall.
+        style={drawn.width === null ? undefined : { width: drawn.width }}
+      />
+    </div>
+  );
 }

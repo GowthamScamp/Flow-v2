@@ -79,9 +79,11 @@ There is no Undo for what left your computer: a sent message, a submitted form, 
 Tasks, sessions, settings and memory stay on your computer, in Flow's data folder (Settings → Desktop →
 **Open Flow's data folder**). Uninstalling Flow leaves that folder in place. Keys and sign-in tokens are kept
 in Windows Credential Manager (on Linux, the system keyring). Flow sends no telemetry. Data leaves your
-computer only to the model, search service or app you configured. Flow writes no transcripts, search words or
-keys to its logs. Log files of earlier versions can still hold search words, and sites that research visited,
-until newer ones replace them; "Export diagnostics", which packs the logs up, leaves those lines out.
+computer only to the model, search service or app you configured. Flow's program logs hold no transcripts, search
+words or keys. Log files of earlier versions can still hold search words, and sites that research visited,
+until newer ones replace them; "Export diagnostics", which packs the logs up, leaves those lines out. The audit
+log is a record of its own (Settings → Audit log): what you asked and what Flow did, kept for 30 days on this
+computer and never part of the diagnostics. Settings → Privacy & retention shortens it or turns it off.
 
 - **How long tasks are kept:** one you have not used for 90 days is deleted, unless you pinned it. Change
   the limit in Settings → Privacy & retention; a shorter one asks first.

@@ -150,6 +150,17 @@ describe("MarkdownMessage", () => {
     vi.doUnmock("mermaid");
   });
 
+  it("shows a diagram at the size it was drawn", async () => {
+    const svg =
+      '<svg id="m" width="100%" xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 141.5 174" style="max-width: 141.5px;"></svg>';
+    vi.doMock("mermaid", () => ({
+      default: { initialize: vi.fn(), render: vi.fn(async () => ({ svg })) },
+    }));
+    render(<MarkdownMessage text={"```mermaid\ngraph TD; A-->B\n```"} />);
+    expect(await screen.findByRole("img", { name: "Diagram" })).toHaveStyle({ width: "142px" });
+    vi.doUnmock("mermaid");
+  });
+
   it("renders unsupported fenced languages as safe plain text", () => {
     useTheme.setState({ theme: "dark" });
     const { container } = render(

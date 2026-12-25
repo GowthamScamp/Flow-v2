@@ -563,6 +563,18 @@ test.describe("an answer that is more than text", () => {
       await expect
         .poll(() => drawn.evaluateAll((all) => all.filter((img) => img.clientHeight > 40).length))
         .toBe(diagrams.length);
+      // Each at the size it was drawn: two boxes used to fill the whole answer.
+      const sizes = await drawn.evaluateAll((all) =>
+        all.map((img) => [img.clientWidth, img.clientHeight]),
+      );
+      const [boxes] = sizes;
+      expect(boxes[0]).toBeGreaterThan(120);
+      expect(boxes[0]).toBeLessThan(320);
+      expect(boxes[1]).toBeLessThan(320);
+      const wide = await answer.evaluate((element) => element.clientWidth);
+      expect(sizes.filter(([width]) => width > wide)).toEqual([]);
+      if (process.env.LAYOUT_SHOTS)
+        await answer.screenshot({ path: path.join(process.env.LAYOUT_SHOTS, "diagrams.png") });
       await expect(answer.locator(".katex-display .mfrac")).toHaveCount(1);
       await expect(answer.locator("p .katex .mfrac")).toHaveCount(1);
       await expect(answer.getByText(/could not be drawn/)).toHaveCount(0);
