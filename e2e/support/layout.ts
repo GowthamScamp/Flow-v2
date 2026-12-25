@@ -11,6 +11,7 @@ const SIDEWAYS = [
   ".katex-display",
   ".mermaid-diagram",
   ".cm-scroller",
+  ".diff-unified",
   ".diff-split",
   ".diff-pair code",
   ".checkpoint-diff",
