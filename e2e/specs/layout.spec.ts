@@ -144,6 +144,62 @@ test("the sidebar keeps one column: every row starts where the row icons do", as
   }
 });
 
+test("a task's row gives its title the room, and its buttons come when it is pointed at or focused", async ({
+  browser,
+  request,
+}) => {
+  const app = await openApp(browser, { width: 1280, height: 900 }, "dark");
+  try {
+    const { page } = app;
+    await withRows(page, request);
+    const { sessions } = await api<{ sessions: { id: string }[] }>(
+      request,
+      "GET",
+      "/sessions?in_project=false",
+    );
+    const title = "Compare the three quarterly budget drafts";
+    await api(request, "PATCH", `/sessions/${sessions[0].id}`, { title });
+    await page.goto("/work/new");
+    const row = page.locator(`.app-sidebar .session-row[data-row="${sessions[0].id}"]`);
+    const name = row.locator(".session-open strong > span");
+    const mark = row.locator(".session-row-more");
+    const buttons = row.locator(".session-actions");
+    const width = async () => (await box(name)).width;
+    await expect(name).toHaveText(title);
+    await page.mouse.move(900, 700);
+
+    // At rest: the mark, no buttons, and the title in the room they took.
+    await expect(mark).toBeVisible();
+    await expect(buttons).toHaveCSS("opacity", "0");
+    const atRest = await width();
+
+    // Pointed at: the four buttons in the mark's place, and they work.
+    await row.hover();
+    await expect(mark).toBeHidden();
+    await expect(buttons).toHaveCSS("opacity", "1");
+    await expect(buttons.getByRole("button")).toHaveCount(4);
+    expect(atRest - (await width()), "room the title gained").toBeGreaterThan(50);
+
+    // A menu one of them opened keeps them, with the pointer elsewhere.
+    await row.getByRole("button", { name: `Move ${title} to a project` }).click();
+    const menu = page.locator(".move-project-menu");
+    await expect(menu).toBeVisible();
+    await page.mouse.move(900, 700);
+    await expect(buttons).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+
+    // With the keyboard, from the row on.
+    await row.locator(".session-open").focus();
+    await expect(buttons).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Tab");
+    await expect(row.getByRole("button", { name: `Pin ${title}` })).toBeFocused();
+    expect(app.problems).toEqual([]);
+  } finally {
+    await app.context.close();
+  }
+});
+
 test("the answer column has the chat box's edges and sits centred, at every window size", async ({
   browser,
 }) => {

@@ -1014,14 +1014,48 @@
   white-space: nowrap;
 }
 
-/* Always visible. These were `opacity: 0` until hover, then 0.45 at rest, and
-   neither one was findable: a faint icon at 45% on a dark surface is a smudge,
-   so renaming or deleting a conversation looked like something the product
-   simply did not offer. Discoverability here is worth more than the extra
-   quiet, and the icons are already the least prominent thing in the row. */
+/* A row always shows that there is something to do with it. These were
+   `opacity: 0` until hover, then 0.45 at rest, and neither one was findable, so
+   renaming or deleting a conversation looked like something the product did not
+   offer. Then all four were drawn on every row, which cut each title short and
+   was the busiest thing in the column (the owner's review, 2026-12-25). At rest
+   one mark now stands for them, painted as clearly as any row icon, and they
+   take its place when the row is pointed at, tapped or focused, or while the
+   menu one of them opened is showing. A screen reader always has all four.
+   Without a pointer that can hover, they are drawn and the mark is not. */
 .session-actions {
   display: flex;
   padding-right: var(--flow-space-1);
+}
+
+/* The last one ends on the column's edge, as the mark does. */
+.session-row > .session-actions {
+  padding-right: calc(var(--sidebar-pad, var(--flow-space-3)) - (var(--row-2xs) - 11px) / 2);
+}
+
+.session-row-more {
+  display: none;
+  width: var(--row-2xs);
+  height: var(--row-2xs);
+  flex: 0 0 auto;
+  place-items: center;
+  /* The dots end where the counts and the + above them do. */
+  margin-right: calc(var(--sidebar-pad, var(--flow-space-3)) - (var(--row-2xs) - 14px) / 2);
+  color: var(--text-faint);
+}
+
+@media (hover: hover) {
+  .session-row:not(:hover, :focus-within, :has([data-state="open"])) .session-actions {
+    position: absolute;
+    right: 0;
+    /* A tap must not land on a button that is not drawn yet. */
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .session-row:not(:hover, :focus-within, :has([data-state="open"])) .session-row-more {
+    display: grid;
+  }
 }
 
 .session-row:hover .session-actions button,

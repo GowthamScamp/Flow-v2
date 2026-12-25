@@ -39,7 +39,8 @@ function blocksFor(source: string, selector: string): string[] {
 }
 
 const SURFACES: { sheet: string; selector: string; label: string }[] = [
-  { sheet: "shell.css", selector: ".session-actions", label: "conversation sidebar" },
+  // Its four buttons rest behind one mark, which is what has to be painted.
+  { sheet: "shell.css", selector: ".session-row-more", label: "conversation sidebar" },
   { sheet: "artifacts.css", selector: ".tree-actions", label: "file explorer" },
   { sheet: "chat.css", selector: ".message-actions", label: "transcript message" },
 ];
@@ -62,6 +63,34 @@ describe("row action affordances", () => {
       }
     });
   }
+
+  it("hides a sidebar row's buttons only while the mark that stands for them shows", () => {
+    // The same condition on both, so there is never a row with neither; and
+    // only where a pointer can hover, or a touch screen could not reach them.
+    const source = sheet("shell.css");
+    const hover = /@media \(hover: hover\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/.exec(source)?.[1] ?? "";
+    const resting = (part: string) =>
+      rulesFor(hover).find(
+        (rule) =>
+          rule.selector.startsWith(".session-row:not(") && rule.selector.endsWith(` ${part}`),
+      );
+    const buttons = resting(".session-actions");
+    const mark = resting(".session-row-more");
+    expect(buttons?.body).toMatch(/opacity\s*:\s*0/);
+    expect(buttons?.body).toMatch(/pointer-events\s*:\s*none/);
+    expect(mark?.body).toMatch(/display\s*:\s*grid/);
+    expect(mark?.selector.replace(".session-row-more", "")).toBe(
+      buttons?.selector.replace(".session-actions", ""),
+    );
+    // Focus brings them back for the keyboard, and an open menu keeps them.
+    expect(buttons?.selector).toContain(":focus-within");
+    expect(buttons?.selector).toContain('[data-state="open"]');
+    // Nowhere else are they hidden: `display: none` would take them from
+    // the keyboard and from screen readers too.
+    const outside = blocksFor(source.replace(hover, ""), ".session-actions").join(";");
+    expect(outside).not.toMatch(/opacity|display\s*:\s*none|visibility/);
+    expect(buttons?.body).not.toMatch(/display\s*:\s*none|visibility/);
+  });
 
   it("does not hide the composer behind a fixed height", () => {
     // The empty prompt box rendered as a several-hundred-pixel slab because a

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Check,
+  Ellipsis,
   FlaskConical,
   FolderClosed,
   FolderInput,
@@ -431,6 +432,11 @@ export function SessionList({
                           <Trash2 aria-hidden size={11} />
                         </button>
                       </div>
+                      {/* Stands for the four buttons until the row is pointed
+                          at, tapped or focused (shell.css). Not a control. */}
+                      <span className="session-row-more" aria-hidden>
+                        <Ellipsis size={14} />
+                      </span>
                     </>
                   )}
                 </div>
