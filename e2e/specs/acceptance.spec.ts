@@ -224,7 +224,12 @@ test.describe("acceptance (scripted model)", () => {
     await expect(page.locator(".user-message").first()).toContainText("What do the notes say?");
     await waitForRunToFinish(page);
     await expect(page.locator('[aria-label="Attached files"]').first()).toContainText("notes.txt");
-    expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
+    // Sending replaces the connection the upload had begun to open, and Chromium
+    // notes that it had not been established yet. The message goes over the new one.
+    const replaced = /closed before the connection is established/;
+    expect(
+      problems.filter((problem) => problem.kind !== "http" && !replaced.test(problem.text)),
+    ).toEqual([]);
     await context.close();
   });
 

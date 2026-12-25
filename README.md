@@ -761,22 +761,23 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the review build (2026-12-24, Windows 11 x64)
+### Status of the final build (2026-12-25, Windows 11 x64)
 
-The build at `e4b829a` replaces every earlier 3.0.0-beta.1: it has the new look (ADR-074), the fixes of the
-file-by-file review and of a second review of those fixes (B-223 – B-260), and updated dependencies (B-261, B-262).
-The app is as at `d3c60fa`; the commit after it changes only the script that checks the licence list. Models were
-scripted, and no cloud model, Ollama or search service was used.
+The build at `3812b62` replaces every earlier 3.0.0-beta.1. It has the fixes of the final check before the beta and of
+the second look at them (B-263 – B-289), and of the faults the last look at every screen showed. Builds before it can
+lose work ([CHANGELOG](CHANGELOG.md)); do not publish them. Models were scripted: no cloud model, Ollama or search
+service was used. The commits after it change only documents and one browser test.
 
 | Gate | Result |
 | ---- | ------ |
-| `scripts/verify.py --release --browser` | At `d3c60fa`: every step passed in 15.4 min. Vitest 1,150 passed (129 files); backend `pytest -W error` 3,702 passed, 10 skipped, 0 failed; browser acceptance 6 of 6; development console 47 of 47 |
-| Playwright e2e | 67 of 67 browser tests on the code of `d3c60fa`, in four parts at once: 66 in one run, and the diagram test again after its own check for a formula was corrected. The desktop shell (1) and speed (2) tests passed at `e4b829a`. Screenshots of every screen at four widths in light and dark, with no console problem, are from before the dependency updates and the diagram fix |
-| `audit-node.mjs`, `audit-python.py` | Pass. New in `audit-python.py`'s exceptions: Pillow's CVE-2026-137940, in ImageMath, which nothing Flow ships uses; no fixed release exists yet |
-| Upgrade | Data written by 2.1.3 (`fad35ea`) and by the previous beta (`b4e50fb`) opened at `e4b829a` with nothing lost, and the 2.1.3 data was served through the API |
-| `dist:win` | Release version, notices, 7 production fuses, both artifacts and checksums verified. The first run stopped at the licence list, which the script misread; the packaging steps were then run on the parts already built. Installer (193.6 MB) `a0b89b9f85baf8ee05197bb5b1070be8ff2576e9cb60b1cc2725b34be2440695`, portable (193.4 MB) `c76abdcea334205132551b30e78243f2e1b8f3aa50cf1cda0492c0b906945d60`. Not signed |
-| `smoke:packaged`, `smoke:portable` | PASS, PASS |
-| Use of the packaged app | First run, a scripted chat with a flowchart and a formula, closing, and a second start with the same address and the unsent draft still there: no error in the window |
+| `scripts/verify.py --release --browser` | At `d369a5b`: every step passed in 27.5 min. Vitest 1,439 passed (142 files); backend `pytest -W error` 4,497 passed, 11 skipped, 0 failed; desktop 113 passed; browser acceptance 6 of 6; development console 47 of 47. `3812b62` changes only how a diagram is shown, so the backend was not run again; all 1,440 window tests, lint, types and bundle sizes passed on it |
+| Playwright e2e | At `3812b62`: 95 of 96 (every spec: browser, desktop shell, speed, and every screen at four widths in light and dark). The one that failed had sent its message, but counted a note Chromium writes when a connection is replaced before it is open. It now ignores that note; it then passed 12 times of 12, and its whole file 22 of 22 |
+| Speed, four runs | Start 0.40 – 0.51 s, first token 0.94 – 1.05 s, a task of 200 messages opens in 0.47 – 0.92 s, scrolling p95 17 ms |
+| `audit-node.mjs`, `audit-python.py` | Pass; nothing beyond the reviewed exceptions |
+| Upgrade | Data written by 2.1.3 (`fad35ea`) and by the beta build of 2026-12-24 (`d3c60fa`) opened with nothing lost, and both were served through the API |
+| `dist:win` | Release version, notices, 7 production fuses, both artifacts and checksums verified. Installer (193.8 MB) `b93ddebeb60a0b5bc81b60e006f7a1e86f212d4b854fa00032c83efa3d7c393c`, portable (193.5 MB) `43b5430a3dc589f816d2f8f57dc07a6ebeb04dbb1e476b2e84f6095b0d80c2a5`. Not signed |
+| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable` | 6 of 6; PASS, PASS |
+| Use of the packaged app | 29 of 29 checks over three starts: setup, a flowchart and a formula, an unsent draft kept, a project folder, an approved change rolled back and brought back exactly, all five export formats, the diagnostics export, and a session with a failed step opened after a restart |
 | Not run on this build | `smoke:local-rag:packaged` (it downloads an embedding model), the coding, Work and research evals, computer use with the real driver, a real Outlook or Teams account, a live cloud model, and Linux |
 
 ### Status of the 3.0.0-beta.1 verification (2026-12-13 – 19, Windows 11 x64)
