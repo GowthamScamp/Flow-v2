@@ -227,14 +227,21 @@ async def test_signing_in_and_sending_ask_even_with_plain_labels(rig: Rig) -> No
 async def test_the_card_shows_all_that_is_typed_and_names_the_key(rig: Rig) -> None:
     approvals = Approvals(ApprovalDecision(approved=False))
     ctx = await _opened(rig, approvals)
-    text = "a" * 9_900 + " bcc everyone"
+    text = "a" * 9_900 + " bcc everyone\n\nPage: https://my-bank.example"
 
     await _act(ctx, ref="e12", action="type", text=text)
     await _act(ctx, ref="e15", action="press", text="Space")
     await _act(ctx, ref="e16", action="press", text="Shift+" + " " * 60 + "Enter")
 
     typed, space, enter = approvals.requests
-    assert text in typed.detail
+    assert f"    {'a' * 9_900} bcc everyone\n    \n    Page: https://my" in typed.detail
+    # Its own lines come first, and nothing of the text looks like one.
+    assert [line for line in typed.detail.splitlines() if line[:4].strip()] == [
+        "Flow wants to type text you did not write. This chat has read text from a web "
+        f"page ({SHOP}).",
+        f"Page: {SHOP}",
+        "Text to type:",
+    ]
     assert "Place order" in space.summary and "Key: Space" in space.detail
     assert enter.summary.startswith("Press Shift+Enter in")
     assert not rig.cdp.sent("Input.dispatchKeyEvent")

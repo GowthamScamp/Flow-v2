@@ -22,9 +22,16 @@ from typing import Any, Literal
 from .catalog import CatalogEntry, Permission, decide, pin, qualified_name, split_name
 from .http import Authorize, HttpTransport
 from .inprocess import InProcessConnection, InProcessServer
-from .protocol import CallResult, McpError, McpTool, SessionEnded
+from .protocol import (
+    CallRefused,
+    CallResult,
+    McpClosed,
+    McpError,
+    McpTool,
+    SessionEnded,
+)
 from .session import CALL_TIMEOUT_S, ClientSession, Connection
-from .stdio import StdioTransport
+from .stdio import START_TIMEOUT_S, StdioTransport
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,8 @@ class ServerConfig:
     command: str = ""
     args: tuple[str, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
+    #: The values in ``env`` that no message may show.
+    secrets: tuple[str, ...] = field(default=(), repr=False)
     cwd: str | None = None
     url: str = ""
     enabled: bool = True
@@ -84,6 +93,15 @@ class _Running:
         self.current: dict[str, str] | None = None
 
 
+@dataclass(frozen=True)
+class _Starting:
+    """A server Flow starts, on its way."""
+
+    connection: Connection
+    reached_by: tuple[object, ...]
+    task: asyncio.Task[_Running]
+
+
 class McpManager:
     def __init__(
         self,
@@ -104,6 +122,7 @@ class McpManager:
         self._idle_s = idle_s
         self._clock = clock
         self._running: dict[str, _Running] = {}
+        self._starting: dict[str, _Starting] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._reaper: asyncio.Task[None] | None = None
         self._ending: set[asyncio.Task[None]] = set()
@@ -174,8 +193,8 @@ class McpManager:
             return await self._call(config, entry, arguments, timeout_s)
         except SessionEnded:
             # The server restarted since the last call and did nothing with
-            # this one: once more, on a new session.
-            await self.stop(config.id)
+            # this one: once more, on a new session. The old connection is over
+            # by itself; another call may have a new one running already.
             return await self._call(config, entry, arguments, timeout_s)
 
     async def _call(
@@ -203,6 +222,24 @@ class McpManager:
             return await connection.call_tool(
                 entry.tool.name, arguments, timeout_s=timeout_s
             )
+        except CallRefused as exc:
+            # The next call asks for the tools first: that runs nothing, and
+            # shows whether the server still knows the session.
+            running.current = None
+            if exc.about_session and isinstance(connection, ClientSession):
+                # Asked now. Only when this fails too did the server do nothing
+                # with the call, and it may be sent again (``SessionEnded``).
+                try:
+                    running.current = await _pins(connection)
+                except SessionEnded:
+                    raise
+                except McpError as failed:
+                    logger.info(
+                        "MCP server %s refused a call and did not list its tools: %s",
+                        config.id,
+                        type(failed).__name__,
+                    )
+            raise
         finally:
             running.last_used = self._clock()
 
@@ -237,6 +274,10 @@ class McpManager:
         return decide(entry, sending=config.sending, current_pin=current)
 
     async def stop(self, server_id: str) -> None:
+        starting = self._starting.pop(server_id, None)
+        if starting is not None:
+            starting.connection.kill()
+            starting.task.cancel()
         running = self._running.pop(server_id, None)
         if running is not None:
             with contextlib.suppress(Exception):
@@ -245,6 +286,12 @@ class McpManager:
     def kill_all(self) -> None:
         """The stop key: end every connection now, and clear up after it."""
 
+        for starting in self._starting.values():
+            with contextlib.suppress(Exception):
+                starting.connection.kill()
+            # It closes its connection as it ends.
+            starting.task.cancel()
+        self._starting.clear()
         for running in list(self._running.values()):
             with contextlib.suppress(Exception):
                 running.connection.kill()
@@ -269,8 +316,11 @@ class McpManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._reaper
             self._reaper = None
-        for server_id in list(self._running):
+        tasks = [starting.task for starting in self._starting.values()]
+        for server_id in [*self._starting, *self._running]:
             await self.stop(server_id)
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
         if self._ending:
             await asyncio.wait(set(self._ending), timeout=10)
 
@@ -284,25 +334,58 @@ class McpManager:
                 and running.reached_by == _reached_by(config)
             ):
                 return running
-            if running is not None:
+            starting = self._starting.get(config.id)
+            if starting is None or starting.reached_by != _reached_by(config):
                 await self.stop(config.id)
-            connection = self._open(config)
+                connection = self._open(config)
+                if config.transport != "stdio":
+                    return await self._start(config, connection)
+                starting = _Starting(
+                    connection,
+                    _reached_by(config),
+                    asyncio.create_task(self._start(config, connection)),
+                )
+                self._starting[config.id] = starting
+                starting.task.add_done_callback(
+                    lambda task: self._started(config.id, task)
+                )
+            # A step's own time can be shorter than a first start, which
+            # downloads the server. Ended with the step, it would start from
+            # nothing each time: it goes on, and the next call finds it.
             try:
-                await connection.open()
-            except BaseException:
-                with contextlib.suppress(Exception):
-                    await connection.close()
-                raise
-            running = _Running(connection, config)
-            self._running[config.id] = running
-            self._start_reaper()
-            if isinstance(connection, ClientSession):
-                # The pins as the server describes its tools now, so a changed
-                # description is caught before its first call. When it does not
-                # say, a call asks again and is refused without an answer.
-                with contextlib.suppress(McpError):
-                    running.current = await _pins(connection)
-            return running
+                return await asyncio.shield(starting.task)
+            except asyncio.CancelledError:
+                step = asyncio.current_task()
+                if step is not None and step.cancelling():
+                    raise
+                # Not this step: the start itself, by the stop key or Settings.
+                raise McpClosed(f"{config.name} was stopped.") from None
+
+    def _started(self, server_id: str, task: asyncio.Task[_Running]) -> None:
+        starting = self._starting.get(server_id)
+        if starting is not None and starting.task is task:
+            del self._starting[server_id]
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            # A step that still waited for it says so itself.
+            logger.info("MCP server %s did not start: %s", server_id, exc)
+
+    async def _start(self, config: ServerConfig, connection: Connection) -> _Running:
+        try:
+            await connection.open()
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await connection.close()
+            raise
+        running = _Running(connection, config)
+        self._running[config.id] = running
+        self._start_reaper()
+        if isinstance(connection, ClientSession):
+            # The pins as the server describes its tools now, so a changed
+            # description is caught before its first call. When it does not
+            # say, a call asks again and is refused without an answer.
+            with contextlib.suppress(McpError):
+                running.current = await _pins(connection)
+        return running
 
     def _open(self, config: ServerConfig) -> Connection:
         if config.transport == "builtin":
@@ -320,8 +403,10 @@ class McpManager:
                     env=config.env,
                     cwd=config.cwd,
                     name=config.name,
+                    secrets=config.secrets,
                 ),
                 name=config.name,
+                start_timeout_s=START_TIMEOUT_S,
             )
         authorize = self._authorize(config) if self._authorize is not None else None
         return ClientSession(

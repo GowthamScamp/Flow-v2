@@ -5,13 +5,16 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app.agent.events import ChatMessage
 from app.audit import AuditLog
+from app.memory import db
 from app.memory.db import SessionStore
 
 
@@ -272,37 +275,130 @@ async def test_closing_flow_does_not_wait_for_the_clean_up(launch, monkeypatch):
     assert launch._last_retention_maintenance is None
 
 
-@pytest.mark.asyncio
-async def test_a_long_history_goes_in_batches_that_let_others_write(
-    launch, monkeypatch
-):
-    store = launch._store()
-    old = [await store.create_session("chat", f"old {index}") for index in range(250)]
-    recent = await store.create_session("chat", "recent")
+def _old_tasks(store: SessionStore, count: int, events: int) -> list[str]:
+    """Tasks past any limit, each with one finished run and its event log."""
+
+    tasks = [f"old-{index:03d}" for index in range(count)]
+    frame = json.dumps({"type": "message_delta", "payload": {"delta": "words " * 30}})
     with closing(sqlite3.connect(store._path)) as connection, connection:
-        connection.execute("UPDATE sessions SET updated_at=10 WHERE id != ?", (recent,))
-    batches: list[int] = []
+        connection.execute("PRAGMA synchronous = OFF")
+        for at, task in enumerate(tasks, start=10):
+            connection.execute(
+                "INSERT INTO sessions (id, mode, title, created_at, updated_at) "
+                "VALUES (?, 'chat', ?, ?, ?)",
+                (task, task, at, at),
+            )
+            connection.execute(
+                "INSERT INTO runs (id, session_id, turn_id, status, started_at, "
+                "completed_at) VALUES (?, ?, 'turn', 'completed', ?, ?)",
+                (f"run-{task}", task, at, at),
+            )
+            connection.executemany(
+                "INSERT INTO run_events VALUES (?, ?, 'message_delta', ?, ?)",
+                ((f"run-{task}", number, frame, at) for number in range(events)),
+            )
+    return tasks
+
+
+@pytest.mark.asyncio
+async def test_a_write_beside_the_clean_up_hardly_waits(launch):
+    """All of them in one transaction held the database for seconds; a write waits
+    five and is then refused, and the answer of a run was lost that way."""
+
+    store = launch._store()
+    _old_tasks(store, 100, 3_000)
+    working = await store.create_session("chat", "at work")
+    waits: list[float] = []
+    cleaning = True
+
+    async def write() -> None:
+        while cleaning:
+            asked = time.monotonic()
+            await store.append(working, ChatMessage(role="user", content="now"))
+            waits.append(time.monotonic() - asked)
+            await asyncio.sleep(0.02)
+
+    writing = asyncio.create_task(write())
+    began = time.monotonic()
+    await launch.bootstrap()
+    answered = time.monotonic() - began
+    await launch._maintenance
+    cleaning = False
+    await writing
+
+    assert [row.id for row in await store.sessions(limit=200)] == [working]
+    assert max(waits) < 1.0
+    assert len(waits) > 10
+    # The rest of a long history does not wait for this answer, nor it for the rest.
+    assert answered < 10.0
+
+
+def test_a_long_event_log_goes_in_parts_and_a_task_gone_back_to_stays(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(db, "_PRUNE_EVENTS", 100)
+    store = SessionStore(tmp_path / "parts.db")
+    long, back, last = _old_tasks(store, 3, 250)
+    left: list[tuple[int, int]] = []
+
+    def in_between(_seconds: float) -> None:
+        """Another program's write, which does not wait at all."""
+
+        with closing(sqlite3.connect(store._path, timeout=0)) as other, other:
+            counts = other.execute(
+                "SELECT (SELECT COUNT(*) FROM sessions), "
+                "(SELECT COUNT(*) FROM run_events)"
+            ).fetchone()
+            left.append(counts)
+            if counts == (2, 500):
+                # The user goes back to the next one just now.
+                other.execute("UPDATE sessions SET updated_at=9e9 WHERE id=?", (back,))
+
+    monkeypatch.setattr(
+        db, "time", SimpleNamespace(**{**vars(time), "sleep": in_between})
+    )
+
+    assert store._prune_older_than_sync(1_000.0) == [long, last]
+    assert left == [(3, 650), (3, 550), (2, 500), (2, 400), (2, 300), (1, 250)]
+    assert len(store._run_events_sync(f"run-{back}", -1, 1_000)) == 250
+    assert store._vector_deletions_sync(10) == [long, last]
+
+
+@pytest.mark.asyncio
+async def test_a_long_history_goes_a_second_at_a_time(launch, monkeypatch):
+    monkeypatch.setattr(db, "_PRUNE_CALL_S", 0.0)
+    store = launch._store()
+    old = _old_tasks(store, 30, 1)
+    recent = await store.create_session("chat", "recent")
+    calls: list[int] = []
     prune = SessionStore.prune_older_than
 
-    async def counted(self: SessionStore, cutoff: float, *, limit: int = 100):
-        removed = await prune(self, cutoff, limit=limit)
-        batches.append(len(removed))
-        if len(batches) == 1:
-            # The user goes back to one of the rest between two batches.
-            back = await store.sessions(limit=300)
-            returned.append(next(row.id for row in back if row.id != recent))
-            await store.create_run(returned[0], "run-back", "turn-back", {})
+    async def counted(self: SessionStore, cutoff: float) -> list[str]:
+        removed = await prune(self, cutoff)
+        calls.append(len(removed))
         return removed
 
-    returned: list[str] = []
     monkeypatch.setattr(SessionStore, "prune_older_than", counted)
     await launch.bootstrap()
     await launch._maintenance
 
-    assert batches == [100, 100, 49, 0]
-    left = {row.id for row in await store.sessions(limit=300)}
-    assert left == {recent, *returned}
-    assert set(old) - left == set(await store.vector_deletions(limit=1_000))
+    # However little time there is, each call does something.
+    assert calls == [*[1] * 30, 0]
+    assert [row.id for row in await store.sessions(limit=300)] == [recent]
+    assert set(await store.vector_deletions(limit=1_000)) == set(old)
+
+
+@pytest.mark.asyncio
+async def test_a_busy_database_does_not_keep_the_window_from_its_answer(
+    launch, monkeypatch
+):
+    async def locked(self: SessionStore, _cutoff: float) -> list[str]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(SessionStore, "prune_older_than", locked)
+
+    assert (await launch.bootstrap())["api_version"] == "v1"
+    await launch._maintenance
 
 
 @pytest.mark.asyncio

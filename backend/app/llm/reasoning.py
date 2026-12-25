@@ -18,7 +18,11 @@ showing a literal tag.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from ..agent.events import ChatMessage
 
 Segment = tuple[Literal["reasoning", "content"], str]
 
@@ -144,6 +148,9 @@ class ReasoningDetails:
         self._entries: list[dict[str, Any]] = []
         #: The text fragments of each entry, joined once at the end.
         self._parts: list[list[str]] = []
+        #: The last entry's signature came with its text or after it, so its
+        #: text is complete.
+        self._sealed = False
         #: Characters of readable text so far, which the reply's limit counts.
         self.chars = 0
 
@@ -161,6 +168,9 @@ class ReasoningDetails:
         else:
             self._entries.append(dict(detail))
             self._parts.append([text])
+            self._sealed = False
+        if detail.get("signature"):
+            self._sealed = any(self._parts[-1])
         return text
 
     def _continues(self, detail: dict[str, Any]) -> bool:
@@ -171,9 +181,9 @@ class ReasoningDetails:
         last = self._entries[-1]
         if any(last.get(key) != detail.get(key) for key in ("type", "index")):
             return False
-        if last.get("signature") and len(self._parts[-1]) > 1 and detail_text(detail):
-            # A signature after the text seals it: more text is a new thought,
-            # and joined to this one it would make the signature wrong.
+        if self._sealed and detail_text(detail) and not detail.get("signature"):
+            # More text is a new thought: joined to the signed one it would make
+            # the signature wrong. (One that repeats the signature is no other.)
             return False
         return all(
             not detail.get(key) or last.get(key) in (None, detail[key])
@@ -187,4 +197,37 @@ class ReasoningDetails:
         return self._entries
 
 
-__all__ = ["ReasoningDetails", "ReasoningSplitter", "Segment", "detail_text"]
+def forget_thinking(
+    messages: Sequence[ChatMessage], *, keep_newest: bool = False
+) -> bool:
+    """Take Claude's thinking off these messages; False when they carry none.
+
+    An adapter attaches it for the tool rounds that follow (agent/events.py),
+    and the history holds these same messages, so no later request carries it
+    either. Only Claude's: Gemini refuses a call whose signature is missing, and
+    of the other formats it is not known that the model can go on without them.
+    """
+
+    carrying = [
+        message
+        for message in messages
+        if any(
+            str(detail.get("format") or "").startswith("anthropic")
+            for detail in message.provider_reasoning_details
+        )
+    ]
+    if keep_newest:
+        carrying = carrying[:-1]
+    for message in carrying:
+        message.provider_reasoning = None
+        message.provider_reasoning_details.clear()
+    return bool(carrying)
+
+
+__all__ = [
+    "ReasoningDetails",
+    "ReasoningSplitter",
+    "Segment",
+    "detail_text",
+    "forget_thinking",
+]

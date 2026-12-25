@@ -128,9 +128,9 @@ class Target:
     role: str = ""
     name: str = ""
     is_password: bool = False
-    #: Not known to have the focus: the control in this window that it would
-    #: matter to press.
-    guessed: bool = False
+    #: Not known to have the focus: the control it would matter to press that the
+    #: window "has", or "had" when all of it was last seen. "" for a known target.
+    guessed: Literal["", "has", "had"] = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +158,16 @@ def key_chord(keys: str) -> frozenset[str]:
 
     parts = (part.strip().lower() for part in re.split(r"[+\-\s]+", keys) if part)
     return frozenset(_KEY_ALIASES.get(part, part) for part in parts if part)
+
+
+def typed_text(text: str, title: str = "Text to type") -> str:
+    """What a step types, for the approval card, with every line of it set in: a
+    text of several lines cannot pass for lines of the card's own."""
+
+    # A line break at the end cannot be seen, and in a chat it sends the text.
+    if text.endswith(("\n", "\r")):
+        title += ", with Enter at the end"
+    return "\n".join((f"{title}:", *(f"    {line}" for line in text.splitlines())))
 
 
 def is_consequential_control(role: str, name: str) -> bool:
@@ -233,8 +243,8 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             CONSEQUENTIAL_CONTROL,
             f'"{target.name.strip()[:80]}" may do something that cannot be undone.'
             if not target.guessed
-            else "Flow cannot tell what this key would press, and this window has "
-            f'"{target.name.strip()[:80]}".',
+            else "Flow cannot tell what this key would press, and this window "
+            f'{target.guessed} "{target.name.strip()[:80]}".',
         )
     if is_messaging(action.app) and (
         (action.keys is not None and "enter" in key_chord(action.keys))
@@ -295,4 +305,5 @@ __all__ = [
     "is_consequential_control",
     "is_messaging",
     "key_chord",
+    "typed_text",
 ]

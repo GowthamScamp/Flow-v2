@@ -5,7 +5,6 @@ Mounted under ``/api/v1`` with the same bearer-token dependency as the rest.
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,7 +15,13 @@ from .auth import require_http_auth
 from .checkpoints import CheckpointError, RollbackPreview, TurnCheckpoints
 from .memory.db import ArtifactRow, SessionStore
 from .memory.tree import BranchError
-from .rewind import checkpoint_to_restore
+from .rewind import (
+    NothingToUndoError,
+    checkpoint_to_restore,
+    roll_back,
+    undo_roll_back,
+    undo_steps,
+)
 from .run_registry import (
     SHORT_RESERVATION_WAIT_S,
     end_workspace_mutation,
@@ -81,19 +86,14 @@ async def _reserve_turn(
     return checkpoint, commit, root, key
 
 
-def _undo_commit(checkpoint: ArtifactRow) -> str:
-    """The snapshot of what the latest rollback of this turn replaced."""
-
-    commit = checkpoint.metadata.get("undo_commit")
-    if not checkpoint.metadata.get("rolled_back_at") or not isinstance(commit, str):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "nothing_to_undo",
-                "message": "This turn is not rolled back, so there is nothing to undo.",
-            },
-        )
-    return commit
+def _nothing_to_undo() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "nothing_to_undo",
+            "message": "This turn is not rolled back, so there is nothing to undo.",
+        },
+    )
 
 
 async def _preview(root: str, commit: str, after: object) -> dict[str, Any]:
@@ -110,6 +110,8 @@ async def _preview(root: str, commit: str, after: object) -> dict[str, Any]:
         "remove": preview.remove,
         "changed_since": preview.changed_since,
         "left_out": preview.left_out,
+        "unsaved": preview.unsaved,
+        "since_unknown": preview.since_unknown,
     }
 
 
@@ -175,7 +177,14 @@ async def preview_rewind(
             status_code=404, detail={"code": "message_not_found", "message": str(exc)}
         ) from exc
     if checkpoint is None or checkpoint.run_id is None:
-        return {"restore": [], "remove": [], "changed_since": [], "left_out": []}
+        return {
+            "restore": [],
+            "remove": [],
+            "changed_since": [],
+            "left_out": [],
+            "unsaved": [],
+            "since_unknown": False,
+        }
     return await preview_rollback(session_id, checkpoint.run_id)
 
 
@@ -194,8 +203,8 @@ async def rollback_turn(
     store = _store()
     checkpoint, commit, root, key = await _reserve_turn(store, session_id, run_id)
     try:
-        result = await TurnCheckpoints(config_module.config.data_dir).rollback(
-            root, commit
+        result = await roll_back(
+            store, checkpoint, root, commit, config_module.config.data_dir
         )
     except CheckpointError as exc:
         raise HTTPException(
@@ -203,19 +212,6 @@ async def rollback_turn(
         ) from exc
     finally:
         end_workspace_mutation(key)
-    await store.upsert_artifact(
-        checkpoint.id,
-        session_id,
-        run_id=checkpoint.run_id,
-        kind="turn_checkpoint",
-        title=checkpoint.title,
-        content="",
-        metadata={
-            **checkpoint.metadata,
-            "rolled_back_at": time.time(),
-            "undo_commit": result.undo_commit,
-        },
-    )
     return {
         "status": "rolled_back",
         "run_id": run_id,
@@ -223,6 +219,7 @@ async def rollback_turn(
         "removed": result.removed,
         "skipped": result.skipped,
         "left_out": result.left_out,
+        "unsaved": result.unsaved,
         "undo_commit": result.undo_commit,
     }
 
@@ -241,7 +238,10 @@ async def preview_undo_rollback(
     try:
         # The rollback left the folder as ``commit`` has it: what differs from that
         # was changed since, and undoing would lose it.
-        return await _preview(root, _undo_commit(checkpoint), commit)
+        steps = undo_steps(checkpoint.metadata)
+        if not steps:
+            raise _nothing_to_undo()
+        return await _preview(root, steps[-1], commit)
     finally:
         end_workspace_mutation(key)
 
@@ -251,34 +251,23 @@ async def undo_rollback(
     session_id: str = ApiPath(min_length=1, max_length=64),
     run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
 ) -> dict[str, Any]:
-    """Put back what rolling this turn back replaced. The turn can then be rolled
-    back again."""
+    """Put back what the latest rollback of this turn replaced. Once every rollback of
+    it is undone, the turn can be rolled back again."""
 
     store = _store()
     checkpoint, _commit, root, key = await _reserve_turn(store, session_id, run_id)
     try:
-        result = await TurnCheckpoints(config_module.config.data_dir).rollback(
-            root, _undo_commit(checkpoint)
+        result = await undo_roll_back(
+            store, checkpoint, root, config_module.config.data_dir
         )
+    except NothingToUndoError as exc:
+        raise _nothing_to_undo() from exc
     except CheckpointError as exc:
         raise HTTPException(
             status_code=409, detail={"code": "undo_failed", "message": str(exc)}
         ) from exc
     finally:
         end_workspace_mutation(key)
-    await store.upsert_artifact(
-        checkpoint.id,
-        session_id,
-        run_id=checkpoint.run_id,
-        kind="turn_checkpoint",
-        title=checkpoint.title,
-        content="",
-        metadata={
-            name: value
-            for name, value in checkpoint.metadata.items()
-            if name not in {"rolled_back_at", "undo_commit"}
-        },
-    )
     return {
         "status": "rollback_undone",
         "run_id": run_id,
@@ -286,6 +275,10 @@ async def undo_rollback(
         "removed": result.removed,
         "skipped": result.skipped,
         "left_out": result.left_out,
+        "unsaved": result.unsaved,
+        # Set while there is more to undo: an earlier rollback of this turn, or this
+        # one again, for a file that was held open.
+        "undo_commit": result.undo_commit,
     }
 
 

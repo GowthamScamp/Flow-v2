@@ -15,7 +15,7 @@ import pytest
 from app.tools.office.files import OfficeFileError, check_package
 from app.tools.office.readers import docx_lines, pptx_lines, read_lines, xlsx_lines
 from app.tools.office.tools import OfficeEditTool
-from app.tools.office.writers import build, edit_docx
+from app.tools.office.writers import also_in, build, edit_docx
 
 from .helpers import context, make_docx
 
@@ -408,3 +408,94 @@ async def test_an_edit_leaves_no_temporary_file(tmp_path: Path) -> None:
     )
     assert result.ok, result.error
     assert os.listdir(tmp_path) == ["plan.docx"]
+
+
+def _with_footnotes(content: bytes) -> bytes:
+    """A Word file with a footnotes part that holds just this."""
+    from docx import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+
+    document = Document()
+    document.add_paragraph("The price is 5.")
+    kind = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+    part = Part(
+        PackURI("/word/footnotes.xml"),
+        f"{kind}.footnotes+xml",
+        content,
+        document.part.package,
+    )
+    document.part.relate_to(part, RELATIONSHIP_TYPE.FOOTNOTES)
+    return _bytes(document)
+
+
+@pytest.mark.parametrize("content", [b"", b"<w:footnotes><w:footnote", b"<a:b/>"])
+def test_damaged_footnotes_do_not_stop_reading_or_editing(content: bytes) -> None:
+    data = _with_footnotes(content)
+
+    lines, about = docx_lines(data)
+    assert lines == ["The price is 5."]
+    assert about == "1 lines; not read: footnotes"
+
+    edited, count, _ = edit_docx(data, find="price", replace="cost")
+    assert (count, docx_lines(edited)[0]) == (1, ["The cost is 5."])
+    assert also_in(edited, "price") == []
+
+
+def test_a_row_that_starts_further_in_keeps_its_columns() -> None:
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    document = Document()
+    table = document.add_table(rows=3, cols=3)
+    for row, texts in zip(
+        table.rows,
+        [("Name", "Group", "Size"), ("a", "B", "1"), ("", "", "5")],
+        strict=True,
+    ):
+        for cell, text in zip(row.cells, texts, strict=True):
+            cell.text = text
+    table.cell(1, 1).merge(table.cell(2, 1))
+    last = table.rows[2]._tr
+    last.remove(last.tc_lst[0])
+    last.insert(
+        0, parse_xml(f'<w:trPr {nsdecls("w")}><w:gridBefore w:val="1"/></w:trPr>')
+    )
+
+    lines, _ = docx_lines(_bytes(document))
+
+    assert [cell.strip() for cell in lines[-1].strip("|").split("|")] == ["", "B", "5"]
+
+
+def test_old_text_left_where_flow_cannot_change_it_is_named() -> None:
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    def control(text: str, gallery: str = "") -> object:
+        kind = (
+            f'<w:docPartObj><w:docPartGallery w:val="{gallery}"/></w:docPartObj>'
+            if gallery
+            else ""
+        )
+        return parse_xml(
+            f"<w:sdt {nsdecls('w')}><w:sdtPr>{kind}</w:sdtPr><w:sdtContent><w:p>"
+            f"<w:r><w:t>{text}</w:t></w:r></w:p></w:sdtContent></w:sdt>"
+        )
+
+    document = Document()
+    document.add_paragraph("Offer by Acme GmbH of 31.12.2024")
+    body = document.element.body
+    body.insert(0, control("Acme GmbH", "Cover Pages"))
+    body.insert(1, control("Customer: Acme GmbH"))
+    document.sections[0].header.paragraphs[0].text = "31.12.2024"
+
+    renamed, count, _ = edit_docx(_bytes(document), find="Acme GmbH", replace="Beta AG")
+    assert (count, also_in(renamed, "Acme GmbH")) == (1, ["cover page", "form fields"])
+    dated, count, _ = edit_docx(renamed, find="31.12.2024", replace="1.1.2025")
+    assert (count, also_in(dated, "31.12.2024")) == (1, ["page headers"])
+    # The new text may hold the old one: that is no place left behind.
+    longer, _, _ = edit_docx(dated, find="Offer", replace="Offer and Offer 2")
+    assert also_in(longer, "Offer") == []

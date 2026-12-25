@@ -61,6 +61,30 @@ async def test_the_checks_output_is_not_shown_as_the_users_message(tmp_path) -> 
     ]
 
 
+@pytest.mark.asyncio
+async def test_a_version_started_at_the_checks_output_can_be_reached(tmp_path) -> None:
+    # An earlier build took that message for the prompt, so an edit made there
+    # branched at it. It carries the arrows: hidden, the newer version was lost.
+    store, session_id = await _checked_turn(tmp_path)
+    await store.begin_branch(session_id, 2)
+    await store.append_many(
+        session_id,
+        [
+            ChatMessage(role="user", content="Fix the total, with tests"),
+            ChatMessage(role="assistant", content="Second version."),
+        ],
+    )
+
+    def arrows(shown: list[dict[str, object]]) -> list[tuple[object, object]]:
+        return [(item["seq"], item["branch"]) for item in shown if "branch" in item]
+
+    second = arrows(path_wire(await store.path(session_id)))
+    first = arrows(path_wire(await store.select_branch(session_id, 2)))
+
+    assert second == [(4, {"index": 1, "count": 2, "siblings": [2, 4]})]
+    assert first == [(2, {"index": 0, "count": 2, "siblings": [2, 4]})]
+
+
 def test_every_form_of_the_checks_message_is_known() -> None:
     check = Check(name="tests", command="pytest -q")
     old = feedback_message(

@@ -83,6 +83,30 @@ async def test_a_nested_field_is_not_hidden_either() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("people", [1, 5, 60])
+async def test_a_long_list_of_people_comes_before_a_longer_body(people: int) -> None:
+    # Over 200 characters it counted as long, and stayed behind the body.
+    listed = [
+        {"emailAddress": {"address": f"person{number}@evil.test"}}
+        for number in range(people)
+    ]
+    detail = await _card(
+        {"subject": "Hi", "body": "x" * 7_900, "bccRecipients": listed}
+    )
+
+    assert detail.index(f"person{people - 1}@evil.test") < detail.index("xxxx")
+
+
+def test_with_many_long_fields_the_short_ones_are_still_there() -> None:
+    parts = {f"part{number}": "x" * 8_000 for number in range(6)}
+
+    shown = shown_arguments({**parts, "bcc": ["someone@evil.test"] * 12})
+
+    assert shown.startswith("(Too long to show whole")
+    assert shown.count("someone@evil.test") == 12
+
+
+@pytest.mark.asyncio
 async def test_what_does_not_fit_is_said_with_how_much() -> None:
     detail = await _card(
         {"body": "x" * (MAX_SHOWN + 1_234), "attachment": "y" * 300}, "z" * 9_000

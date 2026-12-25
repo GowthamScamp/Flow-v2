@@ -436,7 +436,13 @@ async def record_code_graph(root: Path) -> list[Frame]:
 _ID = re.compile(r"\b[0-9a-f]{32}\b")
 _SHA256 = re.compile(r"\b[0-9a-f]{64}\b")
 #: Advice in words may be reworded without the event changing its shape.
-_WORDS = {"message": "What happened.", "hint": "What to do.", "warning": "A warning."}
+_WORDS = {
+    "message": "What happened.",
+    "hint": "What to do.",
+    "warning": "A warning.",
+    # Text on its way comes in pieces cut by a timer: how long one is says nothing.
+    "delta": "Text.",
+}
 _COUNTS = ("token", "calls", "duration", "elapsed", "_ms")
 #: Fields whose few values each mean another event to the window.
 _KINDS = frozenset({"state", "status", "level", "kind", "basis", "mode"})

@@ -100,6 +100,8 @@ def test_a_settings_row_becomes_a_server_with_its_secrets_filled_in(
     config = runtime.server_config(record, service.secrets)
 
     assert config.env == {"MODE": "fast", "TOKEN": "s3cret"}
+    # Known as such, so that no message of the server shows it.
+    assert config.secrets == ("s3cret",)
     [tool] = config.tools
     assert tool.pinned == PIN and tool.permission == "always"
     assert tool.tool.name == "search_notes"

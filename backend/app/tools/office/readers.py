@@ -84,9 +84,10 @@ def _about(size: str, data: bytes, unread: Iterable[str] = ()) -> str:
 # -- Word ----------------------------------------------------------------------
 
 
-def unread_word(document: Any) -> dict[str, list[str]]:
+def unread_word(document: Any, *, numbers: bool = False) -> dict[str, list[str]]:
     """The paragraphs of a Word file that ``docx_lines`` leaves out, by where
-    they are. A part with no words in it, such as a page number, is not named."""
+    they are. A part with no words in it, such as a page number, is not named
+    unless ``numbers`` asks for it; one that is damaged is, with nothing in it."""
 
     from docx.oxml import parse_xml
     from docx.oxml.ns import qn
@@ -98,7 +99,7 @@ def unread_word(document: Any) -> dict[str, list[str]]:
             "".join(piece.text or "" for piece in paragraph.iter(qn("w:t")))
             for paragraph in element.iter(qn("w:p"))
         ]
-        if any(any(map(str.isalpha, text)) for text in paragraphs):
+        if numbers or any(any(map(str.isalpha, text)) for text in paragraphs):
             found.setdefault(label, []).extend(paragraphs)
 
     for part in document.part.package.iter_parts():
@@ -106,7 +107,11 @@ def unread_word(document: Any) -> dict[str, list[str]]:
         label = _WORD_PARTS.get(name.rstrip("0123456789"))
         if label is not None:
             element: Any = getattr(part, "element", None)
-            add(label, parse_xml(part.blob) if element is None else element)
+            try:
+                add(label, parse_xml(part.blob) if element is None else element)
+            except (SyntaxError, ValueError):
+                # Damaged or empty. The text itself can still be read and edited.
+                found.setdefault(label, [])
     for box in document.element.body.iter(qn("w:txbxContent")):
         add("text boxes", box)
     return found
@@ -264,13 +269,28 @@ def _table_cells(element: Any, table: Any) -> Iterator[list[tuple[str | None, in
     and how many columns it covers."""
 
     for row in _inside(element, "tr"):
+        skipped = _skipped_columns(row)
         yield [
-            (
-                None if cell.vMerge == "continue" else _cell_text(cell, table),
-                min(max(cell.grid_span, 1), _MAX_COLUMNS),
-            )
-            for cell in _inside(row, "tc")
+            *([("", skipped)] if skipped else []),
+            *(
+                (
+                    None if cell.vMerge == "continue" else _cell_text(cell, table),
+                    min(max(cell.grid_span, 1), _MAX_COLUMNS),
+                )
+                for cell in _inside(row, "tc")
+            ),
         ]
+
+
+def _skipped_columns(row: Any) -> int:
+    """How many columns a row starts after. Without them its cells stood too far to
+    the left, and one that carries on the cell above took another's text."""
+
+    from docx.oxml.ns import qn
+
+    before = row.find(f"{qn('w:trPr')}/{qn('w:gridBefore')}")
+    count = "" if before is None else str(before.get(qn("w:val")))
+    return min(int(count), _MAX_COLUMNS) if count.isdecimal() else 0
 
 
 def _cell_text(cell: Any, table: Any) -> str:

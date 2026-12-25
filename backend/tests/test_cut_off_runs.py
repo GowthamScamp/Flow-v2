@@ -19,10 +19,12 @@ from app.agent.events import (
     ChatMessage,
     StateEvent,
     TextDeltaEvent,
+    ToolCall,
     ToolCallEvent,
     ToolResultEvent,
 )
 from app.agent.loop import AgentLoop
+from app.memory import recovery
 from app.memory.db import SessionStore
 from app.memory.recovery import CUT_OFF_TEXT
 from app.ws import _Connection
@@ -403,10 +405,7 @@ async def test_one_an_earlier_version_marked_is_restored_unless_the_task_went_on
     )
     for session_id, run_id in ((left, "run-left"), (continued, "run-old")):
         await _cut_off(store, session_id, run_id, [*_asked("asked"), _said("part")])
-    with closing(sqlite3.connect(store._path)) as conn, conn:
-        conn.execute(
-            "UPDATE runs SET status='failed', outcome='interrupted', completed_at=1"
-        )
+    _marked_by_an_earlier_start(store)
     await store.create_run(continued, "run-new", "turn-new", {})
     await store.append_many(
         continued, [ChatMessage(role="user", content="asked again")], run_id="run-new"
@@ -555,6 +554,210 @@ async def test_the_events_a_real_run_leaves_are_enough(tmp_path):
     ]
     assert messages[1].tool_calls[0].name == "read_file"
     assert messages[3].incomplete
+
+
+def _marked_by_an_earlier_start(store: SessionStore) -> None:
+    with closing(sqlite3.connect(store._path)) as conn, conn:
+        conn.execute(
+            "UPDATE runs SET status='failed', outcome='interrupted', "
+            "error_code='backend_restarted', completed_at=started_at + 5 "
+            "WHERE completed_at IS NULL"
+        )
+
+
+@pytest.mark.asyncio
+async def test_two_starts_at_once_restore_a_turn_once(store, monkeypatch):
+    session_id = await store.create_session("chat", title="Trip")
+    await _cut_off(store, session_id, "run-1", [*_asked("Plan Rome"), _said("Day one")])
+    choose = recovery.cut_off_runs
+    other_starts = [SessionStore(store._path)]
+
+    def and_another_start(conn, *args):
+        """The other one does all its work after this one has read the list."""
+
+        runs = choose(conn, *args)
+        conn.commit()
+        while other_starts:
+            other_starts.pop()._interrupt_incomplete_runs_sync()
+        return runs
+
+    monkeypatch.setattr(recovery, "cut_off_runs", and_another_start)
+    await store.interrupt_incomplete_runs()
+
+    assert _seen(await store.messages(session_id)) == [
+        ("user", "Plan Rome"),
+        ("assistant", "Day one"),
+    ]
+
+
+_CALL = ToolCall(id="c1", name="read_file", arguments='{"file_path":"a.py"}')
+_WHOLE_TURN = [
+    ChatMessage(role="user", content="Fix it"),
+    ChatMessage(role="assistant", content="Reading.", tool_calls=[_CALL]),
+    ChatMessage(role="tool", content="A", tool_call_id="c1", name="read_file"),
+    ChatMessage(role="assistant", content="Fixed, and tested."),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "events",
+    [
+        _asked("Fix it"),
+        [*_asked("Fix it"), _said("Read")],
+        [*_asked("Fix it"), _said("Reading."), *_step("c1", "read_file", None)],
+        [
+            *_asked("Fix it"),
+            _said("Reading."),
+            *_step("c1", "read_file", "A"),
+            _CALLING,
+            _said("Fixed, "),
+        ],
+    ],
+    ids=["asked", "writing", "in a step", "answering"],
+)
+async def test_a_run_that_went_on_elsewhere_takes_the_place_of_its_part(store, events):
+    """A second Flow started on the same data while the first still worked."""
+
+    session_id = await store.create_session("coding", title="Fix")
+    before = [
+        ChatMessage(role="user", content="earlier"),
+        ChatMessage(role="assistant", content="answered"),
+    ]
+    await store.append_many(session_id, before, run_id="run-0")
+    await _cut_off(store, session_id, "run-1", events)
+    await SessionStore(store._path).interrupt_incomplete_runs()
+    assert len(await store.messages(session_id)) > 3
+
+    await store.append_many(session_id, _WHOLE_TURN, run_id="run-1")
+
+    path = await store.path(session_id)
+    assert _seen([entry.message for entry in path]) == _seen([*before, *_WHOLE_TURN])
+    assert [entry.seq for entry in path] == [0, 1, 2, 3, 4, 5]
+    assert all(entry.branch_count == 1 for entry in path)
+    assert [hit.session_id for hit in await store.search("tested")] == [session_id]
+
+
+@pytest.mark.asyncio
+async def test_a_restored_part_that_is_not_all_in_the_turn_stays(store):
+    session_id = await store.create_session("chat", title="Trip")
+    await _cut_off(
+        store, session_id, "run-1", [*_asked("Plan Rome"), _said("Day 1: X")]
+    )
+    await store.interrupt_incomplete_runs()
+
+    whole = [
+        ChatMessage(role="user", content="Plan Rome"),
+        ChatMessage(role="assistant", content="Day 1: something else"),
+    ]
+    await store.append_many(session_id, whole, run_id="run-1")
+
+    assert [content for _role, content in _seen(await store.messages(session_id))] == [
+        "Plan Rome",
+        "Day 1: X",
+        "Plan Rome",
+        "Day 1: something else",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("went_on", ["another question", "an edited one"])
+async def test_a_restored_part_the_user_went_on_from_stays(store, went_on):
+    session_id = await store.create_session("chat", title="Trip")
+    await _cut_off(store, session_id, "run-1", [*_asked("Plan Rome"), _said("Day")])
+    await store.interrupt_incomplete_runs()
+    if went_on == "an edited one":
+        await store.begin_branch(session_id, 0)
+    await store.create_run(session_id, "run-2", "turn-2", {})
+    newer = [
+        ChatMessage(role="user", content=went_on),
+        ChatMessage(role="assistant", content="Fine"),
+    ]
+    await store.append_many(session_id, newer, run_id="run-2")
+
+    whole = [
+        ChatMessage(role="user", content="Plan Rome"),
+        ChatMessage(role="assistant", content="Day one: the Forum"),
+    ]
+    await store.append_many(session_id, whole, run_id="run-1")
+
+    entries, _leaf = await store.export_tree(session_id)
+    stored = [entry.message.content for entry in entries]
+    assert stored == [
+        "Plan Rome",
+        "Day",
+        went_on,
+        "Fine",
+        "Plan Rome",
+        "Day one: the Forum",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_what_a_run_saved_itself_is_never_taken_back(store):
+    """It saved a part, a second Flow started, and then it saved the rest."""
+
+    session_id = await store.create_session("coding", title="Fix")
+    await _cut_off(store, session_id, "run-1", _asked("Fix it"))
+    await store.append_many(session_id, _WHOLE_TURN[:3], run_id="run-1")
+    await SessionStore(store._path).interrupt_incomplete_runs()
+
+    await store.append_many(session_id, _WHOLE_TURN[3:], run_id="run-1")
+
+    assert _seen(await store.messages(session_id)) == _seen(_WHOLE_TURN)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_without_its_question_is_not_put_under_another(store):
+    """Flow 2.1.0 did not record the question among a run's events."""
+
+    session_id = await store.create_session("chat", title="Old")
+    stopped = [
+        ChatMessage(role="user", content="earlier"),
+        ChatMessage(role="assistant", content="stopped he", incomplete=True),
+    ]
+    await store.append_many(session_id, stopped, run_id="run-0")
+    await _cut_off(store, session_id, "run-1", [_CALLING, _said("Partial answer")])
+    research = await store.create_session("research", title="Old research")
+    await _cut_off(store, research, "run-2", [_CALLING, _said("Partial report")])
+
+    await store.interrupt_incomplete_runs()
+
+    assert _seen(await store.messages(session_id)) == _seen(stopped)
+    assert await store.messages(research) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("marked", ["by an earlier start", "by this one"])
+async def test_a_turn_lost_before_the_update_stays_out_of_a_rewound_task(store, marked):
+    """An earlier version lost the turn; then the user went back, and closed Flow.
+    Going back before asking, as an edited question does, is another matter."""
+
+    session_id = await store.create_session("chat", title="Rewound")
+    for turn in ("one", "two"):
+        await store.append_many(
+            session_id,
+            [
+                ChatMessage(role="user", content=f"question {turn}"),
+                ChatMessage(role="assistant", content=f"answer {turn}"),
+            ],
+            run_id=f"run-{turn}",
+        )
+    if marked == "by this one":
+        await store.begin_branch(session_id, 2)
+    await _cut_off(store, session_id, "run-3", [*_asked("lost"), _said("part")])
+    if marked == "by an earlier start":
+        _marked_by_an_earlier_start(store)
+        await store.begin_branch(session_id, 2)
+
+    await store.interrupt_incomplete_runs()
+
+    shown = [content for _role, content in _seen(await store.messages(session_id))]
+    assert shown == [
+        "question one",
+        "answer one",
+        *(["lost", "part"] if marked == "by this one" else []),
+    ]
 
 
 @pytest.mark.asyncio

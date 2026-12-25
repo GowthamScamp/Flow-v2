@@ -49,7 +49,7 @@ from fastapi import Path as ApiPath
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .api_v1 import _http_error, _record_audit
-from .audit import redact_sensitive
+from .audit import hide_forms, redact_sensitive, secret_forms
 from .auth import require_http_auth
 from .services import get_settings_service
 from .settings import (
@@ -94,9 +94,6 @@ _SECRET_NAME = re.compile(
 RESERVED_IDS = frozenset({"outlook", "teams", "slack", "gmail"})
 #: Connecting to a server and listing its tools may take this long in all.
 DISCOVER_TIMEOUT_S = 30.0
-#: The same for a server Flow starts: the first run of one through ``npx`` or
-#: ``uvx`` downloads it.
-START_TIMEOUT_S = 90.0
 #: How much of each of a failed server's last lines its message holds.
 _LAST_LINE_CHARS = 150
 
@@ -674,7 +671,7 @@ async def _list_tools(
     from .mcp.http import HttpTransport
     from .mcp.protocol import McpError
     from .mcp.session import ClientSession, Transport
-    from .mcp.stdio import StdioTransport
+    from .mcp.stdio import START_TIMEOUT_S, StdioTransport
 
     limit = START_TIMEOUT_S if record.transport == "stdio" else DISCOVER_TIMEOUT_S
     client: httpx.AsyncClient | None = None
@@ -684,6 +681,7 @@ async def _list_tools(
             record.command,
             record.args,
             env={**record.env, **secret_env},
+            secrets=secret_env.values(),
             cwd=record.cwd,
             name=record.name,
         )
@@ -731,9 +729,8 @@ async def _list_tools(
 def _clean(message: str, secret_values: list[str]) -> str:
     """A failure's message for the user: no secret value, nothing secret-shaped."""
 
-    for value in secret_values:
-        message = message.replace(value, "[secret]")
-    return str(redact_sensitive(message))[:500]
+    hidden = hide_forms(message, secret_forms(secret_values))
+    return str(redact_sensitive(hidden))[:500]
 
 
 def _why_unreachable(exc: Exception, secret_values: list[str]) -> str:
@@ -1504,7 +1501,6 @@ async def list_skills() -> SkillList:
 __all__ = [
     "DISCOVER_TIMEOUT_S",
     "RESERVED_IDS",
-    "START_TIMEOUT_S",
     "AccessGrantList",
     "Blocklist",
     "ConnectorList",

@@ -115,6 +115,7 @@ def _openrouter(context: ProviderBuildContext) -> LLMClient:
         api_key=context.api_key,
         model=profile.model,
         base_url=profile.base_url,
+        context_window=profile.context_window,
         default_max_tokens=profile.max_output_tokens,
         temperature=profile.temperature,
         capabilities=profile.capabilities,

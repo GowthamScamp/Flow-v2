@@ -34,6 +34,7 @@ class OpenRouterClient(OpenAICompatibleClient):
         capabilities: ProviderCapabilities | None = None,
         reasoning: ReasoningOptions | None = None,
         supports_tools: bool | None = None,
+        context_window: int | None = None,
         max_retries: int = 1,
         base_backoff: float = 0.5,
         timeout: float = 90.0,
@@ -48,6 +49,7 @@ class OpenRouterClient(OpenAICompatibleClient):
             capabilities=capabilities,
             reasoning=reasoning,
             supports_tools=supports_tools,
+            context_window=context_window,
             max_retries=max_retries,
             base_backoff=base_backoff,
             timeout=timeout,
@@ -257,6 +259,9 @@ def _forbidden_by(details: ProviderErrorDetails) -> Literal["limit", "content", 
         return "content"
     if labels & _KEY_LABELS:
         return "key"
+    if "permission_denied" in labels:
+        # The key is good; it, or a guardrail, does not allow this request.
+        return "content"
     if any(word in text for word in ("moderation", "flagged", "guardrail")):
         return "content"
     return "limit" if "limit" in text or "budget" in text else "key"

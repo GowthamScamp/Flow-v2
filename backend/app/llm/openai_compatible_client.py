@@ -45,8 +45,13 @@ from .http_utils import (
     token_count,
 )
 from .model_controls import prepare_request, thinking_for
-from .model_metadata import reasoning_metadata, token_limit
-from .reasoning import ReasoningDetails, ReasoningSplitter
+from .model_metadata import (
+    THINKS_WHEN_ASKED,
+    reasoning_metadata,
+    thinks_only_when_asked,
+    token_limit,
+)
+from .reasoning import ReasoningDetails, ReasoningSplitter, forget_thinking
 from .retry import (
     RetryPolicy,
     failure_kind,
@@ -79,6 +84,7 @@ class OpenAICompatibleClient:
         capabilities: ProviderCapabilities | None = None,
         reasoning: ReasoningOptions | None = None,
         supports_tools: bool | None = None,
+        context_window: int | None = None,
         max_retries: int = 1,
         base_backoff: float = 0.5,
         timeout: float = 90.0,
@@ -99,8 +105,12 @@ class OpenAICompatibleClient:
         self._capabilities = capabilities or ProviderCapabilities()
         self._reasoning = reasoning
         self._supports_tools = supports_tools
+        #: The window the conversation keeps to, the user's own limit included.
+        self._context_window = context_window
         # Optional parameters this provider rejected for this model (B-073).
         self._refused_parameters: set[str] = set()
+        #: The provider refused this turn's earlier thinking (``_send``).
+        self._thinking_refused = False
         self._retry_policy = RetryPolicy(
             max_retries=max_retries, base_backoff=base_backoff
         )
@@ -125,6 +135,25 @@ class OpenAICompatibleClient:
         return thinking_for(
             self._capabilities, None if choice == ReasoningOptions() else choice
         )
+
+    def trim_thinking(self, request: CompletionRequest, input_tokens: int) -> bool:
+        """Let go of the earlier rounds' thinking when the window is nearly full.
+
+        Each round of a turn sends all its thinking again, and Claude's is
+        counted at its full length. Nothing else could shorten it: the turn
+        ended with "max context tokens" while there was still room to work.
+        The newest round's stays, so the model carries on from where it was.
+        """
+
+        window = self._context_window
+        if window is None or window < 1_024:
+            return False
+        reserve = request.max_tokens or min(4_096, window // 4)
+        # Where the agent loop starts to summarise older context, which costs a
+        # call and what it leaves out.
+        if input_tokens + reserve < int(window * 0.80):
+            return False
+        return forget_thinking(request.messages, keep_newest=True)
 
     async def list_models(self) -> list[ModelInfo]:
         try:
@@ -224,7 +253,7 @@ class OpenAICompatibleClient:
             refused = len(self._refused_parameters)
             async with aclosing(
                 stream_with_retry(
-                    lambda: self._stream_once(request),
+                    lambda: self._send(request),
                     policy=self._retry_policy,
                     format_error=self._friendly_error,
                 )
@@ -243,6 +272,53 @@ class OpenAICompatibleClient:
                     yield event
                 else:
                     return
+
+    async def _send(
+        self, request: CompletionRequest
+    ) -> AsyncGenerator[StreamEvent, None]:
+        """One request, sent once more without Claude's thinking if refused with it.
+
+        Anthropic ties each thought to everything said before it. When Flow
+        shortens that during a turn (an older screenshot left out, older context
+        summarised), the thought no longer fits and the answer is a 400 that
+        says nothing of the sort. Claude can go on without its earlier thinking.
+        """
+
+        if request.tools and request.messages and request.messages[-1].role == "user":
+            # A new turn: nothing in it has been shortened yet.
+            self._thinking_refused = False
+        if self._thinking_refused:
+            # What moved once in this turn moves again every round, and each
+            # time the request would be refused first.
+            forget_thinking(request.messages)
+        parameters = len(self._refused_parameters)
+        answering = False
+        try:
+            async with aclosing(self._stream_once(request)) as events:
+                async for event in events:
+                    answering = True
+                    yield event
+            return
+        except ProviderConnectionError as error:
+            if (
+                answering
+                or not _may_be_about_thinking(error)
+                or len(self._refused_parameters) > parameters
+                or not forget_thinking(request.messages)
+            ):
+                raise
+            refusal = error
+        try:
+            async with aclosing(self._stream_once(request)) as events:
+                async for event in events:
+                    answering = True
+                    self._thinking_refused = True
+                    yield event
+        except ProviderConnectionError as error:
+            if answering or error.retryable:
+                raise
+            # It was about something else: the first answer says what.
+            raise refusal from error
 
     async def _stream_once(
         self, request: CompletionRequest
@@ -272,7 +348,8 @@ class OpenAICompatibleClient:
             )
         if payload["temperature"] is None:
             del payload["temperature"]
-        supported = self._capabilities.raw
+        # Names with a colon are Flow's own notes on the model, not parameters.
+        supported = {name for name in self._capabilities.raw if ":" not in name}
         if supported:
             # When the catalogue lists a model's parameters (OpenRouter's does),
             # it is the authority. Current models such as Claude 5.x and GPT-5
@@ -488,13 +565,21 @@ class OpenAICompatibleClient:
         calls = tool_calls.finish()
         if filtered and not calls and not "".join(content_parts).strip():
             # Told as an empty answer, it was asked again and then blamed on
-            # Think and the output limit, which have nothing to do with it.
-            raise ProviderConnectionError(
-                f"'{self._model}' refused to answer this: the provider's content "
-                "filter stopped it. Rephrase the message, or choose another model.",
-                kind="invalid_request",
-                code="provider_refused",
+            # Think and the output limit, which have nothing to do with it. Not
+            # raised: the usage the provider reported is paid for all the same.
+            yield StreamDone(
+                result=CompletionResult(
+                    message=ChatMessage(role="assistant"),
+                    stop_reason="error",
+                    usage=usage,
+                    error=f"'{self._model}' refused to answer this: the provider's "
+                    "content filter stopped it. Rephrase the message, or choose "
+                    "another model.",
+                    error_code="provider_refused",
+                    error_kind="invalid_request",
+                )
             )
+            return
         yield StreamDone(
             result=CompletionResult(
                 message=ChatMessage(
@@ -582,6 +667,8 @@ class OpenAICompatibleClient:
                 effective_status, details.error_type, details.provider_code
             ),
             retry_after_s=retry_after_s,
+            status_code=effective_status,
+            error_type=details.error_type,
         )
 
     def _error_code(
@@ -649,6 +736,36 @@ async def _bounded_response_json(response: httpx.Response) -> Any:
         return {}
 
 
+#: Causes OpenRouter names itself that have nothing to do with thinking sent
+#: back; sent again without it, the request would only be refused again.
+_OTHER_CAUSES = frozenset(
+    {
+        "content_policy_violation",
+        "context_length_exceeded",
+        "invalid_image",
+        "max_tokens_exceeded",
+        "moderation",
+        "refusal",
+        "string_too_long",
+        "token_limit_exceeded",
+    }
+)
+
+
+def _may_be_about_thinking(error: ProviderConnectionError) -> bool:
+    """Whether a refusal could mean the thinking sent back no longer fits.
+
+    The provider's own words for it rarely come through, so it is any 400 that
+    does not say it is about something else.
+    """
+
+    return (
+        error.status_code == 400
+        and error.kind == "invalid_request"
+        and (error.error_type or "").lower() not in _OTHER_CAUSES
+    )
+
+
 #: Sampling parameters a request can do without; dropped when the model's
 #: catalogue entry says it does not take them, or when the model refuses one.
 _OPTIONAL_PARAMETERS = ("temperature", "stop")
@@ -712,6 +829,8 @@ def _model_capabilities(raw: dict[str, Any]) -> ProviderCapabilities:
         raw_names.update(supported)
     if modalities is not None:
         raw_names.update(f"input:{value}" for value in modalities)
+    if thinks_only_when_asked(raw):
+        raw_names.add(THINKS_WHEN_ASKED)
     capabilities = ProviderCapabilities(
         tool_calling=None if supported is None else "tools" in supported,
         vision=None if modalities is None else bool({"image", "video"} & modalities),

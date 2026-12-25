@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 from types import SimpleNamespace
@@ -109,6 +110,7 @@ async def test_persistence_failure_has_a_friendly_wire_message(monkeypatch):
     conn = object.__new__(_Connection)
     conn._retain_history = True
     conn._persisted = 0
+    conn._persist_lock = asyncio.Lock()
     conn._session_id = "fixture"
     conn._loop = SimpleNamespace(history=["unsaved message"])
 

@@ -1460,8 +1460,8 @@ export interface paths {
         put?: never;
         /**
          * Undo Rollback
-         * @description Put back what rolling this turn back replaced. The turn can then be rolled
-         *     back again.
+         * @description Put back what the latest rollback of this turn replaced. Once every rollback of
+         *     it is undone, the turn can be rolled back again.
          */
         post: operations["undo_rollback_api_v1_sessions__session_id__turns__run_id__undo_rollback_post"];
         delete?: never;

@@ -198,6 +198,18 @@ def current(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, Any]]:
     return result
 
 
+def test_how_fast_the_answer_was_stored_does_not_change_a_sample(tmp_path) -> None:
+    # Text is sent in pieces cut by a 16 ms timer, so a faster disk gives others.
+    def spoken(kind: str, *pieces: str) -> list[dict[str, Any]]:
+        return [{"type": kind, "payload": {"delta": piece}} for piece in pieces]
+
+    for kind in ("message_delta", "thinking_delta"):
+        slow = samples(spoken(kind, "# ", "Who", " painted it?"), {kind}, tmp_path)
+        fast = samples(spoken(kind, "# Who painted it? " * 20), {kind}, tmp_path)
+        assert len(slow) == 1
+        assert slow == fast
+
+
 def test_every_event_the_connection_sends_has_a_sample(current) -> None:
     named, passed_on = _sent_by_ws()
     sampled = {sample["type"] for sample in current}

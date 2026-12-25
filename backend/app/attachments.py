@@ -42,7 +42,11 @@ from .file_security import ensure_private_directory, ensure_private_file
 from .memory.catalog import AttachmentRow
 from .memory.db import SessionStore
 from .rag.ingest import IngestError, decode_text
-from .tools.research.fetch_page import PdfLimits, pdf_extract_isolated
+from .tools.research.fetch_page import (
+    PdfExtractionError,
+    PdfLimits,
+    pdf_extract_isolated,
+)
 
 AttachmentKind = Literal["image", "pdf", "text"]
 ResolveMessages = Callable[[list[ChatMessage]], Awaitable[list[ChatMessage]]]
@@ -214,7 +218,7 @@ class AttachmentService:
                 text, title, pages = await pdf_extract_isolated(
                     data, limits=ATTACHMENT_PDF_LIMITS
                 )
-            except (IngestError, ValueError, RuntimeError) as exc:
+            except (IngestError, PdfExtractionError, ValueError, RuntimeError) as exc:
                 raise AttachmentError(
                     "attachment_unreadable", f"This PDF could not be read: {exc}"
                 ) from exc

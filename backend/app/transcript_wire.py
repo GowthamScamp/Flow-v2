@@ -138,5 +138,9 @@ def path_wire(
             run_id=entry.run_id,
         )
         for entry in path
-        if entry.message.role in ("assistant", "tool") or _typed_by_user(entry.message)
+        if entry.message.role in ("assistant", "tool")
+        or _typed_by_user(entry.message)
+        # An earlier build could start an edit at the checks' output. Then it carries
+        # the arrows between the versions, and hiding it hid the way to the others.
+        or (entry.message.role == "user" and entry.branch_count > 1)
     ]

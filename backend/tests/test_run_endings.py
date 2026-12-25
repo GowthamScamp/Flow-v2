@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, cast
@@ -30,6 +31,7 @@ from app.llm.base import (
     StreamTextDelta,
 )
 from app.memory.db import SessionStore
+from app.memory.recovery import CUT_OFF_TEXT
 from app.research.pipeline import ResearchPipeline
 from app.tools.base import Tool, ToolContext, ToolResult
 from app.tools.registry import ToolRegistry
@@ -89,6 +91,19 @@ class _Model:
         self.requests.append(request)
         reply = self._replies.pop(0)
         yield reply if isinstance(reply, StreamDone) else reply()
+
+
+def _start(connection: _Connection, text: str) -> asyncio.Task[None]:
+    """A run the way the receive loop starts one, so that closing Flow finds it."""
+
+    run_id = connection.reserve_run_identity()
+    task = asyncio.create_task(connection.run_prompt(text))
+    assert connection.session_id is not None
+    run_registry.register_session_run(
+        connection.session_id, task, cancel=connection.stop, run_id=run_id
+    )
+    connection.attach_task(task)
+    return task
 
 
 async def _connection(
@@ -153,13 +168,145 @@ async def test_a_slow_snapshot_does_not_delay_saving_the_answer(tmp_path) -> Non
     connection, _socket, store, session_id = await _connection(tmp_path, loop, "coding")
     connection.configure_checkpoints(git)
 
-    run = asyncio.create_task(connection.run_prompt("change it"))
+    run = _start(connection, "change it")
     await asyncio.wait_for(git.waiting.wait(), WAIT_S)
     kept = [message.content for message in await store.messages(session_id)]
-    run.cancel()
-    await asyncio.gather(run, return_exceptions=True)
-
     assert kept == ["change it", None, "touched", "All done."]
+
+    await run_registry.shutdown_session_runs(0.05)
+
+    # Finished work is not called interrupted: that offers to go on with it.
+    messages = await store.messages(session_id)
+    assert [message.content for message in messages] == kept
+    assert not messages[-1].incomplete
+    await SessionStore(tmp_path / "runs.db").interrupt_incomplete_runs()
+    ended = (await store.runs(session_id, 1))[0]
+    assert (ended.status, ended.outcome) == ("completed", "success")
+    assert run.cancelled()
+
+
+class _Stuck(_Touch):
+    """A step that needs longer to stop than Flow waits when it closes."""
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        del args, ctx
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.3)
+        raise AssertionError("never reached")
+
+
+@pytest.mark.asyncio
+async def test_a_step_cut_off_by_closing_flow_is_answered(tmp_path) -> None:
+    # Saved as it stood, the call had no answer. A model's service refuses such a
+    # conversation, so nothing could be sent in that task any more.
+    model = _Model(_calls("touch"))
+    loop = _loop(model, _Stuck())
+    connection, socket, store, session_id = await _connection(tmp_path, loop)
+    _start(connection, "run it")
+    async with asyncio.timeout(WAIT_S):
+        while not socket.told("tool_started"):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+
+    await run_registry.shutdown_session_runs(0.05)
+    await SessionStore(tmp_path / "runs.db").interrupt_incomplete_runs()
+
+    question, asked, answer, last = await store.messages(session_id)
+    assert (question.role, question.content) == ("user", "run it")
+    assert [call.id for call in asked.tool_calls] == ["call-touch"]
+    assert (answer.role, answer.tool_call_id) == ("tool", "call-touch")
+    assert "Flow closed" in str(answer.content)
+    assert (last.role, last.content) == ("assistant", CUT_OFF_TEXT)
+    assert last.incomplete
+    assert (await store.runs(session_id, 1))[0].outcome == "interrupted"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_could_not_be_saved_is_restored_at_the_next_start(
+    tmp_path,
+) -> None:
+    class Streaming(_Model):
+        async def stream(
+            self, request: CompletionRequest
+        ) -> AsyncIterator[StreamDone | StreamTextDelta]:
+            self.requests.append(request)
+            yield StreamTextDelta("A long answer.")
+            yield _says("A long answer.")
+
+    connection, _socket, _store, session_id = await _connection(
+        tmp_path, _loop(Streaming())
+    )
+    store = _BusyStore(tmp_path / "runs.db")
+    store.fail = 2
+    connection._store = store
+    _start(connection, "ask")
+    await asyncio.wait_for(store.saving.wait(), WAIT_S)
+    closing = asyncio.create_task(run_registry.shutdown_session_runs(0.05))
+    await asyncio.sleep(0.2)
+    store.release.set()
+    await asyncio.wait_for(closing, WAIT_S)
+    assert await store.messages(session_id) == []
+
+    # A run called finished is not looked at again, and the answer was gone.
+    await SessionStore(tmp_path / "runs.db").interrupt_incomplete_runs()
+
+    assert [message.content for message in await store.messages(session_id)] == [
+        "ask",
+        "A long answer.",
+    ]
+
+
+class _BusyStore(SessionStore):
+    """Another part of Flow holds the database while the answer is saved."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.saving = asyncio.Event()
+        self.release = asyncio.Event()
+        self.fail = 0
+
+    async def append_many(
+        self,
+        session_id: str,
+        messages: list[ChatMessage],
+        *,
+        run_id: str | None = None,
+    ) -> None:
+        self.saving.set()
+        await self.release.wait()
+        if self.fail:
+            self.fail -= 1
+            raise sqlite3.OperationalError("database is locked")
+        await super().append_many(session_id, messages, run_id=run_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_save_fails", [False, True])
+async def test_closing_flow_during_the_save_stores_the_answer_once(
+    tmp_path, first_save_fails: bool
+) -> None:
+    connection, _socket, _store, session_id = await _connection(
+        tmp_path, _loop(_Model(_says("A long answer.")))
+    )
+    store = _BusyStore(tmp_path / "runs.db")
+    store.fail = int(first_save_fails)
+    connection._store = store
+    _start(connection, "ask")
+    await asyncio.wait_for(store.saving.wait(), WAIT_S)
+
+    closing = asyncio.create_task(run_registry.shutdown_session_runs(0.05))
+    await asyncio.sleep(0.2)
+    store.release.set()
+    await asyncio.wait_for(closing, WAIT_S)
+
+    # Once, whole, and without a line about an error: the answer was finished.
+    messages = await store.messages(session_id)
+    assert [(m.content, m.incomplete) for m in messages] == [
+        ("ask", False),
+        ("A long answer.", False),
+    ]
+    assert (await store.runs(session_id, 1))[0].status == "completed"
 
 
 def test_shutdown_leaves_time_to_save_before_the_desktop_gives_up() -> None:
@@ -228,6 +375,37 @@ async def test_a_message_typed_in_the_last_allowed_step_is_answered(tmp_path) ->
 
     await connection.run_prompt("do it")
 
+    assert content_text(loop.history[-1].content) == "4."
+    assert _run_end(socket)["status"] == "completed"
+
+
+class _HandOver(_Touch):
+    """A step the user takes over: it ends the turn without another model call."""
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        del args, ctx
+        return ToolResult(ok=True, output="The user does this.", terminate=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_turns", [1, 5])
+async def test_a_message_typed_before_the_user_takes_over_is_answered(
+    tmp_path, max_turns: int
+) -> None:
+    connection: _Connection
+
+    def handing_over() -> StreamDone:
+        assert connection.steer_agent("and what is 2+2?")
+        return _calls("touch")
+
+    model = _Model(handing_over, _says("4."))
+    loop = _loop(model, _HandOver(), max_turns=max_turns)
+    connection, socket, _store, _session_id = await _connection(tmp_path, loop)
+
+    await connection.run_prompt("do it")
+
+    asked = [str(m.content) for m in loop.history if m.role == "user"]
+    assert asked == ["do it", "and what is 2+2?"]
     assert content_text(loop.history[-1].content) == "4."
     assert _run_end(socket)["status"] == "completed"
 
@@ -415,6 +593,15 @@ async def test_only_the_newest_research_run_is_offered_again(tmp_path) -> None:
         # How the research pipeline writes: its first heading is a section.
         ("## Findings\n\nThe tide turns twice.", "Why do tides turn twice a day?"),
         ("#\n\n## Findings", "Why do tides turn twice a day?"),
+        # A comment in a code block, before or after the first heading.
+        (
+            "## Setup\n\n```bash\n# install the tool\npip install x\n```",
+            "Why do tides turn twice a day?",
+        ),
+        ("```sh\n# a comment\n```\n# Tides, explained", "Tides, explained"),
+        # A section further down is not what the whole report is called.
+        ("## Findings\n\nText\n\n# Appendix", "Why do tides turn twice a day?"),
+        ("Here is the report.\n\n# Tides, explained", "Tides, explained"),
     ],
 )
 def test_a_report_is_called_by_its_question(markdown: str, title: str) -> None:

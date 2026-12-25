@@ -8,6 +8,20 @@ from ..settings.models import ProviderCapabilities
 from .controls import ReasoningEffort
 
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+#: Among a model's capability names: it can think, and does only when asked to.
+THINKS_WHEN_ASKED = "thinking:when_asked"
+
+
+def thinks_only_when_asked(raw: dict[str, Any]) -> bool:
+    """Whether OpenRouter's entry says the model does not think by default."""
+
+    metadata = raw.get("reasoning")
+    if not isinstance(metadata, dict) or metadata.get("mandatory") is True:
+        return False
+    enabled = metadata.get("default_enabled")
+    if isinstance(enabled, bool):
+        return not enabled
+    return bool(metadata.get("default_effort") == "none")
 
 
 def reasoning_metadata(raw: dict[str, Any]) -> dict[str, Any]:

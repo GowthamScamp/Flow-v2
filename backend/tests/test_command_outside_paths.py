@@ -39,6 +39,14 @@ OUTSIDE = [
     "python tool.py --out=../../report.txt",
     "sort < ../input.txt",
     "ls /c/Users",
+    # The shell did not go where the ``cd`` says, or came back.
+    "cd no/such; cat ../../notes.txt",
+    "cd no/such\ncat ../notes.txt",
+    "cd no/such || cat ../notes.txt",
+    "(cd src); cat ../notes.txt",
+    "cd src | cat ../notes.txt",
+    "cd src; cd -; cat ../notes.txt",
+    "false && cd src; cat ../notes.txt",
 ]
 
 INSIDE = [
@@ -47,6 +55,9 @@ INSIDE = [
     "cat src/a.py",
     r"cd src && type a.py",
     r"cd src && type ..\README.md",
+    "cd src; cat ../README.md",
+    "(cd src && cat ../README.md)",
+    "mkdir -p new/deep && cd new/deep && cat ../../README.md",
     "git status",
     "npm test",
     "python -m pytest tests",
@@ -58,6 +69,7 @@ INSIDE = [
 
 @pytest.mark.parametrize("command", OUTSIDE)
 def test_a_command_naming_a_path_outside_always_asks(tmp_path: Path, command: str):
+    (tmp_path / "src").mkdir()
     result = evaluate_command(command, workspace=tmp_path)
     assert result.verdict is not Verdict.ALLOW, command
     if result.verdict is Verdict.NEEDS_APPROVAL:
@@ -68,6 +80,7 @@ def test_a_command_naming_a_path_outside_always_asks(tmp_path: Path, command: st
 def test_a_command_inside_the_workspace_is_not_asked_for_it(
     tmp_path: Path, command: str
 ):
+    (tmp_path / "src").mkdir()
     result = evaluate_command(command, workspace=tmp_path)
     assert "outside the workspace" not in result.reason, command
 
@@ -79,6 +92,9 @@ def test_the_workspace_by_its_full_path_is_inside():
     inside = workspace / "src" / "a.py"
     result = evaluate_command(f'type "{inside}"', workspace=workspace)
     assert "outside the workspace" not in result.reason
+    # Going there by its full path leaves the command at the top of it.
+    command = f'cd "{workspace.as_posix()}" && cat ../notes.txt'
+    assert evaluate_command(command, workspace=workspace).always_ask
     sibling = workspace.parent / f"{workspace.name}-other" / "a.py"
     assert evaluate_command(f'type "{sibling}"', workspace=workspace).always_ask
 

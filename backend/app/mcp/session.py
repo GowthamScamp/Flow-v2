@@ -31,6 +31,7 @@ from .protocol import (
     McpTimeout,
     McpTool,
     Message,
+    SessionEnded,
     error_of,
     error_response,
     notification,
@@ -97,10 +98,13 @@ class ClientSession:
         *,
         name: str = "server",
         request_timeout_s: float = REQUEST_TIMEOUT_S,
+        start_timeout_s: float | None = None,
     ) -> None:
         self._transport = transport
         self._name = name
         self._timeout = request_timeout_s
+        #: How long the server may take to be there at all.
+        self._start_timeout = start_timeout_s or request_timeout_s
         self._ids = itertools.count(1)
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._reader: asyncio.Task[None] | None = None
@@ -137,7 +141,7 @@ class ClientSession:
                 "capabilities": {},
                 "clientInfo": CLIENT_INFO,
             },
-            timeout_s=self._timeout,
+            timeout_s=self._start_timeout,
         )
         version = result.get("protocolVersion")
         if version not in SUPPORTED_VERSIONS:
@@ -216,6 +220,8 @@ class ClientSession:
         self, method: str, params: dict[str, Any], *, timeout_s: float
     ) -> dict[str, Any]:
         if not self._transport.alive or self._reader_ended:
+            if getattr(self._transport, "session_ended", False):
+                raise SessionEnded(f"{self._name} ended the session.")
             raise McpClosed(f"{self._name} is not running.")
         request_id = next(self._ids)
         future: asyncio.Future[dict[str, Any]] = (

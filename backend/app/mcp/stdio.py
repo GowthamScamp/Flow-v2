@@ -15,9 +15,9 @@ import re
 import subprocess
 import sys
 from collections import deque
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 
-from ..audit import redact_sensitive
+from ..audit import hide_forms, redact_sensitive, secret_forms
 from ..sandbox.job import CommandJob, contain
 from ..sandbox.process import end_command, scrubbed_environment
 from .protocol import MAX_MESSAGE_BYTES, McpClosed, McpError, Message, decode, encode
@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 #: Lines of the server's stderr kept for its status.
 STDERR_LINES = 200
+#: How long a server Flow starts may take until it answers, in Settings and in a
+#: task: the first run of one through ``npx`` or ``uvx`` downloads it.
+START_TIMEOUT_S = 90.0
 
 #: Characters cmd.exe reads as its own, not as part of an argument.
 _CMD_SPECIAL = re.compile(r'[&|<>^()%!"\r\n]')
@@ -67,10 +70,13 @@ class StdioTransport:
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
         name: str = "server",
+        secrets: Collection[str] = (),
     ) -> None:
         self._command = command
         self._args = tuple(args)
         self._env = dict(env or {})
+        #: The values among ``env`` that no message may show.
+        self._secrets = secret_forms(secrets)
         self._cwd = cwd
         self._name = name
         self._process: asyncio.subprocess.Process | None = None
@@ -218,9 +224,12 @@ class StdioTransport:
                 self._keep_stderr(line.decode("utf-8", errors="replace"))
 
     def _keep_stderr(self, text: str) -> None:
-        cleaned = str(redact_sensitive(text.rstrip(), limit=500))
+        # The known ones first: of one with spaces in it, the general rule takes the
+        # first word and leaves the others to be read.
+        text = hide_forms(text.rstrip(), self._secrets)
+        cleaned = str(redact_sensitive(text, limit=500))
         if cleaned:
             self._stderr.append(cleaned)
 
 
-__all__ = ["STDERR_LINES", "StdioTransport", "batch_command_line"]
+__all__ = ["START_TIMEOUT_S", "STDERR_LINES", "StdioTransport", "batch_command_line"]

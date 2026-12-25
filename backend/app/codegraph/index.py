@@ -25,7 +25,6 @@ import posixpath
 import re
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 from collections import Counter, defaultdict
@@ -55,6 +54,7 @@ from .extract import (
     outline_json,
 )
 from .project import ProjectConfig, is_project_config
+from .standard_library import is_standard_module
 
 _log = logging.getLogger(__name__)
 
@@ -712,9 +712,10 @@ class WorkspaceIndex:
         ``import logging`` is Python's own even where the project has an
         app/utils/logging.py; that one is ``app.utils.logging``. A file at the
         top of the project does take the library's place, as it does in Python.
+        A name the library does not have (``email.sender``) is the project's.
         """
 
-        if module[0] not in sys.stdlib_module_names:
+        if not is_standard_module(".".join(module)):
             return False
         stem = "/".join(module)
         return not found.startswith((f"{stem}.", f"{stem}/__init__."))

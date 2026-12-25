@@ -552,8 +552,9 @@ async def run_turn(
 
         if state.terminate:
             # Every call asked to end the turn: no further model call, unless
-            # the user typed something for the model to read (as in Pi).
-            waiting = io.take_steering()
+            # the user typed something for the model to read (as in Pi). After
+            # the last step it stays for the next pass, which can still answer.
+            waiting = io.take_steering() if index + 1 < limit else []
             if not waiting:
                 for event in ended():
                     yield event

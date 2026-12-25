@@ -475,6 +475,24 @@ async def test_the_environment_has_no_credentials_but_those_given(
     }
 
 
+@guarded()
+async def test_a_server_gets_nothing_the_desktop_app_sets_for_flow(
+    opened: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATA_DIR", "C:/Users/me/AppData/Roaming/code-chat/data")
+    monkeypatch.setenv("FLOW_INSTALLED", "1")
+    names = ["DATA_DIR", "FLOW_INSTALLED"]
+
+    session, _ = await opened()
+    result = await session.call_tool("env", {"names": names})
+    assert json.loads(result.text) == dict.fromkeys(names)
+
+    # A DATA_DIR the user wrote into the server's own settings is the server's.
+    session, _ = await opened(env={"DATA_DIR": "D:/notes"})
+    result = await session.call_tool("env", {"names": names})
+    assert json.loads(result.text) == {"DATA_DIR": "D:/notes", "FLOW_INSTALLED": None}
+
+
 # ---- a launcher that is a batch file, as npx is on Windows ----------------------
 
 
@@ -548,3 +566,38 @@ async def test_a_server_that_stops_reading_ends_the_call_at_its_time_limit() -> 
             await session.call_tool("echo", {"text": "x" * 4_000_000}, timeout_s=0.3)
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize(
+    ("printed", "kept"),
+    [
+        ("raw -----BEGIN KEY-----", "raw [secret]"),
+        ("MIIabc123secretline", "[secret]"),
+        ("env was {'v': 'pa\"ss\\\\word\\'9'}", "env was {'v': '[secret]'}"),
+        ('env was {"v": "pa\\"ss\\\\word\'9"}', 'env was {"v": "[secret]"}'),
+        ("server is starting", "server is starting"),
+    ],
+)
+def test_a_secret_is_hidden_however_a_server_prints_it(printed: str, kept: str) -> None:
+    """A key file is printed a line at a time, and a settings dump quotes it."""
+
+    key = "-----BEGIN KEY-----\nMIIabc123secretline\n-----END KEY-----"
+    transport = StdioTransport("x", secrets=[key, "pa\"ss\\word'9", "s"])
+    transport._keep_stderr(printed)
+    assert transport.stderr_tail() == [kept]
+
+
+def test_a_secret_with_spaces_is_not_half_shown() -> None:
+    # Google's app passwords have them. The general rule took "abcd" for the
+    # password and showed the rest, in Settings.
+    transport = StdioTransport(
+        "server",
+        env={"MAIL_PASSWORD": "abcd efgh ijkl mnop", "USER": "ana"},
+        secrets=["abcd efgh", "abcd efgh ijkl mnop"],
+    )
+
+    transport._keep_stderr("Login of ana failed with password: abcd efgh ijkl mnop\n")
+
+    (line,) = transport.stderr_tail()
+    assert "ana failed" in line
+    assert not any(part in line for part in ("abcd", "efgh", "ijkl", "mnop"))

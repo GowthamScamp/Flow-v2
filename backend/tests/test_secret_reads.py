@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from app.sandbox.shell import POWERSHELL, Shell
-from app.tools.code import secret_reads
+from app.tools.code import secret_reads, shell_folders
 from app.tools.code.policy import (
     DEFAULT_SAFE_COMMANDS,
     Verdict,
@@ -26,7 +26,8 @@ from app.tools.code.shell_parse import parse_command
 
 @pytest.fixture(autouse=True)
 def _bash(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(secret_reads, "host_shell", lambda: Shell("bash", "bash"))
+    for module in (secret_reads, shell_folders):
+        monkeypatch.setattr(module, "host_shell", lambda: Shell("bash", "bash"))
 
 
 @pytest.fixture
@@ -78,11 +79,45 @@ PRINTS_A_SECRET = [
     "grep PASSWORD config/*",
     "egrep -r API_KEY .",
     "git status && grep -rn API_KEY .",
-    "rg --hidden --no-ignore -n token",
-    "rg -uu token",
-    "rg -uuu token .",
-    "rg -L --hidden --no-ignore token",
-    "rg -g '.env*' token",
+    "rg --hidden --no-ignore -n TOKEN",
+    "rg -uu TOKEN",
+    "rg -uuu TOKEN .",
+    "rg -L --hidden --no-ignore TOKEN",
+    "rg -g '.env*' TOKEN",
+    # In either case where the command says so.
+    "grep -rni api_key .",
+    "grep -rn --ignore-case api_key .",
+    "rg -uu -i token",
+    "rg -uu -S token",
+    "rg -uu '(?i)token'",
+    # The shell stays where it is: there is no such folder, or the ``cd`` was in a
+    # shell of its own.
+    "cd nosuch; cat .env*",
+    "cd nosuch\ngrep -rn API_KEY .",
+    "(cd src) && cat .env*",
+    "(cd src); cat .env*",
+    "cd src | cat .env*",
+    "echo $(cd src; ls) && cat .env*",
+    "test -d nosuch && cd src; cat .env*",
+    "cd src; cd -; cat .env*",
+    "pushd src; popd; cat .env*",
+    'cd src; cd "$(git rev-parse --show-toplevel)"; cat .env*',
+    # And where it goes: in the shell that went there, or by another spelling.
+    "(cd certs && cat *)",
+    "cd -- certs && cat *",
+    "{ cd certs; cat *; }",
+    # Inside what the shell runs over and over, or only if.
+    "if true; then cat .env*; fi",
+    'for f in .env*; do echo "$f"; cat "$f"; done',
+    "for f in certs/*; do grep PRIVATE ${f}; done",
+    # Kinds of file, and options that print every line.
+    "rg -uu -t sh API_KEY",
+    "rg -uu --passthrough zzz",
+    "grep -r --inv zzz .",
+    "git blame certs/*",
+    "git grep -n PASSWORD",
+    "git grep PASSWORD -- config",
+    "git grep --no-index API_KEY",
     "rg --glob='*.env' API_KEY",
     "rg PASSWORD config --no-ignore",
     "rg -e 'BEGIN PRIVATE' certs",
@@ -148,6 +183,18 @@ EVERYDAY = [
     "rg --files",
     "git log --oneline | rg API_KEY",
     "git log --oneline | grep -i key",
+    # As it is written, in capitals or not: grep and rg find nothing in .env.
+    "grep -rn api_key .",
+    "grep -rn password .",
+    "rg -uu token",
+    # What a search looks for is no file.
+    "grep -rn 'process.env' src",
+    "grep -rn process.env.PORT src",
+    "rg -n import.meta.env src",
+    "rg 'process.env' src",
+    "ls -a | grep .env",
+    "grep -rn '../utils' src",
+    "grep -rn '/api/v1' src",
     # Wildcards that stand for no such file.
     "cat *.md",
     "cat src/*.py",
@@ -171,6 +218,10 @@ EVERYDAY = [
     "ruff check .",
     "pytest -q tests/*",
     "cd src && cat *.py",
+    "cd src && cat *",
+    "(cd src && cat *)",
+    "git log --oneline -5",
+    "git diff HEAD~1 -- src/app.py",
     "grep 'x$' README.md",
     'echo "it costs 5$"',
 ]
@@ -187,7 +238,25 @@ def test_everyday_commands_still_run_without_a_question(
 
 
 @pytest.mark.parametrize(
-    "command", ["cat .env*", "grep -rn API_KEY .", "rg --hidden --no-ignore -n token"]
+    "command",
+    [
+        "git grep -n process.env",
+        # In .env, which .gitignore names.
+        "git grep -n API_KEY",
+        "mkdir -p out && cd out && cat ../README.md",
+        "for f in src/*.py; do cat $f; done",
+        "for f in *.json; do cat $f; done",
+        "npm install && cd src && cat *",
+    ],
+)
+def test_so_do_those_no_list_names(project: Path, command: str) -> None:
+    result = evaluate_command(command, workspace=project)
+
+    assert result.verdict is Verdict.ALLOW, result.reason
+
+
+@pytest.mark.parametrize(
+    "command", ["cat .env*", "grep -rn API_KEY .", "rg --hidden --no-ignore -n TOKEN"]
 )
 def test_with_no_secret_file_there_is_nothing_to_ask(
     tmp_path: Path, command: str
@@ -212,6 +281,49 @@ def test_an_ignored_file_counts_only_where_ripgrep_reads_it(project: Path) -> No
     # Outside a repository ripgrep pays .gitignore no heed.
     (project / ".gitignore").write_text("secrets.json\n", encoding="utf-8")
     (project / ".git").rmdir()
+    assert evaluate_command(command, workspace=project).always_ask
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git show HEAD:secrets.json",
+        "git show :secrets.json",
+        "git log -L 1,3:secrets.json",
+        "git log -L1,3:secrets.json",
+        "git cat-file -p HEAD:config/secrets.json",
+    ],
+)
+def test_a_secret_file_git_shows_by_another_spelling_is_asked_about(
+    project: Path, command: str
+) -> None:
+    assert evaluate_command(command, workspace=project).always_ask
+
+
+def test_what_a_search_looks_for_hides_no_file_it_looks_in(project: Path) -> None:
+    for command in (
+        "grep API_KEY .env",
+        "grep -e API_KEY .env",
+        "grep --regexp=API_KEY .env",
+        "grep -A 2 API_KEY .env",
+        "grep -f words.txt .env",
+        "grep .env .env",
+        "rg API_KEY .env",
+        "rg -g .env API_KEY",
+        "then grep API_KEY .env",
+        "git grep --no-index API_KEY .env",
+        "grep API_KEY ../other.txt",
+        "rg API_KEY C:/Windows/win.ini",
+    ):
+        assert evaluate_command(command, workspace=project).always_ask, command
+
+
+def test_a_cd_in_a_group_lasts_in_powershell(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = "(cd certs); cat *"
+    assert not evaluate_command(command, workspace=project).always_ask
+    monkeypatch.setattr(shell_folders, "host_shell", lambda: POWERSHELL)
     assert evaluate_command(command, workspace=project).always_ask
 
 

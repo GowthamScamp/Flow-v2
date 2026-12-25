@@ -22,6 +22,7 @@ workspace always asks.
 | `policy.py`          | The command policy every shell-running tool shares                     |
 | `secret_reads.py`    | Which secret file a command would print without naming it              |
 | `shell_parse.py`     | Reads a shell command far enough to judge each part                    |
+| `shell_folders.py`   | Which folder each command in a line runs in                            |
 | `gate.py`            | The approval gate for tools that change or run things                  |
 | `git_tool.py`        | `git`: inspect the repository; branch or commit with approval          |
 | `graph_query.py`     | `graph_query`: structural questions answered from the code graph       |

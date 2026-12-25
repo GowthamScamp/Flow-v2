@@ -16,7 +16,7 @@ from ..settings.models import ProviderCapabilities
 from .base import CompletionRequest
 from .controls import ReasoningEffort, ReasoningOptions
 from .errors import ProviderConfigurationError
-from .model_metadata import EFFORTS
+from .model_metadata import EFFORTS, THINKS_WHEN_ASKED
 
 #: Output tokens kept for thinking, on top of a call's own limit, by effort.
 #: Providers that turn an effort into a share of the whole limit (OpenRouter
@@ -39,11 +39,14 @@ def thinking_for(
     Thinking counts against the output limit, so a model that thinks before
     each answer spent all of a small one and wrote nothing. ``chosen`` is what
     the user asked for; without it such a call takes the lowest effort the
-    model supports. A model that cannot think is asked as before.
+    model supports. A model that cannot think is asked as before, and so is one
+    that thinks only when asked: naming any effort would switch it on.
     """
 
     if not (capabilities.reasoning or capabilities.reasoning_mandatory):
         return chosen, 0
+    if chosen is None and THINKS_WHEN_ASKED in capabilities.raw:
+        return None, 0
     if chosen is None:
         efforts = capabilities.reasoning_efforts
         lowest = min(efforts, key=EFFORTS.index) if efforts else None

@@ -24,6 +24,7 @@ from app import api_apps, services
 from app import config as config_module
 from app.audit import reset_audit_log
 from app.main import app
+from app.mcp import stdio
 from app.mcp.catalog import pin
 from app.mcp.protocol import parse_tool
 from app.settings import MemorySecretStore
@@ -484,7 +485,7 @@ def test_a_server_that_does_not_answer_is_reported_and_stopped(
     apps_api, fake_server, monkeypatch
 ):
     client, _ = apps_api
-    monkeypatch.setattr(api_apps, "START_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(stdio, "START_TIMEOUT_S", 1.0)
     server = _add(client, _stdio_body(fake_server, env={"FAKE_HANG": "1"}))
 
     response = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/discover")
@@ -549,7 +550,7 @@ def test_a_server_that_cannot_start_says_why_without_its_secrets(apps_api, tmp_p
 
 def test_a_server_flow_starts_has_time_for_a_first_download() -> None:
     # client.ts waits 120 s; closing the server takes up to 10 more.
-    assert 90 <= api_apps.START_TIMEOUT_S <= 105
+    assert 90 <= stdio.START_TIMEOUT_S <= 105
 
 
 def test_checking_waits_for_apps_and_connectors_to_be_on(apps_api, fake_server):

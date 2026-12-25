@@ -102,10 +102,11 @@ class RobotsCache:
     async def _load(self, origin: str) -> robotparser.RobotFileParser | None:
         try:
             status, body = await self._fetch(f"{origin}/robots.txt")
-        except Exception:
-            # An unreadable robots.txt does not forbid reading; it is logged so
-            # a site that is down for everything is still visible.
-            _log.info("robots.txt unavailable for %s", origin, exc_info=True)
+        except Exception as exc:
+            # An unreadable robots.txt does not forbid reading. Logged without
+            # the site, which tells what was researched; so does the reason's
+            # own text, which can name the host.
+            _log.info("A site's robots.txt is unavailable (%s)", type(exc).__name__)
             return None
         parser = robotparser.RobotFileParser()
         if status in {401, 403}:

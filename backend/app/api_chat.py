@@ -33,7 +33,7 @@ from .attachments import AttachmentError, AttachmentService, attachment_wire
 from .auth import require_http_auth
 from .conversation_io import (
     ConversationImportError,
-    export_body,
+    export_blocks,
     export_json,
     export_markdown,
     export_title,
@@ -42,7 +42,7 @@ from .conversation_io import (
 )
 from .memory.catalog import MARK_END, MARK_START, ProjectRow
 from .memory.db import SOFT_DELETE_GRACE_SECONDS, ArtifactRow, SessionStore
-from .reports import markdown_to_html, render_docx, render_pdf
+from .reports import Block, markdown_to_html, render_docx, render_pdf
 from .session_binding import item_noun, session_snapshots
 from .settings.models import ConversationSettings
 
@@ -132,15 +132,15 @@ def deleted_payload(session_id: str, deleted_at: float) -> dict[str, Any]:
 # -- export / import ---------------------------------------------------------
 
 
-#: What each document format is made with, from the Markdown of the conversation.
-_DOCUMENTS: dict[str, tuple[Callable[[str, str], bytes], str]] = {
+#: What each document format is made with, from the parts of the conversation.
+_DOCUMENTS: dict[str, tuple[Callable[[str, list[Block]], bytes], str]] = {
     "docx": (
         render_docx,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ),
     "pdf": (partial(render_pdf, footer="Exported from Flow"), "application/pdf"),
     "html": (
-        lambda title, body: markdown_to_html(title, body).encode("utf-8"),
+        lambda title, blocks: markdown_to_html(title, blocks).encode("utf-8"),
         "text/html; charset=utf-8",
     ),
 }
@@ -166,8 +166,8 @@ async def export_session(
     if format == "md":
         markdown = export_markdown(session, path, attachments)
         return Response(content=markdown, media_type="text/markdown; charset=utf-8")
-    title, body = export_title(session), export_body(path, attachments)
-    if len(body.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+    blocks = export_blocks(path, attachments)
+    if sum(len(block.words.encode("utf-8")) for block in blocks) > MAX_DOCUMENT_BYTES:
         raise HTTPException(
             status_code=413,
             detail={
@@ -178,7 +178,7 @@ async def export_session(
         )
     render, media_type = _DOCUMENTS[format]
     return Response(
-        content=await asyncio.to_thread(render, title, body),
+        content=await asyncio.to_thread(render, export_title(session), blocks),
         media_type=media_type,
         # A file to keep, never a page shown under Flow's own address.
         headers={"Content-Disposition": "attachment"},

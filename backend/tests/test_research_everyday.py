@@ -222,6 +222,10 @@ TOWER = [
         '"The tower is 330 metres tall." [E1] **It was built in 1889.** [E2]',
         "The tower is 330 metres tall [E1]. It was built in 1889 [E2].",
         "The tower is 330 metres tall [E1]. [E2] It was built in 1889.",
+        # The note the writer is asked for, before or after the tag.
+        "The tower is 330 metres tall. (single source) [E1] It was built in 1889. [E2]",
+        "The tower is 330 metres tall. *(eine Quelle)* [E1] It was built in 1889. [E2]",
+        "The tower is 330 metres tall (single source). [E1] It was built in 1889. [E2]",
         # Tags first, on every line or before every sentence, stay where they are.
         "- [E1] The tower is 330 metres tall.\n- [E2] It was built in 1889.\n",
         "[E1] The tower is 330 metres tall. [E2] It was built in 1889.",
@@ -236,6 +240,12 @@ def test_a_citation_counts_for_its_own_sentence_wherever_it_is_written(draft):
 
 def test_a_tag_that_begins_the_next_sentence_is_not_the_last_ones():
     found = check("The tower is very tall indeed. [E2] gives 1889 for it.", TOWER)
+
+    assert (found.sentences, found.cited, found.matched) == (2, 1, 1)
+
+
+def test_a_sentence_in_brackets_keeps_its_own_citation():
+    found = check("The tower is very tall. (It was built in 1889.) [E2]", TOWER)
 
     assert (found.sentences, found.cited, found.matched) == (2, 1, 1)
 
@@ -568,6 +578,81 @@ async def test_a_message_is_taken_until_the_writing_starts(mode, stage, taken):
     assert written and all(("focus on Texas" in prompt) is taken for prompt in written)
     assert bool(_updates(events, "steer")) is taken
     assert not pipeline.steer("too late")
+
+
+@pytest.mark.parametrize("mode", ["standard", "deep"])
+async def test_a_direction_is_still_followed_after_resume(mode: str):
+    """The run was saved once, before the search: what the user typed during it
+    was confirmed on screen, and gone when a stopped or closed run was resumed."""
+
+    saved: list[tuple[str, dict[str, Any]]] = []
+    first = asyncio.Event()
+
+    async def save(stage: str, state: dict[str, Any]) -> None:
+        await asyncio.sleep(0.01)
+        saved.append((stage, json.loads(json.dumps(state))))
+        first.set()
+
+    model = Listening("nothing", lambda: None)
+    search = FakeSearch(delay=5)
+    pipeline, _, notes = _pipeline(
+        model,
+        search,
+        _scaled(PRESETS[mode], 0.2),
+        style="detailed" if mode == "deep" else "chat",
+    )
+    pipeline._save_state = save
+    cancel = CancelToken()
+    run = asyncio.ensure_future(_run(pipeline, cancel))
+    await asyncio.wait_for(first.wait(), 5)
+    assert pipeline.steer("focus on Texas") and pipeline.steer("and on 1963")
+    cancel.cancel()
+    await run
+
+    stage, state = saved[-1]
+    assert (stage, state["steering"]) == ("research", ["focus on Texas", "and on 1963"])
+
+    search.delay = 0
+    model.prompts.clear()
+    saved.clear()
+    resume = {"stage": stage, "state": state}
+    async for _ in pipeline.run_turn("", resume=resume, resume_notes=notes.all()):
+        pass
+    written = [
+        prompt
+        for system, prompt in model.prompts
+        if "write a research answer" in system
+    ]
+    assert written and all("focus on Texas" in prompt for prompt in written)
+    # Nothing is saved over the delivered run.
+    assert saved[-1][0] == "delivered"
+
+
+async def test_a_direction_typed_during_the_first_save_is_the_one_that_stays():
+    """That save, the slower one, came last and put back the run without it."""
+
+    saved: list[list[str]] = []
+    saving = asyncio.Event()
+
+    async def save(_stage: str, state: dict[str, Any]) -> None:
+        steering = list(state["steering"])
+        saving.set()
+        await asyncio.sleep(0 if steering else 0.05)
+        saved.append(steering)
+
+    pipeline, _, _ = _pipeline(
+        Listening("nothing", lambda: None), FakeSearch(delay=5), _standard()
+    )
+    pipeline._save_state = save
+    cancel = CancelToken()
+    run = asyncio.ensure_future(_run(pipeline, cancel))
+    await asyncio.wait_for(saving.wait(), 5)
+    assert pipeline.steer("focus on Texas")
+    await asyncio.sleep(0.1)
+    cancel.cancel()
+    await run
+
+    assert saved == [[], ["focus on Texas"]]
 
 
 async def test_a_message_during_a_plain_reply_is_not_taken():

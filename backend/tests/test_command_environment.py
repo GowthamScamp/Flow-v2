@@ -9,6 +9,7 @@ errors at the end of long output were lost.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -22,10 +23,11 @@ from app.sandbox import local_sandbox as local_sandbox_module
 from app.sandbox import shell as shell_module
 from app.sandbox.base import BoundedText
 from app.sandbox.local_sandbox import LocalSandbox
-from app.sandbox.process import command_environment
+from app.sandbox.process import command_environment, scrubbed_environment
 from app.sandbox.pty_process import pty_available
 from app.sandbox.shell import POWERSHELL, Shell, git_bash_candidates, host_shell
 from app.tools.base import ApprovalDecision, ApprovalMode, ToolContext
+from app.tools.code import git_tool
 from app.tools.code.run_tests import RunTestsTool, detect_test_command
 
 
@@ -178,21 +180,79 @@ def test_commands_get_plain_output_and_no_secrets(
     assert env["CI"] == "1"
 
 
-def test_commands_get_nothing_the_desktop_app_sets_for_flow(
+#: What desktop/electron/main.cjs sets for the backend, the token apart.
+SET_FOR_FLOW = {
+    "DATA_DIR": "C:/Users/me/AppData/Roaming/code-chat/data",
+    "FRONTEND_DIR": "C:/Flow/resources/frontend",
+    "FLOW_DESKTOP_LOG_PATH": "C:/Users/me/AppData/Roaming/code-chat/desktop.log",
+    "FLOW_INSTALLED": "1",
+}
+
+
+@pytest.fixture(params=["installed", "from source"])
+def in_the_desktop_app(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Started by the shell, which marks itself installed only when it is."""
+    for name, value in SET_FOR_FLOW.items():
+        monkeypatch.setenv(name, value)
+    if request.param == "from source":
+        monkeypatch.delenv("FLOW_INSTALLED")
+
+
+@pytest.mark.usefixtures("in_the_desktop_app")
+def test_no_program_gets_what_the_desktop_app_sets_for_flow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Flow's own tests, run by Flow, used the user's real database.
-    ours = ("DATA_DIR", "FRONTEND_DIR", "FLOW_DESKTOP_LOG_PATH")
-    for name in ours:
-        monkeypatch.setenv(name, "C:/somewhere")
-    monkeypatch.setenv("FLOW_INSTALLED", "1")
+    monkeypatch.setenv("MY_PROJECTS_DATA", "stays")
+    for env in (command_environment(), scrubbed_environment()):
+        # Names only: a failure would print the whole environment.
+        passed_on = sorted(SET_FOR_FLOW.keys() & env.keys())
+        assert passed_on == []
+        assert env["MY_PROJECTS_DATA"] == "stays"
 
-    env = command_environment()
 
-    assert not {*ours, "FLOW_INSTALLED"} & set(env)
-    # Run from source, what the developer set stays.
-    monkeypatch.delenv("FLOW_INSTALLED")
+def test_a_backend_started_by_hand_passes_on_what_the_developer_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in SET_FOR_FLOW:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DATA_DIR", "C:/somewhere")
     assert command_environment()["DATA_DIR"] == "C:/somewhere"
+    assert scrubbed_environment()["DATA_DIR"] == "C:/somewhere"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.usefixtures("in_the_desktop_app")
+@pytest.mark.asyncio
+async def test_a_projects_git_hook_does_not_get_it_either(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = str(shutil.which("git"))
+    # Settings of its own, never those of whoever runs the tests.
+    settings = tmp_path / "global.gitconfig"
+    settings.write_text("[user]\n\tname = t\n\temail = t@example.com\n", "utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    await git_tool._run_git(git, repo, ["init", "-q"], 30)
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nenv > seen.txt\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+
+    added = await git_tool._run_git(git, repo, ["add", "a.txt"], 30)
+    done = await git_tool._run_git(git, repo, ["commit", "-q", "-m", "First"], 30)
+
+    assert (added.returncode, done.returncode) == (0, 0), done.stderr
+    seen = (repo / "seen.txt").read_text(encoding="utf-8", errors="replace")
+    names = {line.split("=", 1)[0] for line in seen.splitlines()}
+    assert "GIT_TERMINAL_PROMPT" in names, "the hook did not run"
+    passed_on = sorted(SET_FOR_FLOW.keys() & names)
+    assert passed_on == []
 
 
 def test_long_output_keeps_its_start_and_its_end() -> None:

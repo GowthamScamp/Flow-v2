@@ -13,11 +13,12 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ...sandbox.jail import _real
 from ...sandbox.protected import ask_before_write, is_secret_path
-from .secret_reads import printed_secret
+from .secret_reads import files_git_shows, printed_secret, words_judged_as_paths
+from .shell_folders import where_each_runs
 from .shell_parse import ParsedCommand, SimpleCommand, parse_command
 
 
@@ -411,15 +412,15 @@ def _escapes(word: str, *, depth: int = 0, workspace: Path | None = None) -> boo
     return False
 
 
-def _depth_after(word: str, depth: int) -> int:
-    """How many folders below the workspace a relative ``cd`` leaves the command."""
+def _escapes_from(
+    word: str, folders: Sequence[str], workspace: Path | None = None
+) -> bool:
+    """Whether a path leaves the workspace from any folder its command may run in."""
 
-    for part in word.replace("\\", "/").split("/"):
-        if part == "..":
-            depth -= 1
-        elif part not in {"", "."}:
-            depth += 1
-    return depth
+    return any(
+        _escapes(word, depth=len(PurePosixPath(folder).parts), workspace=workspace)
+        for folder in folders
+    )
 
 
 def _paths_in(words: Sequence[str]) -> Iterator[str]:
@@ -539,23 +540,17 @@ def _names_outside(parsed: ParsedCommand, workspace: Path | None) -> str | None:
     agent's commands from reaching beyond the folder without the user's say.
     """
 
-    depth = 0
-    for item in parsed.commands:
+    for item, folders in where_each_runs(parsed, workspace):
         if not item.words:
             continue
-        arguments = item.words[1:]
         targets = [target for _, target in item.redirects]
         program = item.words[0].lower().removesuffix(".exe")
         switches = program in _SLASH_SWITCHES
-        for word in (*_paths_in(arguments), *targets):
+        for word in (*_paths_in(words_judged_as_paths(item)), *targets):
             if switches and _SWITCH.match(word):
                 continue
-            if _HOME_VARIABLES.search(word) or _escapes(
-                word, depth=depth, workspace=workspace
-            ):
+            if _HOME_VARIABLES.search(word) or _escapes_from(word, folders, workspace):
                 return word
-        if item.words[0].lower() in _CHANGES_FOLDER and len(arguments) == 1:
-            depth = _depth_after(arguments[0], depth)
     return None
 
 
@@ -565,7 +560,8 @@ def _touches_protected(parsed: ParsedCommand) -> str | None:
     folder = ""
     for item in parsed.commands:
         targets = [target for _, target in item.redirects]
-        for word in (*_paths_in(item.words[1:]), *targets):
+        named = _paths_in(words_judged_as_paths(item))
+        for word in (*named, *files_git_shows(item), *targets):
             # Bash drops a backslash it has no use for: ``.en\v`` is .env.
             if is_secret_path(word) or is_secret_path(word.replace("\\", "")):
                 return f"touching {word}, which may hold secrets"
@@ -694,8 +690,7 @@ def command_allowlisted(
         return False
     if _touches_protected(parsed):
         return False
-    depth = 0
-    for item in parsed.commands:
+    for item, folders in where_each_runs(parsed, workspace):
         words = _program_words(item)
         if words is None or item.expands:
             return False
@@ -713,11 +708,11 @@ def command_allowlisted(
         ):
             return False
         arguments = item.words[len(item.words) - len(words) + 1 :]
-        for path in _paths_in(arguments):
-            if _escapes(path, depth=depth, workspace=workspace):
+        for path in _paths_in(words_judged_as_paths(item)):
+            if _escapes_from(path, folders, workspace):
                 return False
         for _, target in item.redirects:
-            if _escapes(target, depth=depth, workspace=workspace):
+            if _escapes_from(target, folders, workspace):
                 return False
         if words[0] == "cd":
             # Bare `cd` goes home, and `cd -` wherever it was before.
@@ -726,7 +721,6 @@ def command_allowlisted(
             target = arguments[0].replace("\\", "/")
             if target.startswith("/") or _DRIVE.match(target):
                 return False
-            depth = _depth_after(target, depth)
     return True
 
 

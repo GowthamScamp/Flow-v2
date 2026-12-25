@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import time
 import zipfile
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from app.logging_setup import JsonFormatter
 from app.research import quality, scholarly
 from app.research.verify import citation_pairs, lexical_support, split_claims
 from app.research.web import CachedPage, HostPacer, PageCache, RobotsCache
@@ -218,6 +220,20 @@ def test_robots_rules(status, body, allowed):
 
     assert asyncio.run(scenario()) == (allowed, allowed)
     assert calls == ["https://site.example/robots.txt"]
+
+
+def test_unreadable_robots_are_logged_without_naming_the_site(caplog):
+    async def fetcher(url):
+        # As a certificate for another name reads: the reason holds the host.
+        raise OSError(f"certificate is not valid for {url}")
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(RobotsCache(fetcher).allowed("https://clinic.example/a?q=words"))
+
+    (record,) = [item for item in caplog.records if item.name == "app.research.web"]
+    written = JsonFormatter().format(record)
+    assert "robots.txt" in written and "OSError" in written
+    assert "clinic.example" not in written
 
 
 def test_unreadable_robots_does_not_block():

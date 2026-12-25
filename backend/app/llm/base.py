@@ -134,6 +134,16 @@ class ThinkingControl(Protocol):
     ) -> tuple[ReasoningOptions | None, int]: ...
 
 
+@runtime_checkable
+class ThinkingCarrier(Protocol):
+    """A client whose requests carry the thinking of a turn's earlier rounds."""
+
+    def trim_thinking(self, request: CompletionRequest, input_tokens: int) -> bool:
+        """Let go of the earlier rounds' thinking when a request of this size
+        nearly fills the window; whether there was any."""
+        ...
+
+
 __all__ = [
     "CacheHints",
     "ChatMessage",
@@ -151,6 +161,7 @@ __all__ = [
     "StreamRetry",
     "StreamTextDelta",
     "TextPart",
+    "ThinkingCarrier",
     "ThinkingControl",
     "ToolCall",
     "ToolChoice",

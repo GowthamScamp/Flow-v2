@@ -394,6 +394,7 @@ def make_rig(cdp: FakeCdp, ws_url: str, **options: Any) -> Rig:
     settings: dict[str, Any] = {
         "resolver": resolver,
         "settle_s": 0.05,
+        "download_wait_s": 0.05,
         "navigation_timeout_s": 2.0,
         "command_timeout_s": 5.0,
         **options,

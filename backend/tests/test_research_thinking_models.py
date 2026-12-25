@@ -21,6 +21,7 @@ from app.llm.base import CompletionRequest
 from app.llm.controls import ReasoningOptions
 from app.llm.model_controls import LEAST_THINKING_ROOM, thinking_for
 from app.llm.ollama_client import OllamaClient
+from app.llm.openai_compatible_client import _model_capabilities
 from app.llm.openrouter_client import OpenRouterClient
 from app.research import scholarly
 from app.research.pipeline import ResearchPipeline
@@ -37,6 +38,11 @@ from tests.test_research_engine import (
 )
 
 THINKS = 1_000
+#: A model's entry in OpenRouter's list, but for what it says about thinking.
+CATALOGUE: dict[str, Any] = {
+    "id": "a/thinker",
+    "supported_parameters": ["reasoning", "tools", "max_tokens", "temperature"],
+}
 EFFORTS = ProviderCapabilities(
     reasoning=True, reasoning_efforts=["low", "medium", "high"]
 )
@@ -223,6 +229,71 @@ async def test_room_to_think_never_pushes_the_prompt_out_of_a_small_window():
     assert "safety limit" not in _text(events)
     assert all(payload["max_tokens"] < 0.8 * 4_096 for payload in server.payloads)
     assert all(len(payload["messages"]) == 2 for payload in server.payloads)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {
+            "supported_efforts": ["high", "medium", "low"],
+            "default_enabled": False,
+            "mandatory": False,
+        },
+        {"default_enabled": False, "supports_max_tokens": True},
+        {"supported_efforts": ["high", "low"], "default_effort": "none"},
+    ],
+)
+@pytest.mark.parametrize("mode", ["standard", "deep"])
+async def test_a_model_that_thinks_only_when_asked_is_not_asked(mode, entry):
+    """Naming an effort, the lowest too, switches its thinking on."""
+
+    server = ThinkingServer(thinks=0)
+    capabilities = _model_capabilities(CATALOGUE | {"reasoning": entry})
+
+    await _research(server, mode, capabilities=capabilities)
+
+    assert not any("reasoning" in payload for payload in server.payloads)
+    assert server.limits("route a research question") == [120]
+    # Flow's note about it is not mistaken for the list of its parameters.
+    assert all("temperature" in payload for payload in server.payloads)
+
+
+async def test_such_a_model_still_thinks_when_the_user_wants_it():
+    server = ThinkingServer()
+    capabilities = _model_capabilities(
+        CATALOGUE | {"reasoning": {"default_enabled": False}}
+    )
+
+    await _research(
+        server,
+        "deep",
+        capabilities=capabilities,
+        chosen=ReasoningOptions(effort="high"),
+    )
+
+    asked = [
+        payload["reasoning"] for payload in server.payloads if "reasoning" in payload
+    ]
+    assert asked and all(item == {"effort": "high"} for item in asked)
+
+
+@pytest.mark.parametrize(
+    ("entry", "asked"),
+    [
+        ({"default_enabled": True, "default_effort": "medium"}, "low"),
+        # It cannot be switched off, whatever its default says.
+        ({"default_enabled": False, "mandatory": True}, "low"),
+        # Not said: it may think, as most do.
+        ({}, "low"),
+    ],
+)
+def test_a_model_that_may_think_by_itself_is_asked_for_the_least(entry, asked):
+    entry = {"supported_efforts": ["high", "low"], **entry}
+    capabilities = _model_capabilities(CATALOGUE | {"reasoning": entry})
+
+    reasoning, room = thinking_for(capabilities, None)
+
+    assert reasoning == ReasoningOptions(effort=asked) and room == LEAST_THINKING_ROOM
 
 
 # -- what each kind of model is asked ---------------------------------------------

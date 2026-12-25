@@ -30,6 +30,7 @@ import sys
 import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from ..base import ApprovalRequest, Tool, ToolContext, ToolResult
@@ -67,6 +68,27 @@ ACTIONS: tuple[str, ...] = (
 _DIRECTIONS = ("up", "down", "left", "right")
 #: Actions on an element that leave the focus on it.
 _FOCUSING = frozenset({"click", "double_click", "right_click", "type", "focus"})
+#: Keys that leave the focus in a text they are pressed in, alone or with shift.
+_TEXT_KEYS = frozenset(
+    {
+        "backspace",
+        "delete",
+        "down",
+        "end",
+        "home",
+        "left",
+        "pagedown",
+        "pageup",
+        "pgdn",
+        "pgup",
+        "right",
+        "shift",
+        "space",
+        "up",
+    }
+)
+#: With ctrl, letters that select, copy, format, undo and save.
+_TEXT_SHORTCUTS = frozenset({"a", "b", "c", "i", "s", "u", "v", "x", "y", "z"})
 #: Keys that do something rather than enter text. Anything else pressed with no
 #: modifier but shift is text, and text goes through type, aimed at an element.
 _NAMED_KEYS = frozenset(
@@ -114,9 +136,50 @@ def _enters_text(keys: str) -> bool:
 _FIELD_ROLES = frozenset(
     {"edit", "document", "combobox", "textfield", "textbox", "textarea", "searchbox"}
 )
+#: Roles a click chooses, which stay where they are and keep the focus. A click on
+#: anything else may open a dialog over it, with a button of its own in focus.
+_CHOSEN_ROLES = frozenset(
+    {"dataitem", "listitem", "radiobutton", "row", "tab", "tabitem", "treeitem"}
+)
 _ROLE_NOISE = re.compile(r"[\s_-]+")
 #: Fields a refusal lists, at most.
 _MAX_FIELDS = 10
+
+
+def _role(element: Element | Target) -> str:
+    return _ROLE_NOISE.sub("", element.role.lower())
+
+
+def _stays_in_text(keys: str, target: Target) -> bool:
+    """Whether the focus is still in ``target``, a text, after this key."""
+
+    from ...access.risk import key_chord
+
+    role, chord = _role(target), key_chord(keys)
+    if role not in _FIELD_ROLES:
+        return False
+    if chord <= _TEXT_KEYS:
+        return True
+    if chord == {"enter"}:
+        # A new line there. In a field it may send the form, or close the dialog.
+        return role == "document"
+    return "ctrl" in chord and chord - {"ctrl", "shift"} <= (
+        _TEXT_KEYS | _TEXT_SHORTCUTS
+    )
+
+
+def _alarming(state: WindowState) -> set[tuple[bool, str]]:
+    """The password fields (True) in a window, and the controls it would matter to
+    press."""
+
+    from ...access.risk import is_consequential_control
+
+    return {
+        (element.is_password, element.name)
+        for element in state.elements
+        if element.is_password
+        or (element.enabled and is_consequential_control(element.role, element.name))
+    }
 
 
 def _type_needs_element(state: WindowState) -> str:
@@ -132,7 +195,7 @@ def _type_needs_element(state: WindowState) -> str:
         for element in state.elements
         if element.enabled
         and not element.is_password
-        and _ROLE_NOISE.sub("", element.role.lower()) in _FIELD_ROLES
+        and _role(element) in _FIELD_ROLES
     ][:_MAX_FIELDS]
     window = state.window.window_id
     if not fields:
@@ -159,10 +222,12 @@ def _described(
     """What the approval card says of a step: its title, and all of what the step
     types or presses. ``MAX_TEXT`` is what keeps that short enough to show."""
 
+    from ...access.risk import typed_text
+
     what = f'"{found.name}"' if found is not None and found.name else "the window"
     verb = action.replace("_", " ").capitalize()
     if action == "type":
-        return f"Type into {what} in {app}", f"Text to type:\n{text}" if text else ""
+        return f"Type into {what} in {app}", typed_text(text) if text else ""
     if action == "key" and keys:
         pressed = " ".join(keys.split())
         known = target is not None and not target.guessed and target.name
@@ -197,6 +262,8 @@ class Memory:
         #: The control in each window that it would matter to press (Delete,
         #: Send), for a key whose focus is not known.
         self.risky: dict[str, Target] = {}
+        #: Windows whose latest state may leave elements out.
+        self.partial: set[str] = set()
 
     def saw(self, state: WindowState, *, whole: bool = True) -> None:
         """Remember a window's latest state. A look narrowed to some words does
@@ -206,12 +273,15 @@ class Memory:
 
         window = state.window.window_id
         self.states[window] = state
-        if whole and not state.truncated:
-            self.risky.pop(window, None)
+        partial = state.truncated or not whole
+        (self.partial.add if partial else self.partial.discard)(window)
+        before = self.risky.pop(window, None)
         for element in state.elements:
             if element.enabled and is_consequential_control(element.role, element.name):
-                self.risky[window] = Target(element.role, element.name, guessed=True)
-                break
+                self.risky[window] = Target(element.role, element.name, guessed="has")
+                return
+        if before is not None and partial:
+            self.risky[window] = replace(before, guessed="had")
 
 
 def identify_app(hwnd: int) -> AppIdentity:
@@ -423,7 +493,8 @@ async def _ask(
         ApprovalRequest(
             kind=CAPABILITY,
             summary=summary,
-            detail="\n\n".join(p for p in (decision.reason, detail, note) if p),
+            # What is typed comes last: nothing after it is the card's own.
+            detail="\n\n".join(p for p in (decision.reason, note, detail) if p),
             tool_call_id=ctx.current_tool_call_id,
             tool_name=tool,
             risk_tags=decision.tags,
@@ -779,6 +850,7 @@ class ComputerActTool(Tool):
         from ...access.limits import LimitReached
         from ...access.risk import Target
         from ...computer.driver import DriverError
+        from ..browser.safety import consequential_words
 
         resolved = await _resolve(ctx, desktop, str(args.get("window") or ""))
         if isinstance(resolved, ToolResult):
@@ -835,15 +907,21 @@ class ComputerActTool(Tool):
             if found is not None
             else None
         )
+        focused = None
         if target is None and action == "key":
             # Keys go to the focused element. Known, it is judged as named; not
             # known, in a window with a password field, it may be that field.
             if _LAST_ACTOR.get(window.window_id) is self._memory:
-                target = self._memory.focus.get(window.window_id)
+                target = focused = self._memory.focus.get(window.window_id)
             if target is None and any(e.is_password for e in latest.elements):
                 target = Target(name="the focused element", is_password=True)
-            if target is None:
-                target = self._memory.risky.get(window.window_id)
+            elif target is None or not (
+                _role(target) in _FIELD_ROLES | _CHOSEN_ROLES
+                or consequential_words(target.name)
+            ):
+                # Its last click may have opened a dialog, whose own button has the
+                # focus now.
+                target = self._memory.risky.get(window.window_id, target)
         kind = action
         decision = _decide(
             ctx,
@@ -918,19 +996,36 @@ class ComputerActTool(Tool):
                 front,
                 app,
                 f"Bring {app.label} to the front to finish this step",
-                "\n\n".join(p for p in (summary, detail, result.message) if p),
+                "\n\n".join(p for p in (summary, result.message, detail) if p),
                 self._memory.shots.get(window.window_id),
             )
             if refused is not None:
                 return refused
             foreground = True
+        # What a step brings up may take the focus: a dialog, a sign-in.
+        new = (
+            set()
+            if window.window_id in self._memory.partial
+            else _alarming(fresh) - _alarming(latest)
+        )
         self._memory.saw(fresh)
         self._memory.shots.pop(window.window_id, None)
         if found is not None and action in _FOCUSING:
             self._memory.focus[window.window_id] = Target(
                 role=found.role, name=found.name, is_password=found.is_password
             )
-        elif action in ("key", "focus"):
+        elif action in ("key", "focus") and not (
+            # Beside a password field nothing short of an action on an element says
+            # where the keys go.
+            keys
+            and focused is not None
+            and _stays_in_text(keys, focused)
+            and not new
+            and not any(element.is_password for element in fresh.elements)
+        ):
+            self._memory.focus.pop(window.window_id, None)
+        # Typing leaves the focus in the field, whatever appears beside it.
+        if action != "type" and any(is_password for is_password, _ in new):
             self._memory.focus.pop(window.window_id, None)
         _taint(ctx).mark("screen", app.label)
         output = f"{result.message}\n{_state_text(window, app, fresh)}"

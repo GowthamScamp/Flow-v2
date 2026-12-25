@@ -134,8 +134,6 @@ _log = logging.getLogger(__name__)
 _last_retention_maintenance: tuple[str, float] | None = None
 #: The clean-up at work now, if any: one at a time, and stopped when Flow closes.
 _maintenance: asyncio.Task[None] | None = None
-#: How many tasks past the history limit one transaction deletes.
-_PRUNED_AT_ONCE = 100
 _client_error_times: deque[float] = deque()
 
 
@@ -305,11 +303,15 @@ async def _forget_vectors(store: SessionStore, session_id: str | None = None) ->
             return int(cleanup["pending"])
 
 
+def _cleaning_up() -> bool:
+    return _maintenance is not None and not _maintenance.done()
+
+
 def _clean_up(work: Coroutine[Any, Any, None]) -> None:
     """Do this beside the answer, or leave it to the next time while one is going."""
 
     global _maintenance
-    if _maintenance is None or _maintenance.done():
+    if not _cleaning_up():
         _maintenance = asyncio.create_task(work, name="flow-clean-up")
     else:
         work.close()
@@ -341,10 +343,8 @@ async def _retention_maintenance(
     with reported_failure("history retention", expected=(sqlite3.Error,)):
         cutoff = now - privacy.history_retention_days * 86_400
         while True:
-            if not await store.prune_older_than(cutoff, limit=_PRUNED_AT_ONCE):
+            if not await store.prune_older_than(cutoff):
                 break
-            # A write that waits for the database asks again within this time.
-            await asyncio.sleep(0.1)
     # Whether or not something went just now: Flow may have closed, the last time,
     # between deleting tasks and deleting their files.
     await _forget_files(store, True)
@@ -386,14 +386,17 @@ async def bootstrap() -> dict[str, Any]:
     last_key, last_run = _last_retention_maintenance or ("", float("-inf"))
     # Maintenance is intentionally lazy and at most hourly: the desktop app has
     # no always-on scheduler, while bootstrap is guaranteed to run on launch.
-    if maintenance_key != last_key or time.monotonic() - last_run >= 3600:
+    if (
+        maintenance_key != last_key or time.monotonic() - last_run >= 3600
+    ) and not _cleaning_up():
         maintenance_store = _store()
         # The first of them now, so the list below does not offer what is about to
-        # go; usually that is all there is.
-        await maintenance_store.prune_older_than(
-            time.time() - settings.privacy.history_retention_days * 86_400,
-            limit=_PRUNED_AT_ONCE,
-        )
+        # go; usually that is all there is. A database that is busy this moment is no
+        # reason to give the window no answer.
+        with reported_failure("history retention", expected=(sqlite3.Error,)):
+            await maintenance_store.prune_older_than(
+                time.time() - settings.privacy.history_retention_days * 86_400
+            )
         _clean_up(_retention_maintenance(maintenance_store, settings, maintenance_key))
     providers, search_profiles, workspaces, sessions = await asyncio.gather(
         asyncio.to_thread(service.list_providers),
@@ -771,6 +774,8 @@ async def workspaces() -> dict[str, Any]:
 async def create_workspace(request: WorkspaceProfileCreate) -> Any:
     try:
         return await asyncio.to_thread(get_settings_service().create_workspace, request)
+    except OSError as exc:
+        raise _folder_unavailable() from exc
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -791,6 +796,8 @@ async def update_workspace(workspace_id: str, request: WorkspaceProfileUpdate) -
         return await asyncio.to_thread(
             get_settings_service().update_workspace, workspace_id, request
         )
+    except OSError as exc:
+        raise _folder_unavailable() from exc
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -844,6 +851,19 @@ async def delete_workspace(workspace_id: str) -> Any:
         raise _http_error(exc) from exc
 
 
+def _folder_unavailable() -> HTTPException:
+    """A drive that is locked, failing or gone: looking at the folder is an error."""
+
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "workspace_unavailable",
+            "message": "This folder cannot be opened right now. Check that its drive "
+            "is connected and unlocked, then try again.",
+        },
+    )
+
+
 def _workspace_root(workspace_id: str) -> Path:
     try:
         profile = get_settings_service().get_workspace(workspace_id)
@@ -852,21 +872,9 @@ def _workspace_root(workspace_id: str) -> Path:
     try:
         root = profile.path.resolve(strict=True)
     except OSError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "workspace_unavailable",
-                "message": "Workspace is unavailable.",
-            },
-        ) from exc
+        raise _folder_unavailable() from exc
     if not root.is_dir():
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "workspace_unavailable",
-                "message": "Workspace is unavailable.",
-            },
-        )
+        raise _folder_unavailable()
     return root
 
 
@@ -1823,6 +1831,8 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
                 await asyncio.to_thread(
                     workspace_sandbox, workspace.get("path"), workspace
                 )
+            except OSError as exc:
+                raise _folder_unavailable() from exc
             except ValueError as exc:
                 raise SettingsValidationError(str(exc)) from exc
         store = _store()
@@ -1846,6 +1856,8 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
         row = await store.get_session(session_id)
         assert row is not None
         return _session_wire(row)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _http_error(exc) from exc
 

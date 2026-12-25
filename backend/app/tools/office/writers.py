@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from .formats import OfficeKind, office_module
@@ -304,6 +305,29 @@ def _replace_in(paragraph: Paragraph, find: str, new: str) -> None:
             _put_text(part, text, paragraph)
 
 
+def _in_controls(document: DocxDocument) -> Iterator[tuple[str, str]]:
+    """The paragraphs in content controls, which ``office_read`` shows and
+    ``edit_docx`` does not change, each with what the control is."""
+
+    from docx.oxml.ns import qn
+
+    for control in document.element.body.iter(qn("w:sdt")):
+        kinds = control.findall(f"{qn('w:sdtPr')}/.//{qn('w:docPartGallery')}")
+        kind = str(kinds[0].get(qn("w:val"))) if kinds else ""
+        where = {
+            "Cover Pages": "cover page",
+            "Table of Contents": "table of contents",
+        }.get(kind, "form fields")
+        if any(True for _ in control.iterancestors(qn("w:sdt"))):
+            continue  # Read with the one around it.
+        for held in control.iterchildren(qn("w:sdtContent")):
+            for paragraph in list(held.iter(qn("w:p"))) or [held]:
+                yield (
+                    where,
+                    "".join(piece.text or "" for piece in paragraph.iter(qn("w:t"))),
+                )
+
+
 def also_in(data: bytes, text: str) -> list[str]:
     """Where else a Word file holds ``text``: the parts ``edit_docx`` does not
     change, such as a page header."""
@@ -312,7 +336,10 @@ def also_in(data: bytes, text: str) -> list[str]:
 
     from .readers import unread_word
 
-    unread = unread_word(Document(io.BytesIO(data)))
+    document = Document(io.BytesIO(data))
+    unread = unread_word(document, numbers=True)
+    for where, paragraph in _in_controls(document):
+        unread.setdefault(where, []).append(paragraph)
     wanted = {text, plain(text)} - {""}
     return [
         where

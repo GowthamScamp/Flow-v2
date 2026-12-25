@@ -222,9 +222,11 @@ class CitationStream:
 # -- checking (S5 / D9) ---------------------------------------------------------
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9*\[(])|\n+|" + OTHER_SENTENCE_ENDS)
-#: Tags written after a sentence's full stop, with what may close it.
+#: Tags written after a sentence's full stop, with what may close it and a short
+#: note in between: the writer is asked for "(single source)", in any language.
 _TAGS_AFTER_STOP = re.compile(
-    r"([.!?])([\"'\u201d\u2019)*_]*)[ \t]*((?:" + _TAG_GROUP.pattern + r"[ \t]*)+)"
+    r"([.!?])([\"'\u201d\u2019)*_]*(?:[ \t]*[*_]*\([^().!?\[\]\n]{1,40}\)[*_]*)?)"
+    r"[ \t]*((?:" + _TAG_GROUP.pattern + r"[ \t]*)+)"
 )
 #: A line that puts its tags before what they are for: "- [E1] The tower ...".
 _TAGS_FIRST = re.compile(r"[ \t>*+#-]*(?:\d+[.)][ \t]+)?" + _TAG_GROUP.pattern)

@@ -294,10 +294,18 @@ def test_diagnostics_leave_out_request_lines_an_older_version_logged(tmp_path):
             "message": '127.0.0.1:1 - "GET /api/v1/sessions?q=marker HTTP/1.1" 200',
         }
     )
-    log.write_text(f"{old}\n{own}\n{kept}\n", encoding="utf-8")
+    site = json.dumps(
+        {
+            "logger": "app.research.web",
+            "message": "robots.txt unavailable for https://marker.test",
+            "traceback": "getting marker.test failed",
+        }
+    )
+    log.write_text(f"{old}\n{own}\n{site}\n{kept}\n", encoding="utf-8")
     native = data_dir / "desktop.log"
     native.write_text(
         f"[2026-01-01] backend: {old}\n[2026-01-01] backend: {own}\n"
+        f"[2026-01-01] backend: {site}\n"
         "[2026-01-01] renderer ready\n",
         encoding="utf-8",
     )

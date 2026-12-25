@@ -297,6 +297,9 @@ class ResearchPipeline:
         self._user_sources: list[dict[str, Any]] = []
         #: Why a page could not be read, by its address.
         self._why_unread: dict[str, str] = {}
+        #: The run is saved for Resume; a later direction is saved with it.
+        self._state_saved = False
+        self._saving: asyncio.Task[None] | None = None
         #: What a plain reply has said so far, kept if it is stopped.
         self._reply: list[str] = []
         #: Prompt-cache warm-ups in flight (kept so they are not collected).
@@ -359,7 +362,33 @@ class ResearchPipeline:
             return False
         self._state.steering.append(cleaned)
         self._emit(ResearchEvent("steer", {"text": cleaned}))
+        if self._state_saved:
+            # Saved once, before the search: a run resumed from that would not
+            # know what the user said since.
+            self._saving = asyncio.create_task(
+                self._save_direction(self._saving), name="research-save-direction"
+            )
         return True
+
+    async def _save_run(self) -> None:
+        if self._save_state is not None:
+            await self._save_state("research", self._state.to_dict())
+
+    async def _save_direction(self, earlier: asyncio.Task[None] | None) -> None:
+        """Save the run again with the user's directions, one after the other."""
+
+        if earlier is not None:
+            await asyncio.gather(earlier, return_exceptions=True)
+        try:
+            await self._save_run()
+        except Exception:
+            _log.warning("Saving a research direction failed", exc_info=True)
+
+    async def _directions_saved(self) -> None:
+        """Wait for them, so that no save comes after the delivered run's."""
+
+        if self._saving is not None:
+            await asyncio.gather(self._saving, return_exceptions=True)
 
     # -- driving ------------------------------------------------------------------
 
@@ -376,6 +405,8 @@ class ResearchPipeline:
         self._cost = 0.0
         self._user_sources = []
         self._active_engine = None
+        self._state_saved = False
+        self._saving = None
         self._reply = []
         self.last_report = None
         task = asyncio.create_task(
@@ -432,6 +463,7 @@ class ResearchPipeline:
             else:
                 result = await self._until_stopped(self._run(text.strip(), files))
             if result is not None:
+                await self._directions_saved()
                 await self._deliver(result)
             self._emit(StateEvent("done"))
             self._emit(TurnEndEvent(stopped=False))
@@ -446,6 +478,7 @@ class ResearchPipeline:
         finally:
             for warming in tuple(self._warming):
                 warming.cancel()
+            await self._directions_saved()
             self._queue.put_nowait(None)
 
     async def _until_stopped(
@@ -778,7 +811,13 @@ class ResearchPipeline:
                 self._notes.carry_forward(relevant)
                 return await engine.answer_from(route, self._ledger(relevant))
         if self._save_state is not None:
-            await self._save_state("research", self._state.to_dict())
+            # As the one a direction typed meanwhile waits for: saved before this
+            # one is through, it would be overwritten by the run without it.
+            self._saving = asyncio.create_task(
+                self._save_run(), name="research-save-run"
+            )
+            self._state_saved = True
+            await self._saving
         candidates, unread = await self._user_candidates(clock)
         engine.add_sources(candidates, unread)
         if self._config.preset.name == "deep":

@@ -55,6 +55,16 @@ _URL_PASSWORD = re.compile(
 )
 
 
+#: What desktop/electron/main.cjs sets for this backend, its token apart. The
+#: folder is the user's real data, under a name other programs read too.
+_SET_BY_THE_DESKTOP_APP = (
+    "DATA_DIR",
+    "FRONTEND_DIR",
+    "FLOW_DESKTOP_LOG_PATH",
+    "FLOW_INSTALLED",
+)
+
+
 def _credentialed_proxy(name: str, value: str) -> bool:
     """Return whether a proxy variable embeds credentials in URL userinfo.
 
@@ -94,8 +104,17 @@ def scrubbed_environment(source: dict[str, str] | None = None) -> dict[str, str]
     Shell tools need PATH, locale, temp and runtime variables, so an allowlist is
     too brittle. Secret-shaped names are removed recursively at the process
     boundary instead. Provider adapters retain their credentials in this process.
+
+    Nor does it hold what the desktop app sets for Flow alone. With its
+    ``DATA_DIR`` a git hook, a server or a command typed in the Shell panel worked
+    on the user's real data, and so did Flow's own tests run in Flow. The app
+    names its log file whether it is installed or started from source; a backend
+    started by hand has none, and what the developer set then stays.
     """
     env = dict(os.environ if source is None else source)
+    if env.get("FLOW_INSTALLED") or env.get("FLOW_DESKTOP_LOG_PATH"):
+        for name in _SET_BY_THE_DESKTOP_APP:
+            env.pop(name, None)
     return {
         key: value
         for key, value in env.items()
@@ -113,15 +132,10 @@ def command_environment() -> dict[str, str]:
     pager and credential prompts would wait the same way. ``PYTHONIOENCODING``
     stops Python writing cp1252 on a Windows pipe, where a test printing a check
     mark raises for a reason that has nothing to do with what is being tested.
-    Nor what the desktop app sets for Flow alone: with its ``DATA_DIR``, Flow's own
-    tests, run in Flow, would use the user's real database.
     """
 
     env = scrubbed_environment()
     env.pop("FORCE_COLOR", None)
-    if env.pop("FLOW_INSTALLED", None):
-        for name in ("DATA_DIR", "FRONTEND_DIR", "FLOW_DESKTOP_LOG_PATH"):
-            env.pop(name, None)
     return {
         **env,
         "CI": "1",

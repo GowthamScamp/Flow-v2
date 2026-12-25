@@ -59,6 +59,7 @@ import type {
   SearchResult,
   SkillList,
 } from "./types";
+import type { RollbackOutcome, RollbackPlan } from "../lib/rollback";
 import { readableTitle } from "../lib/sessionTitle";
 import type { components } from "./generated";
 import type { AttachmentInfo, RestoredMessage } from "../ws/events";
@@ -646,55 +647,31 @@ export const backend = {
       }>(`/sessions/${encodeURIComponent(sessionId)}/turns`)
     ).turns,
   previewRewind: (sessionId: string, seq: number) =>
-    api<{
-      restore: string[];
-      remove: string[];
-      changed_since: string[];
-      left_out?: string[];
-    }>(`/sessions/${encodeURIComponent(sessionId)}/rewind-preview?seq=${seq}`, undefined, 120_000),
+    api<RollbackPlan>(
+      `/sessions/${encodeURIComponent(sessionId)}/rewind-preview?seq=${seq}`,
+      undefined,
+      120_000,
+    ),
   previewRollback: (sessionId: string, runId: string) =>
-    api<{
-      restore: string[];
-      remove: string[];
-      /** Changed after the turn ended, and lost if it is rolled back. */
-      changed_since: string[];
-      /** Kept as they are: the snapshot does not hold them. */
-      left_out?: string[];
-    }>(
+    api<RollbackPlan>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback-preview`,
       undefined,
       120_000,
     ),
   rollbackTurn: (sessionId: string, runId: string) =>
-    api<{
-      status: string;
-      run_id: string;
-      restored: number;
-      removed: string[];
-      /** Left in place: behind a link, or held open by another program. */
-      skipped?: string[];
-      left_out?: string[];
-      undo_commit?: string | null;
-    }>(
+    api<RollbackOutcome & { status: string; run_id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback`,
       { method: "POST" },
       120_000,
     ),
   previewUndoRollback: (sessionId: string, runId: string) =>
-    api<{ restore: string[]; remove: string[]; changed_since: string[]; left_out: string[] }>(
+    api<RollbackPlan>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/undo-rollback-preview`,
       undefined,
       120_000,
     ),
   undoRollback: (sessionId: string, runId: string) =>
-    api<{
-      status: string;
-      run_id: string;
-      restored: number;
-      removed: string[];
-      skipped: string[];
-      left_out: string[];
-    }>(
+    api<RollbackOutcome & { status: string; run_id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/undo-rollback`,
       { method: "POST" },
       120_000,

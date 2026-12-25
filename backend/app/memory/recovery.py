@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..agent.content import ContentPart, parts_from_json
+from ..agent.content import ContentPart, content_text, parts_from_json
 from ..agent.context import fit_observation
 from ..agent.events import ChatMessage, ToolCall
+from . import tree
 
 #: What the run was ended with (``SessionStore.interrupt_incomplete_runs``).
 CUT_OFF_CODE = "backend_restarted"
@@ -75,6 +76,8 @@ def _question(payload: dict[str, Any]) -> ChatMessage:
 class _Rebuilt:
     def __init__(self) -> None:
         self.messages: list[ChatMessage] = []
+        #: Whether the run said what it was asked.
+        self.asked = False
         self._round = _Round()
         self._typed: list[str] = []
         self._window = _DEFAULT_WINDOW
@@ -83,6 +86,7 @@ class _Rebuilt:
     def take(self, event_type: str, payload: dict[str, Any]) -> None:
         if event_type == "prompt_started":
             self.messages.append(_question(payload))
+            self.asked = True
         elif event_type == "steer_accepted":
             # Read by the model at its next call, so it is placed there.
             self._typed.append(_string(payload, "text"))
@@ -178,18 +182,33 @@ class _Rebuilt:
         return self.messages
 
 
-def messages_from_events(
-    events: Iterable[tuple[str, dict[str, Any]]],
-) -> list[ChatMessage]:
-    """The messages of a run cut off after these events; none if it had not begun."""
+def rebuild(conn: sqlite3.Connection, run: sqlite3.Row) -> list[ChatMessage]:
+    """The messages of a cut-off run; none if it had not begun, or if they would not
+    make sense where they would go."""
 
     rebuilt = _Rebuilt()
-    for event_type, payload in events:
+    for event_type, payload in _stored_events(conn, str(run["id"])):
         rebuilt.take(event_type, payload)
+    if not rebuilt.asked and not _goes_on_with_research(conn, run):
+        # Flow 2.1.0 did not record the question. Its answer alone would stand under
+        # whatever was said before, as if it belonged to that.
+        return []
     return rebuilt.finish()
 
 
-def stored_events(
+def _goes_on_with_research(conn: sqlite3.Connection, run: sqlite3.Row) -> bool:
+    """A resumed research run does not repeat its question: that is stored, with what
+    the run before it left unfinished."""
+
+    leaf = conn.execute(
+        "SELECT m.incomplete FROM sessions AS s JOIN messages AS m "
+        "ON m.id = s.active_leaf_id WHERE s.id = ? AND s.mode = 'research'",
+        (run["session_id"],),
+    ).fetchone()
+    return leaf is not None and bool(leaf["incomplete"])
+
+
+def _stored_events(
     conn: sqlite3.Connection, run_id: str
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """A run's events in order, each with the payload of its stored frame."""
@@ -209,24 +228,97 @@ def stored_events(
             yield row["event_type"], payload
 
 
-def cut_off_runs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Interrupted runs of kept history that left no message, oldest first.
+def cut_off_runs(
+    conn: sqlite3.Connection, started: float, run_id: str | None = None
+) -> list[sqlite3.Row]:
+    """Interrupted runs of kept history that left no message, oldest first; or only
+    ``run_id``, if it is one. ``started`` is when this start of Flow marked its own.
 
     A run saved in any part is left alone, and so is one with something later in its
     task: it could only be added after that, in the wrong place. Messages from before
-    they named their run are told apart by when they were written.
+    they named their run are told apart by when they were written. One that an earlier
+    start marked has had time for the user to go back to another version of the task;
+    unless that shows its newest message, the run is not put into it.
     """
 
     return conn.execute(
         "SELECT r.id, r.session_id, "
         "(SELECT MAX(created_at) FROM run_events WHERE run_id = r.id) AS cut_off_at "
-        "FROM runs AS r "
+        "FROM runs AS r JOIN sessions AS s ON s.id = r.session_id "
         "WHERE r.outcome = 'interrupted' AND r.retain_history = 1 "
+        "AND (:run_id IS NULL OR r.id = :run_id) "
+        "AND (r.completed_at = :started OR s.active_leaf_id IS "
+        "(SELECT MAX(id) FROM messages WHERE session_id = s.id)) "
         "AND EXISTS (SELECT 1 FROM run_events WHERE run_id = r.id) "
         "AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id = r.session_id "
         "AND (m.run_id = r.id "
         "OR (m.run_id IS NULL AND m.created_at > r.started_at) "
         "OR m.run_id IN (SELECT later.id FROM runs AS later "
         "WHERE later.session_id = r.session_id AND later.rowid > r.rowid))) "
-        "ORDER BY r.rowid"
+        "ORDER BY r.rowid",
+        {"run_id": run_id, "started": started},
     ).fetchall()
+
+
+def restored_before(
+    conn: sqlite3.Connection,
+    session_id: str,
+    run_id: str,
+    messages: list[ChatMessage],
+) -> list[tree.PathEntry]:
+    """What a start of Flow restored of this run, which had not ended after all.
+
+    Another process was still at work on it, and now stores its whole turn. The
+    restored part goes only if nothing can be lost by it: it is the end of the task as
+    shown, nobody has gone on from any of it, and every word of it is in ``messages``.
+    Otherwise both stay.
+    """
+
+    run = conn.execute(
+        "SELECT 1 FROM runs WHERE id = ? AND error_code = ?", (run_id, CUT_OFF_CODE)
+    ).fetchone()
+    if run is None:
+        return []
+    path = tree.active_path(conn, session_id)
+    part = [entry for entry in path if entry.run_id == run_id]
+    if (
+        not part
+        or path[-len(part) :] != part
+        or part[-1].message.error_code != CUT_OFF_CODE
+        or not _holds(messages, [entry.message for entry in part])
+    ):
+        return []
+    ids = {entry.id for entry in part}
+    others = conn.execute(
+        "SELECT id, parent_id, run_id FROM messages WHERE session_id = ?", (session_id,)
+    )
+    if any(
+        row["id"] not in ids and (row["parent_id"] in ids or row["run_id"] == run_id)
+        for row in others
+    ):
+        return []
+    return part
+
+
+def _holds(whole: list[ChatMessage], part: list[ChatMessage]) -> bool:
+    """Whether everything in ``part`` is in ``whole``, in the same places."""
+
+    if part[-1].content == CUT_OFF_TEXT and not part[-1].tool_calls:
+        part = part[:-1]
+    if len(part) > len(whole):
+        return False
+    for mine, full in zip(part, whole, strict=False):
+        text, all_of_it = content_text(mine.content), content_text(full.content)
+        if mine.role != full.role or mine.tool_call_id != full.tool_call_id:
+            return False
+        if mine.role == "assistant":
+            calls = [(call.id, call.name) for call in mine.tool_calls]
+            if (
+                not all_of_it.startswith(text)
+                or [(call.id, call.name) for call in full.tool_calls][: len(calls)]
+                != calls
+            ):
+                return False
+        elif text != all_of_it and text != _STEP_CUT_OFF:
+            return False
+    return True

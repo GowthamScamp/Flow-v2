@@ -39,6 +39,7 @@ from ..llm.base import (
     LLMClient,
     ReasoningOptions,
     StreamEvent,
+    ThinkingControl,
 )
 from ..llm.errors import ProviderError
 from ..tools.base import (
@@ -346,6 +347,39 @@ class AgentLoop:
         a complete turn rather than a malformed tool round.
         """
 
+        self._answer_open_calls("ERROR: tool interrupted by an internal run failure")
+        if (
+            self._history
+            and self._history[-1].role == "assistant"
+            and self._history[-1].incomplete
+        ):
+            return
+        marker = "Turn ended because an internal run error occurred."
+        if not (
+            self._history
+            and self._history[-1].role == "assistant"
+            and self._history[-1].content == marker
+        ):
+            self._history.append(ChatMessage(role="assistant", content=marker))
+
+    def seal_cut_off_turn(self, text: str, code: str) -> None:
+        """The same for a turn that ended because Flow was closed in the middle of it.
+
+        ``text`` says so in place of what was still to come. After an answer there is
+        nothing to say: only a check of the finished work was cut off.
+        """
+
+        self._answer_open_calls(f"ERROR: {text}")
+        if not self._history or self._history[-1].role != "assistant":
+            self._history.append(
+                ChatMessage(
+                    role="assistant", content=text, incomplete=True, error_code=code
+                )
+            )
+
+    def _answer_open_calls(self, content: str) -> None:
+        """A provider refuses a history in which a requested call has no result."""
+
         last_assistant = next(
             (
                 index
@@ -366,26 +400,11 @@ class AgentLoop:
                     self._history.append(
                         ChatMessage(
                             role="tool",
-                            content=(
-                                "ERROR: tool interrupted by an internal run failure"
-                            ),
+                            content=content,
                             tool_call_id=call.id,
                             name=call.name,
                         )
                     )
-        if (
-            self._history
-            and self._history[-1].role == "assistant"
-            and self._history[-1].incomplete
-        ):
-            return
-        marker = "Turn ended because an internal run error occurred."
-        if not (
-            self._history
-            and self._history[-1].role == "assistant"
-            and self._history[-1].content == marker
-        ):
-            self._history.append(ChatMessage(role="assistant", content=marker))
 
     def _context_block(self) -> str:
         """This turn's recollections and plan, or "" when there are none."""
@@ -595,6 +614,13 @@ class AgentLoop:
         ):
             return "Fallback summary (bounded extract):\n" + digest, "fallback", None
         self._compactions_this_turn += 1
+        # The limit below is for the summary. A model that thinks first spent all
+        # of it on that and wrote none, so it gets room for its thinking besides.
+        reasoning, room = (
+            client.bounded_thinking(None)
+            if isinstance(client, ThinkingControl)
+            else (ReasoningOptions(), 0)
+        )
         request = CompletionRequest(
             messages=[
                 ChatMessage(role="system", content=SUMMARY_INSTRUCTIONS),
@@ -605,9 +631,9 @@ class AgentLoop:
                     ),
                 ),
             ],
-            max_tokens=self._summary_output_tokens,
+            max_tokens=self._summary_output_tokens + room,
             temperature=0.0,
-            reasoning=ReasoningOptions(),
+            reasoning=reasoning,
         )
         result = None
         text: list[str] = []

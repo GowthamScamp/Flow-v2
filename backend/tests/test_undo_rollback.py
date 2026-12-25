@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from app import api_code
-from app.checkpoints import TurnCheckpoints, git_available
+from app.checkpoints import RollbackResult, TurnCheckpoints, git_available
 from app.memory.db import SessionStore
 from app.run_registry import begin_workspace_mutation, end_workspace_mutation
 
@@ -91,6 +91,8 @@ async def test_a_rollback_can_be_undone_and_done_again(turn: Turn) -> None:
         "remove": ["old.txt"],
         "changed_since": [],
         "left_out": [],
+        "unsaved": [],
+        "since_unknown": False,
     }
     undone = await api_code.undo_rollback(turn.session, RUN)
 
@@ -103,9 +105,97 @@ async def test_a_rollback_can_be_undone_and_done_again(turn: Turn) -> None:
     assert row is not None
     assert "rolled_back_at" not in row.metadata
     assert "undo_commit" not in row.metadata
+    assert "undo_commits" not in row.metadata
+    assert undone["undo_commit"] is None
 
     await api_code.rollback_turn(turn.session, RUN)
     assert (turn.text("a.txt"), turn.text("old.txt")) == ("before", "old")
+
+
+@pytest.mark.asyncio
+async def test_work_between_two_rollbacks_and_the_turns_own_both_come_back(
+    turn: Turn,
+) -> None:
+    # One way back was kept, the newest: the turn's work could not be reached. Keeping
+    # the first instead would have lost what was written since.
+    first = await api_code.rollback_turn(turn.session, RUN)
+    turn.write("a.txt", "written since")
+    second = await api_code.rollback_turn(turn.session, RUN)
+    assert turn.text("a.txt") == "before"
+    assert first["undo_commit"] != second["undo_commit"]
+
+    undone = await api_code.undo_rollback(turn.session, RUN)
+    assert turn.text("a.txt") == "written since"
+    assert undone["undo_commit"] == first["undo_commit"]
+    row = await turn.store.artifact(f"turn-{RUN}")
+    assert row is not None and row.metadata["rolled_back_at"]
+
+    undone = await api_code.undo_rollback(turn.session, RUN)
+    assert (turn.text("a.txt"), turn.text("new.txt")) == ("after", "new")
+    assert turn.text("old.txt") is None
+    assert undone["undo_commit"] is None
+    with pytest.raises(HTTPException):
+        await api_code.undo_rollback(turn.session, RUN)
+
+
+@pytest.mark.asyncio
+async def test_a_second_rollback_with_nothing_to_do_adds_no_step(turn: Turn) -> None:
+    first = await api_code.rollback_turn(turn.session, RUN)
+    again = await api_code.rollback_turn(turn.session, RUN)
+    assert (again["restored"], again["removed"]) == (0, [])
+    assert again["undo_commit"] == first["undo_commit"]
+
+    undone = await api_code.undo_rollback(turn.session, RUN)
+
+    assert undone["undo_commit"] is None
+    assert (turn.text("a.txt"), turn.text("new.txt")) == ("after", "new")
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_recorded_by_an_earlier_version_can_be_undone(
+    turn: Turn,
+) -> None:
+    await api_code.rollback_turn(turn.session, RUN)
+    row = await turn.store.artifact(f"turn-{RUN}")
+    assert row is not None
+    # Before there was a list, there was the one commit.
+    await turn.store.upsert_artifact(
+        row.id,
+        turn.session,
+        run_id=RUN,
+        kind="turn_checkpoint",
+        title=row.title,
+        content="",
+        metadata={k: v for k, v in row.metadata.items() if k != "undo_commits"},
+    )
+
+    await api_code.undo_rollback(turn.session, RUN)
+
+    assert (turn.text("a.txt"), turn.text("new.txt")) == ("after", "new")
+
+
+@pytest.mark.asyncio
+async def test_flow_closed_in_the_middle_of_a_rollback_leaves_the_way_back(
+    turn: Turn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Files were deleted and put back, and only then was the way back written down.
+    real = TurnCheckpoints._rollback_sync
+
+    def cut_off(
+        self: TurnCheckpoints, workspace: Path, commit: str, undo: str | None = None
+    ) -> RollbackResult:
+        real(self, workspace, commit, undo)
+        raise RuntimeError("closed")
+
+    monkeypatch.setattr(TurnCheckpoints, "_rollback_sync", cut_off)
+    with pytest.raises(RuntimeError, match="closed"):
+        await api_code.rollback_turn(turn.session, RUN)
+    monkeypatch.setattr(TurnCheckpoints, "_rollback_sync", real)
+    assert turn.text("a.txt") == "before"
+
+    await api_code.undo_rollback(turn.session, RUN)
+
+    assert (turn.text("a.txt"), turn.text("new.txt")) == ("after", "new")
 
 
 @pytest.mark.asyncio

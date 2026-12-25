@@ -21,8 +21,13 @@ from .settings import AppSettings, SettingsService
 
 MAX_LOG_FILE_BYTES = 2 * 1024 * 1024
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
-#: How a line of these loggers reads, in backend.log and copied into desktop.log.
-_REQUEST_LINES = tuple(f'"logger": "{name}' for name in REQUEST_LOGGERS)
+#: How the lines that tell what was searched for or read begin, in backend.log and
+#: copied into desktop.log: one for every request, and one for a site whose rules
+#: for robots could not be had.
+_TELLING_LINES = (
+    *(f'"logger": "{name}' for name in REQUEST_LOGGERS),
+    '"message": "robots.txt unavailable for ',
+)
 
 
 def _versions() -> dict[str, str]:
@@ -57,9 +62,8 @@ def _log_text(path: Path, data_dir: Path) -> str | None:
         decoded = content.decode("utf-8", errors="replace")
         safe_lines = []
         for line in decoded.splitlines():
-            # Earlier versions logged every address asked for, search words
-            # included, and their lines stay until the logs rotate.
-            if any(mark in line for mark in _REQUEST_LINES):
+            # Only earlier versions wrote these, and they stay until the logs rotate.
+            if any(mark in line for mark in _TELLING_LINES):
                 continue
             if '"logger": "uvicorn' in line:
                 line = without_queries(line)

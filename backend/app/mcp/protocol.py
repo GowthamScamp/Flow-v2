@@ -57,6 +57,16 @@ class SessionEnded(McpClosed):
     session ran out). It did nothing with the request: a new one may be tried."""
 
 
+class CallRefused(McpError):
+    """A remote server answered one tool call with HTTP 400. It says nothing of
+    the others, and the call may have been carried out in part.
+    ``about_session``: the answer reads as if the session were lost."""
+
+    def __init__(self, message: str, *, about_session: bool) -> None:
+        super().__init__(message)
+        self.about_session = about_session
+
+
 def request(request_id: int, method: str, params: dict[str, Any] | None) -> Message:
     message: Message = {"jsonrpc": "2.0", "id": request_id, "method": method}
     if params is not None:

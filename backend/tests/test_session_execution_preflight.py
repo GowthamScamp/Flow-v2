@@ -7,6 +7,8 @@ stayed in the history as an empty "(untitled)" entry.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -92,3 +94,33 @@ def test_a_workspace_that_can_run_still_gets_its_session(api):
     response = client.post("/api/v1/sessions", json={"mode": "coding"})
 
     assert response.status_code == 201, response.text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a drive locked by Windows")
+def test_a_folder_on_a_locked_drive_is_named_as_the_reason(api, monkeypatch):
+    # "Unexpected internal error" was all that was said, here and in Settings.
+    import ntpath
+
+    client, workspace = api
+    _select(client, workspace)
+    resolved = ntpath._getfinalpathname
+
+    def locked(path):
+        if "workspace" in str(path):
+            raise OSError(22, "locked by BitLocker", str(path), -2144272384)
+        return resolved(path)
+
+    monkeypatch.setattr(ntpath, "_getfinalpathname", locked)
+    folder = {"name": "Another", "path": str(workspace / "sub")}
+    for answer in (
+        client.post("/api/v1/sessions", json={"mode": "coding"}),
+        client.post("/api/v1/workspaces", json=folder),
+        client.get("/api/v1/workspaces/project/commands"),
+    ):
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["detail"]["code"] == "workspace_unavailable"
+        assert "drive is connected and unlocked" in answer.text
+    assert client.get("/api/v1/sessions").json()["sessions"] == []
+
+    monkeypatch.setattr(ntpath, "_getfinalpathname", resolved)
+    assert client.post("/api/v1/sessions", json={"mode": "coding"}).status_code == 201

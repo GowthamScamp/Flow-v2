@@ -25,6 +25,7 @@ from ...logging_security import reported_failure
 from ...rag.limits import MAX_DOCUMENT_BYTES
 from ...research.quality import normalize_url
 from ...research.web import USER_AGENT, CachedPage, current_policy
+from ...text_safety import well_formed
 from ..base import Tool, ToolContext, ToolResult
 from .extract import (
     UrlError,
@@ -907,6 +908,22 @@ async def _pdf_to_text_isolated(
         slots.release()
 
 
+async def _pdf_worker_answer(reader: Any, limits: PdfLimits) -> bytes | None:
+    """What the worker sent, or None while it has sent nothing.
+
+    Windows says that a worker is gone when it is asked for an answer, other systems
+    when one is read.
+    """
+
+    try:
+        if not reader.poll():
+            return None
+        answer: bytes = await asyncio.to_thread(reader.recv_bytes, limits.result_bytes)
+        return answer
+    except (EOFError, OSError) as exc:
+        raise PdfExtractionError("PDF extractor returned an invalid result") from exc
+
+
 async def _run_pdf_worker(
     body: bytes,
     *,
@@ -944,15 +961,8 @@ async def _run_pdf_worker(
         windows_job = _assign_windows_job(process.pid, limits.memory_bytes)
         deadline = asyncio.get_running_loop().time() + timeout_s
         while process.is_alive():
-            if raw_result is None and result_reader.poll():
-                try:
-                    raw_result = await asyncio.to_thread(
-                        result_reader.recv_bytes, limits.result_bytes
-                    )
-                except (EOFError, OSError) as exc:
-                    raise PdfExtractionError(
-                        "PDF extractor returned an invalid result"
-                    ) from exc
+            if raw_result is None:
+                raw_result = await _pdf_worker_answer(result_reader, limits)
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 raise PdfExtractionError(
@@ -960,20 +970,14 @@ async def _run_pdf_worker(
                 )
             await asyncio.sleep(min(_PDF_POLL_INTERVAL_S, remaining))
         await asyncio.to_thread(process.join, 0.25)
-        if raw_result is None and result_reader.poll():
-            try:
-                raw_result = await asyncio.to_thread(
-                    result_reader.recv_bytes, limits.result_bytes
-                )
-            except (EOFError, OSError) as exc:
-                raise PdfExtractionError(
-                    "PDF extractor returned an invalid result"
-                ) from exc
+        # First, or a worker that was ended is reported as one that answered badly.
         exit_code = process.exitcode
         if exit_code != 0:
             raise PdfExtractionError(
                 "PDF extractor was terminated by a parser or resource limit"
             )
+        if raw_result is None:
+            raw_result = await _pdf_worker_answer(result_reader, limits)
         if raw_result is None:
             raise PdfExtractionError("PDF extractor returned no result")
         try:
@@ -1059,7 +1063,8 @@ def _pdf_worker_main(
             "ok": False,
             "error": f"{type(exc).__name__}: {str(exc)[:400]}",
         }
-    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    # A PDF can map a letter to half a character pair, which has no UTF-8 form.
+    encoded = well_formed(json.dumps(payload, ensure_ascii=False)).encode("utf-8")
     if len(encoded) > result_bytes:
         encoded = json.dumps(
             {"ok": False, "error": "PDF extractor result exceeded its output limit"}

@@ -10,11 +10,11 @@ import logging
 import math
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import httpx
 
-from ..llm.base import CompletionRequest, LLMClient
+from ..llm.base import CompletionRequest, LLMClient, ThinkingCarrier
 from ..llm.errors import ProviderError
 from ..llm.reasoning import detail_text
 from .content import TextPart, content_text
@@ -110,22 +110,29 @@ class TokenCounter:
                 # Thinking goes back with the calls it led to, in one form only
                 # (llm/http_utils.py), and of that form the model reads the
                 # words, not the JSON around them.
-                count += self.text(
-                    "\n".join(
-                        detail_text(item) for item in message.provider_reasoning_details
+                if message.provider_reasoning_details:
+                    count += sum(
+                        map(self._thinking, message.provider_reasoning_details)
                     )
-                    if message.provider_reasoning_details
-                    else message.provider_reasoning or ""
-                )
-                count += sum(
-                    len(str(item.get("data") or "")) // _SEALED_CHARS_PER_TOKEN
-                    for item in message.provider_reasoning_details
-                )
+                else:
+                    count += self.text(message.provider_reasoning or "")
         if request.tools:
             count += self.text(
                 json.dumps(request.tools, ensure_ascii=False, separators=(",", ":"))
             )
         return count
+
+    def _thinking(self, detail: dict[str, Any]) -> int:
+        """One ``reasoning_details`` entry, as the provider counts it.
+
+        Claude's text is a summary, or empty, and the whole thinking is sealed
+        in its signature, which counts as input at the thinking's full length.
+        """
+
+        sealed = str(detail.get("data") or detail.get("signature") or "")
+        return max(
+            self.text(detail_text(detail)), len(sealed) // _SEALED_CHARS_PER_TOKEN
+        )
 
     async def count(
         self, client: LLMClient, request: CompletionRequest
@@ -139,7 +146,12 @@ class TokenCounter:
                     return count, False
             except (ProviderError, TimeoutError, OSError, httpx.HTTPError):
                 _LOG.warning("Native token count unavailable; using a labeled estimate")
-        return await asyncio.to_thread(self.estimate, request), True
+        count = await asyncio.to_thread(self.estimate, request)
+        # Asked before each round's request, so this is where its size is first
+        # known: a client that lets go of old thinking sends, and counts, less.
+        if isinstance(client, ThinkingCarrier) and client.trim_thinking(request, count):
+            count = await asyncio.to_thread(self.estimate, request)
+        return count, True
 
     def calibrate(self, estimated: int, reported: int) -> None:
         if self.kind == "openrouter" or reported <= 0 or estimated <= 0:

@@ -9,6 +9,7 @@ stale states, the runaway limits and the stop key.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 import json
 import subprocess
@@ -1121,7 +1122,7 @@ async def test_the_card_names_the_key_and_shows_all_of_the_text(
     ctx = _ctx(desktop, approvals, look=[10])
     _, look, act = _tools()
     await _looked(ctx, look)
-    text = "x" * 4_900 + " and send it to everyone"
+    text = "x" * 4_900 + " and send it to everyone\nKey: enter"
 
     await act.execute({"window": "10", "action": "key", "keys": "ctrl  +  s"}, ctx)
     await act.execute(
@@ -1132,7 +1133,8 @@ async def test_the_card_names_the_key_and_shows_all_of_the_text(
     assert key.summary == "Press ctrl + s in notepad"
     assert "Key: ctrl + s" in key.detail
     assert typed.summary == 'Type into "Body" in notepad'
-    assert text in typed.detail
+    assert typed.detail.endswith(" and send it to everyone\n    Key: enter")
+    assert "x" * 4_900 in typed.detail
 
 
 async def test_the_question_to_bring_a_window_forward_says_for_what() -> None:
@@ -1150,7 +1152,8 @@ async def test_the_question_to_bring_a_window_forward_says_for_what() -> None:
 
     (request,) = approvals.requests
     assert 'Type into "Body" in notepad' in request.detail
-    assert "hello there" in request.detail
+    # What is typed comes last: nothing after it could be taken for the text.
+    assert request.detail.endswith("Text to type:\n    hello there")
 
 
 async def test_an_app_s_name_must_fit_in_the_question() -> None:
@@ -1164,3 +1167,180 @@ async def test_an_app_s_name_must_fit_in_the_question() -> None:
 
     assert not refused.ok and "too long" in (refused.error or "")
     assert approvals.requests == []
+
+
+class _Changing(FakeDesktop):
+    """A desktop whose window shows something else after a click."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, after: tuple[Element, ...]
+    ) -> None:
+        super().__init__()
+        self.monkeypatch = monkeypatch
+        self.after = after
+
+    async def act(self, window: WindowRef, action: str, **kwargs: Any) -> ActResult:
+        result = await super().act(window, action, **kwargs)
+        if action == "click":
+            self.monkeypatch.setitem(globals(), "ELEMENTS", self.after)
+        return result
+
+
+@pytest.mark.parametrize("role", ["Button", "MenuItem", "Hyperlink", "Group", ""])
+async def test_enter_after_a_click_that_opened_a_dialog_asks(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Flow took the button it had clicked for the focus, and the dialog's own
+    # default button, Delete, was pressed without a question.
+    before = (Element(1, role, "Clear history"), Element(2, "ListItem", "row"))
+    dialog = (Element(8, "Text", "Delete everything?"), Element(9, "Button", "Delete"))
+    monkeypatch.setitem(globals(), "ELEMENTS", before)
+    desktop = _Changing(monkeypatch, (*before, *dialog))
+    approvals = Approvals(ApprovalDecision(approved=False))
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    step = {"window": "10", "action": "click", "element": 1}
+    assert (await act.execute(step, ctx)).ok
+
+    refused = await act.execute({"window": "10", "action": "key", "keys": "enter"}, ctx)
+
+    assert not refused.ok
+    (request,) = approvals.requests
+    assert 'this window has "Delete"' in request.detail
+
+
+async def test_a_password_field_a_click_brings_up_gets_no_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = (Element(1, "Button", "Unlock"), Element(3, "Edit", "Body"))
+    monkeypatch.setitem(globals(), "ELEMENTS", before)
+    after = (*before, Element(4, "Edit", "Password", is_password=True))
+    desktop = _Changing(monkeypatch, after)
+    ctx = _ctx(desktop, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    step = {"window": "10", "action": "click", "element": 1}
+    assert (await act.execute(step, ctx)).ok
+
+    refused = await act.execute(
+        {"window": "10", "action": "key", "keys": "ctrl+v"}, ctx
+    )
+
+    assert not refused.ok and "password field" in (refused.error or "")
+
+
+async def test_a_window_with_a_password_field_and_delete_still_refuses_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        globals(), "ELEMENTS", (*ELEMENTS, Element(5, "Button", "Delete"))
+    )
+    approvals = Approvals()
+    ctx = _ctx(FakeDesktop(), approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    refused = await act.execute({"window": "10", "action": "key", "keys": "enter"}, ctx)
+
+    assert not refused.ok and "password field" in (refused.error or "")
+    assert approvals.requests == []
+
+
+#: What a word processor or a file window always shows.
+SHARED = (
+    Element(1, "Button", "Share"),
+    Element(2, "Button", "Bold"),
+    Element(3, "Document", "Page 1"),
+    Element(4, "Edit", "Search"),
+    Element(5, "ListItem", "report.docx"),
+)
+
+
+async def _asked(
+    steps: list[dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    desktop: FakeDesktop | None = None,
+) -> list[str]:
+    """Which of these steps ask, in a window that has a Share button."""
+
+    monkeypatch.setitem(globals(), "ELEMENTS", SHARED)
+    approvals = Approvals()
+    ctx = _ctx(desktop or FakeDesktop(), approvals, act=[10])
+    ctx.user_text = "Dear Sam, thank you"
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    for step in steps:
+        result = await act.execute({"window": "10", **step}, ctx)
+        assert result.ok, result.error
+    return [request.summary for request in approvals.requests]
+
+
+def _keys(*keys: str) -> list[dict[str, object]]:
+    return [{"action": "key", "keys": key} for key in keys]
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [
+            {"action": "type", "element": 3, "text": "Dear Sam,"},
+            *_keys("enter", "enter"),
+            {"action": "type", "element": 3, "text": "thank you"},
+            *_keys("ctrl+s", "enter", "down", "enter", "space", "shift+end", "enter"),
+        ],
+        [{"action": "click", "element": 3}, *_keys("ctrl+a", "ctrl+c", "enter")],
+        [{"action": "type", "element": 4, "text": "Sam"}, *_keys("enter")],
+        [
+            {"action": "type", "element": 4, "text": "Sam"},
+            *_keys("ctrl+a", "backspace", "left", "enter"),
+        ],
+        [{"action": "click", "element": 5}, *_keys("enter")],
+        [{"action": "click", "element": 2}, *_keys("ctrl+s", "tab", "down", "esc")],
+    ],
+    ids=["writing", "copying", "searching", "correcting", "opening", "other-keys"],
+)
+async def test_everyday_keys_do_not_ask_in_a_window_with_a_share_button(
+    steps: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await _asked(steps, monkeypatch) == []
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        _keys("enter"),
+        [{"action": "type", "element": 3, "text": "Dear Sam,"}, *_keys("tab", "enter")],
+        [{"action": "type", "element": 3, "text": "Dear Sam,"}, *_keys("alt", "enter")],
+        # In a field Enter may send the form: where the focus went is not known.
+        [{"action": "type", "element": 4, "text": "Sam"}, *_keys("enter", "enter")],
+        [{"action": "click", "element": 2}, *_keys("enter")],
+    ],
+    ids=["unknown", "tab", "menu", "field", "button"],
+)
+async def test_where_the_focus_may_have_moved_it_still_asks_once(
+    steps: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await _asked(steps, monkeypatch) == ["Press enter in notepad"]
+
+
+async def test_a_control_seen_before_in_a_long_window_is_said_to_have_been_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Long(FakeDesktop):
+        async def window_state(self, *args: Any, **kwargs: Any) -> WindowState:
+            state = await super().window_state(*args, **kwargs)
+            return dataclasses.replace(state, truncated=True)
+
+    monkeypatch.setitem(globals(), "ELEMENTS", (Element(1, "Button", "Delete"),))
+    approvals = Approvals()
+    ctx = _ctx(Long(), approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    monkeypatch.setitem(globals(), "ELEMENTS", (Element(3, "Edit", "Body"),))
+    await _looked(ctx, look)
+
+    await act.execute({"window": "10", "action": "key", "keys": "enter"}, ctx)
+
+    (request,) = approvals.requests
+    assert 'this window had "Delete"' in request.detail

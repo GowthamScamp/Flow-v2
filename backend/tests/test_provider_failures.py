@@ -180,6 +180,19 @@ async def test_a_token_rate_limit_is_not_mistaken_for_a_long_request():
             "provider_refused",
         ),
         (
+            "This key is not allowed to use this model",
+            {"error_type": "permission_denied"},
+            "provider_refused",
+        ),
+        (
+            "Not permitted",
+            {
+                "error_type": "permission_denied",
+                "limit_source": "openrouter_key_limit",
+            },
+            "provider_payment_required",
+        ),
+        (
             "Over the limit of what may be asked",
             {"error_type": "content_policy_violation"},
             "provider_refused",

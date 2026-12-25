@@ -16,7 +16,9 @@ import httpx
 import pytest
 
 from app.access.taint import Taint
+from app.mcp import http as http_module
 from app.mcp import manager as manager_module
+from app.mcp import stdio as stdio_module
 from app.mcp.catalog import (
     SHORT_DESCRIPTION_CHARS,
     CatalogEntry,
@@ -49,6 +51,7 @@ from app.tools.base import (
     ToolResult,
 )
 from app.tools.registry import ToolRegistry
+from tests.mcp.fake_server import TOOLS_PAGE_1
 from tests.mcp.helpers import guarded
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
@@ -414,10 +417,13 @@ class _Scripted:
         #: What it answers to a session it does not know, and what it says.
         self.unknown = 404
         self.unknown_text = ""
-        #: Refuse a call only after it has been carried out.
-        self.refuses_after = False
+        #: Refuse a call only after it has been carried out, with these words.
+        self.refuses_after = ""
+        #: Set, a call with the argument "wait" is answered once it is let go.
+        self.held: asyncio.Event | None = None
+        self.sessions = 0
 
-    def __call__(self, req: httpx.Request) -> httpx.Response:
+    async def __call__(self, req: httpx.Request) -> httpx.Response:
         if req.method == "DELETE":
             return httpx.Response(204)
         message = json.loads(req.content)
@@ -426,6 +432,7 @@ class _Scripted:
             return httpx.Response(202)
         headers = {}
         if method == "initialize":
+            self.sessions += 1
             headers["mcp-session-id"] = str(self.session)
             result: dict[str, Any] = {"protocolVersion": "2025-06-18"}
         elif req.headers.get("mcp-session-id") != str(self.session):
@@ -436,9 +443,12 @@ class _Scripted:
             result = {"tools": self.tools}
         else:
             self.calls += 1
-            if self.refuses_after:
-                return httpx.Response(400, text="Bad Request")
-            result = {"content": [{"type": "text", "text": f"call {self.calls}"}]}
+            text = f"call {self.calls}"
+            if self.held is not None and message["params"]["arguments"].get("wait"):
+                await self.held.wait()
+            elif self.refuses_after:
+                return httpx.Response(400, text=self.refuses_after)
+            result = {"content": [{"type": "text", "text": text}]}
         reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
         return httpx.Response(200, json=reply, headers=headers)
 
@@ -496,24 +506,103 @@ async def test_a_server_that_restarted_is_called_again_on_a_new_session(
 
 @pytest.mark.asyncio
 @guarded()
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Bad Request",
+        "Sent, but could not add to calendar: Training session at 5 pm",
+        # Even words that are about a session: the server still knows Flow's.
+        "Sent, but the training session was not found",
+    ],
+)
 async def test_a_call_refused_for_another_reason_is_not_sent_twice(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, said: str
 ) -> None:
     # It may have sent the message before it answered 400.
     server = _Scripted([NOTES])
     manager, _ = _remote_manager(server, monkeypatch)
     try:
         await manager.call("notes__read", {})
-        server.refuses_after = True
+        server.refuses_after = said
         with pytest.raises(McpError, match="HTTP 400"):
             await manager.call("notes__read", {})
         assert server.calls == 2
         # The next call is not stuck with a session the server may have lost.
-        server.refuses_after = False
+        server.refuses_after = ""
         server.session = 2
         assert (await manager.call("notes__read", {})).text == "call 3"
     finally:
         await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+@pytest.mark.parametrize("said", ["Invalid params", "session_id is missing"])
+async def test_a_refused_call_leaves_the_calls_of_other_tasks_alone(
+    monkeypatch: pytest.MonkeyPatch, said: str
+) -> None:
+    server = _Scripted([NOTES])
+    server.held = asyncio.Event()
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        await manager.call("notes__read", {})
+        long = asyncio.create_task(manager.call("notes__read", {"wait": True}))
+        for _ in range(500):
+            if server.calls == 2:
+                break
+            await asyncio.sleep(0.01)
+        server.refuses_after = said
+        with pytest.raises(McpError, match="HTTP 400"):
+            await manager.call("notes__read", {})
+        server.refuses_after = ""
+        assert (await manager.call("notes__read", {})).text == "call 4"
+        server.held.set()
+        assert (await long).text == "call 2"
+        assert server.sessions == 1
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+@pytest.mark.parametrize(
+    ("status", "text"), [(404, ""), (400, "Bad Request: Session not found")]
+)
+async def test_calls_that_find_a_restart_together_each_run_once(
+    monkeypatch: pytest.MonkeyPatch, status: int, text: str
+) -> None:
+    server = _Scripted([NOTES])
+    server.unknown, server.unknown_text = status, text
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        await manager.call("notes__read", {})
+        server.session = 2
+        found = await asyncio.gather(
+            *(manager.call("notes__read", {}) for _ in range(3))
+        )
+        assert sorted(item.text for item in found) == ["call 2", "call 3", "call 4"]
+        assert server.sessions == 2
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.parametrize(
+    ("said", "lost"),
+    [
+        ("Bad Request: No valid session ID provided", True),
+        ("Bad Request: Mcp-Session-Id header is required", True),
+        ("No transport found for sessionId", True),
+        ("Invalid or expired session", True),
+        ("Session not found", True),
+        ("The session has expired.", True),
+        ("Bad Request: Server not initialized", True),
+        ("Could not add to calendar: Training session at 5 pm", False),
+        ("No room is free for this session", False),
+        ("Invalid params: 'to' is missing", False),
+    ],
+)
+async def test_what_reads_as_a_lost_session(said: str, lost: bool) -> None:
+    assert await http_module._about_session(httpx.Response(400, text=said)) is lost
 
 
 @pytest.mark.asyncio
@@ -613,6 +702,90 @@ async def test_a_server_turned_off_is_stopped_before_it_is_idle(
                 break
             await asyncio.sleep(0.01)
         assert not manager.is_running("mail")
+    finally:
+        await manager.aclose()
+
+
+def _slow_start(tmp_path: Path, seconds: float) -> tuple[ServerConfig, Path]:
+    """The fake server after a while, and the file it adds a line to first."""
+
+    echo = parse_tool(TOOLS_PAGE_1[0])
+    assert echo is not None and echo.name == "echo"
+    starts = tmp_path / "starts.txt"
+    script = (
+        "import runpy, sys, time\n"
+        f"open({str(starts)!r}, 'a').write('x')\n"
+        f"time.sleep({seconds})\n"
+        f"runpy.run_path({str(FAKE_SERVER)!r}, run_name='__main__')\n"
+    )
+    config = _fake_stdio((PinnedTool(echo, pin(echo), "always"),))
+    return replace(config, args=("-u", "-c", script)), starts
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_task_waits_as_long_for_a_start_as_the_check_in_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Settings took a server that needs 33 s, and every task gave up on it at 30.
+    assert manager_module.START_TIMEOUT_S == stdio_module.START_TIMEOUT_S >= 90
+    monkeypatch.setattr(manager_module, "START_TIMEOUT_S", 0.5)
+    config = _fake_stdio((PinnedTool(_tool("x"), "p", "always"),))
+    config = replace(config, args=(*config.args, "--no-init"))
+    manager = McpManager(lambda: [config])
+    try:
+        with pytest.raises(McpError, match=r"did not answer initialize in 0\.5 s"):
+            await manager.call("fake__x", {})
+        assert not manager.is_running("fake") and manager._starting == {}
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_start_longer_than_a_steps_time_goes_on_for_the_next_step(
+    tmp_path: Path,
+) -> None:
+    config, starts = _slow_start(tmp_path, 1.0)
+    manager = McpManager(lambda: [config])
+    try:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.4):
+                await manager.call("fake__echo", {"text": "a"})
+        result = await manager.call("fake__echo", {"text": "b"})
+        assert json.loads(result.text) == {"text": "b"}
+        assert starts.read_text() == "x"
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+@pytest.mark.parametrize("how", ["stop key", "removed", "shutdown"])
+async def test_a_server_on_its_way_is_stopped_too(tmp_path: Path, how: str) -> None:
+    config, starts = _slow_start(tmp_path, 60)
+    manager = McpManager(lambda: [config])
+    call = asyncio.create_task(manager.call("fake__echo", {}))
+    try:
+        for _ in range(500):
+            if starts.exists() and starts.read_text():
+                break
+            await asyncio.sleep(0.02)
+        connection = manager._starting["fake"].connection
+        assert isinstance(connection, ClientSession)
+        transport = connection._transport
+        assert isinstance(transport, StdioTransport) and transport.pid is not None
+        if how == "stop key":
+            manager.kill_all()
+        elif how == "removed":
+            await manager.stop("fake")
+        else:
+            await manager.aclose()
+        # The step hears of it, as an answer and not as its own end.
+        with pytest.raises(McpError, match=r"stopped|closed"):
+            await call
+        assert transport.pid is None and not manager.is_running("fake")
+        assert starts.read_text() == "x"
     finally:
         await manager.aclose()
 

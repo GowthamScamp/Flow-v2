@@ -13,6 +13,13 @@ What a snapshot leaves out (ignored, too large, or held by another program) is n
 in its commit message. Such a file was there before the turn, however new it looks
 beside the snapshot, so a rollback leaves it alone and says so.
 
+Two rules hold for every rollback, and for undoing one, which is a rollback too:
+
+- Nothing is written over or deleted whose present content is not in the snapshot
+  taken first. What that snapshot cannot hold stays as it is, and is named.
+- Once a file has been touched nothing is raised any more. A file that cannot be put
+  back is named, the rest is done, and the caller has the way back.
+
 The workspace's ``.gitignore`` applies, plus a built-in list of dependency
 and build folders that are never worth snapshotting. Files over
 ``MAX_SNAPSHOT_FILE_BYTES`` stay out and are reported, and only the newest
@@ -23,19 +30,24 @@ own, not a step in one long history, which is what lets the old ones be dropped.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
+import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 
 from .sandbox.jail import JailError, resolve_in_jail
 from .sandbox.process import scrubbed_environment
 from .tools.code.workspace_files import SKIP_DIRS
+
+logger = logging.getLogger(__name__)
 
 _TIMEOUT_S = 120.0
 _EXCLUDES = [*(f"/{name}/" for name in sorted(SKIP_DIRS)), "*.pyc", ".DS_Store"]
@@ -48,6 +60,19 @@ _ATTRIBUTES = "* -text -ident -filter -working-tree-encoding\n"
 MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024
 MAX_SNAPSHOTS = 100
 _REF_PREFIX = "refs/checkpoints/"
+#: What a rollback went back to, and what it replaced: kept apart, so that the turns
+#: since do not push out the way back.
+_UNDO_PREFIX = "refs/undo/"
+_BEFORE_ROLLBACK = "before rolling back to "
+#: Which files are not as a snapshot has them. Not looking into a project inside this
+#: one, whose settings can name programs to run.
+_CHANGED_FILES = (
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "--ignore-submodules=all",
+    "-z",
+)
 #: Starts the line of a snapshot's commit message that names what it left out.
 _NOTE = "Left-Out: "
 #: Thousands of names. A longer list is cut, and what it lacks is worked out instead.
@@ -75,8 +100,12 @@ class RollbackResult:
     #: Paths left as they are: reached through a link that predates the turn,
     #: or a file another program holds open.
     skipped: list[str] = field(default_factory=list)
+    #: Those of ``skipped`` that may work another time: held open, or no room.
+    held: list[str] = field(default_factory=list)
     #: Kept because the snapshot never held them, so it cannot give them back.
     left_out: list[str] = field(default_factory=list)
+    #: Those of ``left_out`` kept because something there now would be lost.
+    unsaved: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -88,8 +117,22 @@ class RollbackPreview:
     #: Changed after the turn ended, by the user or by a later turn. Rolling back
     #: takes these edits with it, so the user is told first.
     changed_since: list[str] = field(default_factory=list)
+    #: The snapshot that would tell is no longer kept.
+    since_unknown: bool = False
     #: Kept as they are: the snapshot did not hold them.
     left_out: list[str] = field(default_factory=list)
+    #: Those of ``left_out`` kept because something there now would be lost.
+    unsaved: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _Plan:
+    """What a rollback does with each path that differs."""
+
+    remove: list[str] = field(default_factory=list)
+    restore: list[str] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)
+    unsaved: list[str] = field(default_factory=list)
 
 
 def git_available() -> bool:
@@ -136,16 +179,38 @@ def _covered(path: str, keys: set[str]) -> bool:
     return any(_key(str(step)) in keys for step in (steps, *steps.parents))
 
 
+def _real_folder(path: Path) -> bool:
+    return path.is_dir() and not _is_link(path)
+
+
+def _holds_something(folder: Path) -> bool:
+    """Whether a folder has more in it than empty folders."""
+
+    return any(
+        files or any(_is_link(Path(here) / name) for name in folders)
+        for here, folders, files in os.walk(folder)
+    )
+
+
+def _file_in_the_way(workspace: Path, relative: str) -> str | None:
+    """The first folder on the way to ``relative`` that is now a file, if any."""
+
+    for step in reversed(PurePosixPath(relative).parents[:-1]):
+        if os.path.lexists(workspace / step) and not (workspace / step).is_dir():
+            return str(step)
+    return None
+
+
 def _dates_from_before(workspace: Path, relative: str, taken: int) -> bool:
-    """Whether what is at ``relative`` was already on disk at ``taken``."""
+    """Whether what is at ``relative`` was already on disk at ``taken``, in ns."""
 
     path = _leading_link(workspace, relative) or workspace / relative
     try:
         info = path.lstat()
     except OSError:
         return False
-    born = getattr(info, "st_birthtime", info.st_mtime)
-    return int(min(born, info.st_mtime)) <= taken
+    born: int = getattr(info, "st_birthtime_ns", info.st_mtime_ns)
+    return min(born, info.st_mtime_ns) <= taken
 
 
 class TurnCheckpoints:
@@ -165,6 +230,7 @@ class TurnCheckpoints:
         check: bool = True,
         stdin_text: str | None = None,
         work_tree: Path | None = None,
+        index: Path | None = None,
     ) -> str:
         git = shutil.which("git")
         if git is None:
@@ -188,6 +254,7 @@ class TurnCheckpoints:
                     "GIT_AUTHOR_EMAIL": "checkpoints@flow.invalid",
                     "GIT_COMMITTER_NAME": "Flow",
                     "GIT_COMMITTER_EMAIL": "checkpoints@flow.invalid",
+                    **({"GIT_INDEX_FILE": str(index)} if index else {}),
                 },
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 check=False,
@@ -316,17 +383,29 @@ class TurnCheckpoints:
             self._run(workspace, "add", "--all", "--ignore-errors", check=False)
         return self._run(workspace, "write-tree").strip()
 
+    def _refs(self, workspace: Path, *args: str) -> list[str]:
+        return self._run(
+            workspace, "for-each-ref", "--format=%(refname)", *args
+        ).split()
+
+    def _keep(self, workspace: Path, prefix: str, commit: str) -> None:
+        # By time, so the newest is known even within a second, when commit dates tie.
+        name = f"{prefix}{time.time_ns():020d}-{commit}"
+        self._run(workspace, "update-ref", name, commit)
+
     def _prune(self, workspace: Path) -> None:
         """Drop the oldest snapshots, a batch at a time: gc is not free."""
 
-        refs = self._run(
-            workspace,
-            "for-each-ref",
-            "--sort=-refname",
-            "--format=%(refname)",
-            _REF_PREFIX,
-        ).split()
-        if len(refs) <= MAX_SNAPSHOTS + MAX_SNAPSHOTS // 5:
+        old: list[str] = []
+        # Two for each rollback: where it went back to, and what it replaced.
+        for prefix, most in (
+            (_REF_PREFIX, MAX_SNAPSHOTS),
+            (_UNDO_PREFIX, 2 * MAX_SNAPSHOTS),
+        ):
+            refs = self._refs(workspace, "--sort=-refname", prefix)
+            if len(refs) > most + most // 5:
+                old += refs[most:]
+        if not old:
             return
         # Snapshots from before each had a ref of its own hang off one branch.
         legacy = self._run(
@@ -338,18 +417,16 @@ class TurnCheckpoints:
             "--stdin",
             "-z",
             # NUL-separated: a newline in text sent to git becomes CRLF on Windows.
-            stdin_text="".join(
-                f"delete {ref}\0\0" for ref in (*refs[MAX_SNAPSHOTS:], *legacy)
-            ),
+            stdin_text="".join(f"delete {ref}\0\0" for ref in (*old, *legacy)),
         )
         self._run(workspace, "reflog", "expire", "--expire=now", "--all", check=False)
         self._run(workspace, "gc", "--prune=now", "--quiet", check=False)
 
-    def _left_out_note(self, workspace: Path) -> str:
-        """What the snapshot just staged does not hold, as a line for its message.
+    def _not_staged(self, workspace: Path) -> tuple[list[str], list[str]]:
+        """What is in the workspace and not in the index as it is there now: files it
+        could not take, or only as they were earlier, and ignored ones.
 
-        An ignored folder is one entry. A file the snapshot holds only as it was
-        earlier (locked, or grown too large since) counts as left out too.
+        An ignored folder is one entry, as is a project inside this one.
         """
 
         listed = self._run(
@@ -370,6 +447,12 @@ class TurnCheckpoints:
                 ignored.append(path)
             elif path and state[1] != " ":
                 missed.append(path)
+        return missed, ignored
+
+    def _left_out_note(self, workspace: Path) -> str:
+        """What the snapshot just staged does not hold, as a line for its message."""
+
+        missed, ignored = self._not_staged(workspace)
         kept: list[str] = []
         size = 0
         for path in (*missed, *ignored):
@@ -397,14 +480,23 @@ class TurnCheckpoints:
         """Which of ``paths`` the snapshot's own ``.gitignore`` files ignore."""
 
         listed = self._run(workspace, "ls-tree", "-r", "-z", "--name-only", commit)
+        names = [n for n in listed.split("\0") if PurePosixPath(n).name == ".gitignore"]
         with tempfile.TemporaryDirectory(dir=self._root) as folder:
-            rules = Path(folder)
-            for name in listed.split("\0"):
-                if PurePosixPath(name).name == ".gitignore":
-                    text = self._run(workspace, "cat-file", "blob", f"{commit}:{name}")
-                    target = rules / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(text.encode("utf-8"))
+            rules = Path(folder) / "rules"
+            rules.mkdir()
+            # All at once, through an index of their own: one git for each of them
+            # took fifteen seconds in a project with two hundred.
+            index = Path(folder) / "index"
+            self._run(workspace, "read-tree", commit, index=index)
+            self._run(
+                workspace,
+                "checkout-index",
+                "-z",
+                "--stdin",
+                stdin_text="\0".join(names),
+                work_tree=rules,
+                index=index,
+            )
             found = self._run(
                 workspace,
                 "check-ignore",
@@ -416,6 +508,37 @@ class TurnCheckpoints:
                 work_tree=rules,
             )
         return {item for item in found.split("\0") if item}
+
+    def _taken_at(self, workspace: Path, commit: str) -> int:
+        """When a snapshot was taken, in nanoseconds: a turn often makes its first file
+        within the second its snapshot is dated with."""
+
+        refs = self._refs(workspace, "--points-at", commit, _REF_PREFIX)
+        if refs:
+            return min(int(ref.removeprefix(_REF_PREFIX)[:20]) for ref in refs)
+        date = self._run(workspace, "show", "-s", "--format=%ct", commit)
+        return (int(date) + 1) * 1_000_000_000 - 1
+
+    def _put_there_by_rollback(
+        self, workspace: Path, commit: str, paths: list[str]
+    ) -> list[str]:
+        """Which of ``paths`` are as the rollback left them that ``commit`` was taken
+        for: files the turn had deleted, put back later than the snapshot, but dated
+        by Windows as they were before."""
+
+        label = self._run(workspace, "show", "-s", "--format=%s", commit)
+        went_to = re.match(_BEFORE_ROLLBACK + r"([0-9a-f]{7,40})", label)
+        if went_to is None:
+            return []
+        try:
+            held = self._run(
+                workspace, "ls-tree", "-r", "-z", "--name-only", went_to[1]
+            )
+            differ = self._run(workspace, *_CHANGED_FILES, went_to[1])
+        except CheckpointError:
+            return []  # No longer kept.
+        same = set(held.split("\0")) - set(differ.split("\0"))
+        return [path for path in paths if path in same]
 
     def _left_out(
         self,
@@ -432,8 +555,13 @@ class TurnCheckpoints:
         if whole or not rest:
             return found
         # A snapshot from before the note, or a cut note: keep whatever it may have
-        # left out. That is what it ignored, and what is dated from before it.
-        taken = int(self._run(workspace, "show", "-s", "--format=%ct", commit))
+        # left out. That is what it ignored, and what is dated from before it. But not
+        # what the rollback it was taken for has put there.
+        back = set(self._put_there_by_rollback(workspace, commit, rest))
+        rest = [path for path in rest if path not in back]
+        if not rest:
+            return found
+        taken = self._taken_at(workspace, commit)
         try:
             found |= self._ignored_then(workspace, commit, rest)
         except OSError:
@@ -442,28 +570,66 @@ class TurnCheckpoints:
             path for path in rest if _dates_from_before(workspace, path, taken)
         }
 
-    def _plan(
-        self, workspace: Path, commit: str, now: str
-    ) -> tuple[list[str], list[str], list[str]]:
-        """What a rollback removes, what it puts back, and what it leaves alone."""
+    def _plan(self, workspace: Path, commit: str, now: str) -> _Plan:
+        """What to do with each path that differs between ``commit`` and ``now``.
 
-        created = self._names(workspace, commit, now, "--diff-filter=A")
-        changed = self._names(workspace, commit, now)
-        if not changed:
-            return [], [], []
+        ``now`` is the index as it is, so what is not in it is saved nowhere.
+        """
+
         noted, whole = self._noted(workspace, commit)
-        left_out = (
+        missed, ignored = self._not_staged(workspace)
+        projects = self._nested_projects(workspace)
+        changed = self._names(workspace, commit, now)
+        created = (
+            self._names(workspace, commit, now, "--diff-filter=A") if changed else []
+        )
+        kept = (
             self._left_out(workspace, commit, created, noted, whole)
             if created
             else set()
         )
         # One the snapshot holds only as it was earlier: not what the turn found.
-        left_out |= {path for path in changed if _key(path) in noted}
+        kept |= {path for path in changed if _key(path) in noted}
+
+        keys = {_key(path) for path in (*missed, *ignored, *projects)}
+        listed = self._run(workspace, "ls-files", "-z").split("\0")
+        saved = {_key(name) for name in listed}
+        unsaved = {
+            path
+            for path in changed
+            if os.path.lexists(workspace / path)
+            and not _real_folder(workspace / path)
+            and (_covered(path, keys) or _key(path) not in saved)
+        }
         made = set(created)
-        return (
-            [path for path in created if path not in left_out],
-            [path for path in changed if path not in made and path not in left_out],
-            [path for path in changed if path in left_out],
+        # A file cannot go back where a folder stands with something in it that stays,
+        # nor into a folder where a file stands that does.
+        stays = {_key(path) for path in made & (kept | unsaved)}
+        above = {
+            str(folder) for key in stays | keys for folder in PurePath(key).parents
+        }
+        for path in changed:
+            if path in made or path in kept or path in unsaved:
+                continue
+            if _real_folder(workspace / path):
+                blocked = _key(path) in above or _covered(path, keys)
+            else:
+                there = _file_in_the_way(workspace, path)
+                blocked = there is not None and _covered(there, stays | keys)
+            if blocked:
+                unsaved.add(path)
+        stay = kept | unsaved
+        # Git sees no difference in a file it could not take as it is now. If the
+        # snapshot knew nothing of it either, it was not always so: say it stays.
+        if whole:
+            unsaved |= {
+                path.rstrip("/") for path in missed if not _covered(path, noted)
+            }
+        return _Plan(
+            remove=[path for path in created if path not in stay],
+            restore=[path for path in changed if path not in made | stay],
+            left_out=sorted(kept | unsaved),
+            unsaved=sorted(unsaved),
         )
 
     def _snapshot_sync(self, workspace: Path, label: str) -> str:
@@ -476,13 +642,7 @@ class TurnCheckpoints:
             "-",
             stdin_text=f"{label}\n\n{self._left_out_note(workspace)}\n",
         ).strip()
-        # By time, so the newest is known even within a second, when commit dates tie.
-        self._run(
-            workspace,
-            "update-ref",
-            f"{_REF_PREFIX}{time.time_ns():020d}-{commit}",
-            commit,
-        )
+        self._keep(workspace, _REF_PREFIX, commit)
         self._prune(workspace)
         return commit
 
@@ -540,20 +700,29 @@ class TurnCheckpoints:
     ) -> RollbackPreview:
         self._require(workspace, commit)
         now = self._stage(workspace)
-        remove, restore, left_out = self._plan(workspace, commit, now)
-        since: list[str] = []
+        plan = self._plan(workspace, commit, now)
+        preview = RollbackPreview(
+            restore=plan.restore,
+            remove=plan.remove,
+            left_out=plan.left_out,
+            unsaved=plan.unsaved,
+        )
         if after_commit:
-            self._require(workspace, after_commit)
+            try:
+                self._require(workspace, after_commit)
+            except CheckpointError:
+                # Older than the snapshot this goes back to, when it is a rollback
+                # that is undone. That one is still there, so it can be.
+                preview.since_unknown = True
+                return preview
             # Only what the rollback would touch: the rest is not lost.
-            touched = {*remove, *restore}
-            since = [
+            touched = {*plan.remove, *plan.restore}
+            preview.changed_since = [
                 path
                 for path in self._names(workspace, after_commit, now)
                 if path in touched
             ]
-        return RollbackPreview(
-            restore=restore, remove=remove, changed_since=since, left_out=left_out
-        )
+        return preview
 
     async def preview(
         self, workspace: str | Path, commit: str, *, after_commit: str | None = None
@@ -562,13 +731,39 @@ class TurnCheckpoints:
             self._preview_sync, Path(workspace), commit, after_commit
         )
 
-    def _rollback_sync(self, workspace: Path, commit: str) -> RollbackResult:
+    def _save_for_undo_sync(self, workspace: Path, commit: str) -> str:
         self._require(workspace, commit)
-        undo = self._snapshot_sync(workspace, f"before rolling back to {commit[:12]}")
-        created, changed, left_out = self._plan(workspace, commit, undo)
+        # First of all, or making room for the new snapshot could drop this one.
+        self._keep(workspace, _UNDO_PREFIX, commit)
+        undo = self._snapshot_sync(workspace, f"{_BEFORE_ROLLBACK}{commit[:12]}")
+        self._keep(workspace, _UNDO_PREFIX, undo)
+        return undo
+
+    async def save_for_undo(self, workspace: str | Path, commit: str) -> str:
+        """The way back from rolling back to ``commit``, to be written down before
+        ``rollback`` is called with it."""
+
+        return await asyncio.to_thread(
+            self._save_for_undo_sync, Path(workspace), commit
+        )
+
+    def _rollback_sync(
+        self, workspace: Path, commit: str, undo: str | None = None
+    ) -> RollbackResult:
+        self._require(workspace, commit)
+        if undo is None:
+            undo = self._save_for_undo_sync(workspace, commit)
+        elif self._run(workspace, "diff", "--cached", "--name-only", undo):
+            # The index tells what is saved, so it has to be that snapshot.
+            raise CheckpointError(
+                "this folder was read again meanwhile; nothing was changed. Try again"
+            )
+        plan = self._plan(workspace, commit, undo)
+        # From here on files change: nothing below raises.
         removed: list[str] = []
         skipped: list[str] = []
-        for relative in created:
+        held: list[str] = []
+        for relative in plan.remove:
             link = _leading_link(workspace, relative)
             if link is not None:
                 # Reached through a link: deleting the file would delete what
@@ -584,6 +779,7 @@ class TurnCheckpoints:
                         _remove_link(link)
                         removed.append(key)
                 except OSError:
+                    held.append(key)
                     skipped.append(key)
                 continue
             candidate = workspace / relative
@@ -601,15 +797,71 @@ class TurnCheckpoints:
             except OSError:
                 # Held open by another program: leave it rather than stop
                 # halfway with the rest of the workspace not yet restored.
+                held.append(relative)
                 skipped.append(relative)
+        self._forget(workspace, plan.remove)
         restore: list[str] = []
-        for path in changed:
-            if _leading_link(workspace, path) is not None:
-                # `git checkout` would write through the link into its target.
+        for path in plan.restore:
+            if (
+                # `git checkout` would write through the link into its target, or
+                # take a junction for a folder and empty what it points at.
+                _leading_link(workspace, path) is not None
+                or (workspace / path).is_junction()
+                # It makes room for a file by deleting whatever stands there.
+                or _file_in_the_way(workspace, path) is not None
+                or (
+                    _real_folder(workspace / path)
+                    and _holds_something(workspace / path)
+                )
+            ):
                 skipped.append(path)
             else:
                 restore.append(path)
-        if restore:
+        failed = self._put_back(
+            workspace, commit, restore, time.monotonic() + _TIMEOUT_S
+        )
+        return RollbackResult(
+            restored=len(restore) - len(failed),
+            removed=removed,
+            undo_commit=undo,
+            skipped=[*skipped, *failed],
+            held=[*held, *failed],
+            left_out=plan.left_out,
+            unsaved=plan.unsaved,
+        )
+
+    def _forget(self, workspace: Path, paths: list[str]) -> None:
+        """Take files that are gone out of the index, Flow's own, not the project's.
+
+        Else the next snapshot lists ``Button.tsx`` beside the ``button.tsx`` just put
+        back. On Windows those are one file, and undoing would delete it.
+        """
+
+        gone = [path for path in paths if not os.path.lexists(workspace / path)]
+        if gone:
+            with contextlib.suppress(CheckpointError):
+                self._run(
+                    workspace,
+                    "update-index",
+                    "--force-remove",
+                    "-z",
+                    "--stdin",
+                    stdin_text="\0".join(gone),
+                )
+
+    def _put_back(
+        self, workspace: Path, commit: str, paths: list[str], deadline: float
+    ) -> list[str]:
+        """Write these files as ``commit`` has them. Returns those it could not.
+
+        Git goes on past a file it cannot replace, but for some errors it stops. So
+        what is left over is tried again, in halves, until it is that file alone.
+        """
+
+        if not paths:
+            return []
+        try:
+            self._clear_stale_lock(workspace)
             # Paths on stdin: a long list would overflow a Windows command line.
             self._run(
                 workspace,
@@ -617,15 +869,31 @@ class TurnCheckpoints:
                 commit,
                 "--pathspec-from-file=-",
                 "--pathspec-file-nul",
-                stdin_text="\0".join(restore),
+                stdin_text="\0".join(f":(literal){path}" for path in paths),
             )
-        return RollbackResult(
-            restored=len(restore),
-            removed=removed,
-            undo_commit=undo,
-            skipped=skipped,
-            left_out=left_out,
-        )
+            return []
+        except CheckpointError as exc:
+            logger.info("A rollback could not put every file back at once: %s", exc)
+        left = self._still_differ(workspace, commit, paths)
+        if len(paths) == 1 or not left or time.monotonic() > deadline:
+            return left
+        if len(left) < len(paths):
+            return self._put_back(workspace, commit, left, deadline)
+        half = len(left) // 2
+        return [
+            *self._put_back(workspace, commit, left[:half], deadline),
+            *self._put_back(workspace, commit, left[half:], deadline),
+        ]
+
+    def _still_differ(
+        self, workspace: Path, commit: str, paths: list[str]
+    ) -> list[str]:
+        try:
+            listed = self._run(workspace, *_CHANGED_FILES, commit)
+        except CheckpointError:
+            return paths
+        differ = set(listed.split("\0"))
+        return [path for path in paths if path in differ]
 
     def _tracked(self, workspace: Path, commit: str, relative: str) -> bool:
         """Whether the checkpoint has anything at this path."""
@@ -636,5 +904,12 @@ class TurnCheckpoints:
             return False
         return True
 
-    async def rollback(self, workspace: str | Path, commit: str) -> RollbackResult:
-        return await asyncio.to_thread(self._rollback_sync, Path(workspace), commit)
+    async def rollback(
+        self, workspace: str | Path, commit: str, *, undo: str | None = None
+    ) -> RollbackResult:
+        """Put the workspace back as ``commit`` has it. ``undo`` is what
+        ``save_for_undo`` gave just before. Raises only while nothing has changed."""
+
+        return await asyncio.to_thread(
+            self._rollback_sync, Path(workspace), commit, undo
+        )

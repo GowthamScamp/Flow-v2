@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -48,6 +48,28 @@ def register_secret(value: str | None) -> None:
             if value not in _KNOWN_SECRETS:
                 _KNOWN_SECRETS.add(value)
                 _SECRET_SNAPSHOT = tuple(sorted(_KNOWN_SECRETS, key=len, reverse=True))
+
+
+def secret_forms(values: Iterable[str]) -> tuple[str, ...]:
+    """How a program may print these values, for ``hide_forms``: as they are, a line
+    at a time, or as a quoted string.
+
+    Longest first, so one that starts like another does not leave the rest of it.
+    Under four characters nothing is hidden: it would take ordinary words apart.
+    """
+
+    forms: set[str] = set()
+    for value in values:
+        for part in {value, *value.splitlines()}:
+            forms |= {part, json.dumps(part)[1:-1], repr(part)[1:-1]}
+    long_enough = {form for form in forms if len(form.strip()) >= 4}
+    return tuple(sorted(long_enough, key=len, reverse=True))
+
+
+def hide_forms(text: str, forms: Iterable[str]) -> str:
+    for form in forms:
+        text = text.replace(form, "[secret]")
+    return text
 
 
 def _sensitive_key(key: object) -> bool:

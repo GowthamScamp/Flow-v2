@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,12 +19,15 @@ class _Shell:
     """Stands in for the real one: says a word, and starts no process."""
 
     exit_code = 0
+    #: What the last one was started with.
+    env: ClassVar[Mapping[str, str]] = {}
 
     def __init__(self) -> None:
         self._said = ["ready"]
 
     @classmethod
-    def spawn(cls, *_args: object, **_kwargs: object) -> _Shell:
+    def spawn(cls, *_args: object, env: Mapping[str, str], **_kwargs: object) -> _Shell:
+        cls.env = env
         return cls()
 
     async def read(self) -> str | None:
@@ -89,3 +93,17 @@ def test_the_general_default_holds_where_the_folder_says_nothing(
     assert (frame["type"] == "output") is opens, frame
     if not opens:
         assert "Permissions & sandbox" in frame["message"]
+
+
+def test_the_shell_panel_gets_nothing_the_desktop_app_sets_for_flow(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``pytest`` typed there, in Flow's own repository, used the user's database."""
+    monkeypatch.setenv("DATA_DIR", "C:/Users/me/AppData/Roaming/code-chat/data")
+    monkeypatch.setenv("FLOW_INSTALLED", "1")
+
+    assert _first_frame(client, tmp_path, "allow", None)["type"] == "output"
+
+    assert _Shell.env["TERM"] == "xterm-256color"
+    passed_on = sorted({"DATA_DIR", "FLOW_INSTALLED"} & _Shell.env.keys())
+    assert passed_on == []

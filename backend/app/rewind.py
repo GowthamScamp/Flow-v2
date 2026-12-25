@@ -7,12 +7,18 @@ the next prompt is sent, and restoring files takes a snapshot of what it replace
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from .checkpoints import CheckpointError, RollbackResult, TurnCheckpoints
 from .memory.db import ArtifactRow, SessionStore
 from .memory.tree import BranchError
 from .run_registry import end_workspace_mutation, reserve_workspace
+
+
+class NothingToUndoError(RuntimeError):
+    """The turn is not rolled back."""
 
 
 async def checkpoint_to_restore(
@@ -46,6 +52,99 @@ async def checkpoint_to_restore(
     return None
 
 
+def undo_steps(metadata: dict[str, Any]) -> list[str]:
+    """What each rollback of a turn replaced, the latest last. Undoing goes back
+    through them one at a time.
+
+    A turn can be rolled back twice, with work in between: one snapshot alone would
+    lose either that work or the turn's.
+    """
+
+    if not metadata.get("rolled_back_at"):
+        return []
+    steps = metadata.get("undo_commits")
+    if not isinstance(steps, list):
+        steps = [metadata.get("undo_commit")]  # From before there was a list.
+    return [step for step in steps if isinstance(step, str)]
+
+
+def _with_steps(metadata: dict[str, Any], steps: list[str]) -> dict[str, Any]:
+    kept = {
+        name: value
+        for name, value in metadata.items()
+        if name not in {"rolled_back_at", "undo_commit", "undo_commits"}
+    }
+    if not steps:
+        return kept
+    return {
+        **kept,
+        "rolled_back_at": time.time(),
+        "undo_commits": steps,
+        "undo_commit": steps[-1],
+    }
+
+
+async def _record(
+    store: SessionStore, checkpoint: ArtifactRow, metadata: dict[str, Any]
+) -> None:
+    await store.upsert_artifact(
+        checkpoint.id,
+        checkpoint.session_id,
+        run_id=checkpoint.run_id,
+        kind="turn_checkpoint",
+        title=checkpoint.title,
+        content="",
+        metadata=metadata,
+    )
+
+
+async def roll_back(
+    store: SessionStore, checkpoint: ArtifactRow, root: str, commit: str, data_dir: Path
+) -> RollbackResult:
+    """Put ``root`` back as the turn found it. The caller has the folder reserved.
+
+    ``undo_commit`` of the answer is what undoing goes back to now, or None.
+    """
+
+    # As it is now: another rollback may have ended while this one waited.
+    before = (await store.artifact(checkpoint.id) or checkpoint).metadata
+    checkpoints = TurnCheckpoints(data_dir)
+    undo = await checkpoints.save_for_undo(root, commit)
+    # Written down before anything changes, so that whatever happens next, a closed
+    # Flow included, what was there can be reached.
+    steps = undo_steps(before)
+    await _record(store, checkpoint, _with_steps(before, [*steps, undo]))
+    try:
+        result = await checkpoints.rollback(root, commit, undo=undo)
+    except CheckpointError:
+        await _record(store, checkpoint, before)
+        raise
+    if not result.restored and not result.removed:
+        # Nothing changed, so there is nothing to go back to.
+        await _record(store, checkpoint, before)
+        return replace(result, undo_commit=steps[-1] if steps else None)
+    return result
+
+
+async def undo_roll_back(
+    store: SessionStore, checkpoint: ArtifactRow, root: str, data_dir: Path
+) -> RollbackResult:
+    """Put back what the latest rollback of this turn replaced, as ``roll_back``."""
+
+    before = (await store.artifact(checkpoint.id) or checkpoint).metadata
+    steps = undo_steps(before)
+    if not steps:
+        raise NothingToUndoError(
+            "This turn is not rolled back, so there is nothing to undo."
+        )
+    result = await TurnCheckpoints(data_dir).rollback(root, steps[-1])
+    # With a file held open its content is still only there: it can be tried again.
+    if not result.held:
+        steps = steps[:-1]
+        await _record(store, checkpoint, _with_steps(before, steps))
+    return replace(result, undo_commit=steps[-1] if steps else None)
+
+
 async def restore_checkpoint(
     store: SessionStore,
     session_id: str,
@@ -72,23 +171,16 @@ async def restore_checkpoint(
             "stop it, then try again."
         )
     try:
-        result = await TurnCheckpoints(data_dir).rollback(root, commit)
+        return await roll_back(store, checkpoint, root, commit, data_dir)
     finally:
         end_workspace_mutation(key)
-    await store.upsert_artifact(
-        checkpoint.id,
-        session_id,
-        run_id=checkpoint.run_id,
-        kind="turn_checkpoint",
-        title=checkpoint.title,
-        content="",
-        metadata={
-            **checkpoint.metadata,
-            "rolled_back_at": time.time(),
-            "undo_commit": result.undo_commit,
-        },
-    )
-    return result
 
 
-__all__ = ["checkpoint_to_restore", "restore_checkpoint"]
+__all__ = [
+    "NothingToUndoError",
+    "checkpoint_to_restore",
+    "restore_checkpoint",
+    "roll_back",
+    "undo_roll_back",
+    "undo_steps",
+]

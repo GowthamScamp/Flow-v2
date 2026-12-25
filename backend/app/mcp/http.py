@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx
@@ -22,6 +23,7 @@ from ..settings.models import https_or_loopback
 from .protocol import (
     MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
+    CallRefused,
     McpClosed,
     McpError,
     Message,
@@ -35,6 +37,16 @@ Authorize = Callable[[str | None], Awaitable[str | None]]
 
 _SESSION_HEADER = "Mcp-Session-Id"
 _VERSION_HEADER = "MCP-Protocol-Version"
+#: How servers say that they do not know the session. A lone "session" is not
+#: enough: a tool may have failed on a training session in a calendar.
+_SESSION_LOST = re.compile(
+    r"session[ _-]?id"
+    r"|\b(?:no|invalid|unknown|expired|missing)"
+    r"(?: (?:valid|active|such|or|and|invalid|unknown|expired|missing|mcp))* session"
+    r"|session(?: (?:was|is|has|does|been|already))* "
+    r"(?:not found|not exist|unknown|expired|terminated|invalid)"
+    r"|server (?:is )?not (?:yet )?initiali[sz]ed"
+)
 
 
 class AuthorizationRequired(McpError):
@@ -71,6 +83,8 @@ class HttpTransport:
         self._inbox: asyncio.Queue[Message | None] = asyncio.Queue()
         self._closed = False
         self._released = False
+        #: The server ended the session: nothing sent after that arrived.
+        self.session_ended = False
 
     @property
     def alive(self) -> bool:
@@ -121,6 +135,8 @@ class HttpTransport:
     async def _post(self, message: Message, limit: float) -> str | None:
         """One POST and its reply. Returns the challenge of a 401, else None."""
 
+        # As it was sent: another call may find out first that it is over.
+        session_id, method = self._session_id, message.get("method")
         try:
             async with (
                 asyncio.timeout(limit),
@@ -134,18 +150,27 @@ class HttpTransport:
             ):
                 if reply.status_code == 401:
                     return str(reply.headers.get("www-authenticate", ""))
-                if reply.status_code in (400, 404) and self._session_id is not None:
+                if reply.status_code in (400, 404) and session_id is not None:
                     # The spec says a forgotten session is a 404; many servers,
-                    # the SDKs' own examples too, answer 400 instead. Either way
-                    # this connection is over, and the next call starts another.
-                    # Only an answer that is about the session has surely done
-                    # nothing with the call, which may then be sent again.
-                    self._session_id = None
-                    self._closed = True
-                    said = f"HTTP {reply.status_code}"
-                    if reply.status_code == 404 or await _about_session(reply):
-                        raise SessionEnded(f"{self._name} ended the session ({said}).")
-                    raise McpClosed(f"{self._name} answered {said}.")
+                    # the SDKs' own examples too, answer 400 instead, which is
+                    # also what they say to a call with a wrong argument. That
+                    # call alone has failed then: the connection is shared, and
+                    # ending it would cut off what other tasks wait for. Whether
+                    # the session is lost shows when the tools are listed.
+                    lost = reply.status_code == 404
+                    if not lost:
+                        lost = await _about_session(reply)
+                        if method == "tools/call":
+                            raise CallRefused(
+                                f"{self._name} answered HTTP 400.", about_session=lost
+                            )
+                    if lost or method == "tools/list":
+                        self._session_id = None
+                        self._closed = self.session_ended = True
+                        raise SessionEnded(
+                            f"{self._name} ended the session "
+                            f"(HTTP {reply.status_code})."
+                        )
                 if reply.status_code >= 400:
                     raise McpError(f"{self._name} answered HTTP {reply.status_code}.")
                 session = reply.headers.get(_SESSION_HEADER)
@@ -228,7 +253,7 @@ async def _about_session(reply: httpx.Response) -> bool:
     session ID provided" or "Server not initialized"."""
 
     said = (await _bounded(reply)).decode("utf-8", "replace").lower()
-    return "session" in said or "not initialized" in said
+    return _SESSION_LOST.search(said) is not None
 
 
 async def _bounded(reply: httpx.Response) -> bytes:

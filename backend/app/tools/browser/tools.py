@@ -469,7 +469,7 @@ def _key(text: str | None) -> str:
     """The key as the card names it: spaces around a "+" count for nothing, and
     enough of them would push the key itself out of the title."""
 
-    return "+".join(part.strip() for part in (text or "").split("+"))
+    return "+".join(" ".join(part.split()) for part in (text or "").split("+"))
 
 
 def _summary(action: BrowserAction, node: PageNode | None, text: str | None) -> str:
@@ -497,10 +497,14 @@ def _detail(
         parts.append(f"Page: {url[:300]}")
     if node is not None and node.form_submit:
         parts.append(f"Form buttons: {node.form_submit[:160]}")
-    # All of it: MAX_TYPED is what keeps it short enough to show.
-    if text is not None and action in ("type", "select", "press"):
-        what = {"type": "Text to type:\n", "select": "Option: "}.get(action, "Key: ")
-        parts.append(what + (_key(text) if action == "press" else text))
+    # All of it, and last: MAX_TYPED is what keeps it short enough to show.
+    if text is not None and action == "press":
+        parts.append(f"Key: {_key(text)}")
+    elif text is not None and action in ("type", "select"):
+        from ...access.risk import typed_text
+
+        title = "Text to type" if action == "type" else "Option"
+        parts.append(typed_text(text, title))
     return "\n\n".join(parts)
 
 

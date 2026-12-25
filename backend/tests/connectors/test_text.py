@@ -135,3 +135,28 @@ def test_plain_text_is_tidied_and_bounded() -> None:
 
     assert plain_text(text) == "Line one\n\nLine two"
     assert plain_text("x" * 500, 100).endswith(CUT_NOTE)
+
+
+def test_only_a_size_a_browser_takes_shows_hidden_text() -> None:
+    hidden = (
+        "font-size:0 !important;font-size:14px",
+        "font-size:0!important; font: 14px Arial",
+        "font-size:0;font:14px",  # No font named: not a rule at all.
+        "font-size:0;font:bold 14px/20px",
+        "font-size:0;font-size:14",  # No unit.
+    )
+    shown = (
+        "font-size:0;font-size:14px",
+        "font-size:0;font:14px Arial",
+        "font-size:0;font:700 14px / 20px Arial, sans-serif",
+        "font-size:0 !important;font-size:14px !important",
+        "font-size:0;font:initial",
+        "font-size:14px;font:0",
+    )
+    for style in hidden:
+        assert html_to_text(f'Seen <span style="{style}">secret</span>') == "Seen", (
+            style
+        )
+    for style in shown:
+        said = html_to_text(f'Seen <span style="{style}">too</span>')
+        assert said == "Seen too", style

@@ -1024,19 +1024,19 @@
     }
   },
   {
-    "type": "message_delta",
-    "payload": {
-      "delta": "# "
-    }
-  },
-  {
     "type": "tool_output_delta",
     "payload": {
       "tool_call_id": "call-1",
       "name": "change",
-      "delta": "Changed a.txt",
+      "delta": "Text.",
       "stream": "result",
       "output_run_id": "id-1"
+    }
+  },
+  {
+    "type": "message_delta",
+    "payload": {
+      "delta": "Text."
     }
   },
   {

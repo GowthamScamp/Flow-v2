@@ -139,7 +139,10 @@ class RunCommandTool(Tool):
                 kind="destructive_command"
                 if policy.verdict == Verdict.NEEDS_APPROVAL
                 else "command",
-                allow_prefix=suggest_allow_prefix(command, workspace=workspace),
+                # It looks through the whole workspace once more.
+                allow_prefix=await asyncio.to_thread(
+                    suggest_allow_prefix, command, workspace=workspace
+                ),
             )
             if gate is not None:
                 return gate

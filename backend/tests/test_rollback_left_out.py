@@ -12,6 +12,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -38,11 +39,15 @@ def _write(path: Path, text: str) -> None:
     path.write_bytes(text.encode())
 
 
-def _old_style(store: TurnCheckpoints, folder: Path) -> str:
+def _old_style(
+    store: TurnCheckpoints, folder: Path, label: str = "before run x"
+) -> str:
     """A snapshot as Flow took them before it noted what they leave out."""
 
     tree = store._stage(folder)
-    return store._run(folder, "commit-tree", tree, "-m", "before run x").strip()
+    commit = store._run(folder, "commit-tree", tree, "-m", label).strip()
+    store._keep(folder, checkpoints_module._REF_PREFIX, commit)
+    return commit
 
 
 def _age(*paths: Path) -> None:
@@ -149,8 +154,6 @@ async def test_an_older_snapshot_keeps_what_it_may_have_left_out(
     _write(folder / "a.env", "KEY=1\n")
     _write(folder / "app" / "local.db", "rows")
     commit = _old_style(store, folder)
-    # Later than the snapshot by the clock a snapshot is dated with, in seconds.
-    await asyncio.sleep(1.1)
     _write(folder / ".gitignore", "")
     _write(folder / "app" / ".gitignore", "")
     # Written again since, so only the snapshot's own rules tell.
@@ -169,6 +172,56 @@ async def test_an_older_snapshot_keeps_what_it_may_have_left_out(
 
 
 @pytest.mark.asyncio
+async def test_undoing_a_rollback_from_before_the_note_is_exact(
+    store: TurnCheckpoints, folder: Path
+) -> None:
+    # The rollback put old.txt back; Windows dates such a file as it was before, so
+    # it was taken for one the snapshot had left out.
+    _write(folder / "old.txt", "deleted by the turn")
+    commit = await store.snapshot(folder, "before")
+    (folder / "old.txt").unlink()
+    _write(folder / "new.txt", "made by the turn")
+    undo = _old_style(store, folder, f"before rolling back to {commit[:12]}")
+    (folder / "new.txt").unlink()
+    _write(folder / "old.txt", "deleted by the turn")
+    _age(folder / "old.txt")
+    _write(folder / "mine.txt", "older than all of it")
+    _age(folder / "mine.txt")
+
+    result = await store.rollback(folder, undo)
+
+    assert not (folder / "old.txt").exists()
+    assert (folder / "new.txt").read_bytes() == b"made by the turn"
+    assert result.left_out == ["mine.txt"]
+
+
+@pytest.mark.asyncio
+async def test_many_ignore_files_are_read_at_once(
+    store: TurnCheckpoints, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One git for each of them: fifteen seconds for a preview in a large project.
+    for number in range(40):
+        _write(folder / f"p{number}" / ".gitignore", f"/{number}.env\n")
+        _write(folder / f"p{number}" / f"{number}.env", "KEY=1\n")
+    commit = _old_style(store, folder)
+    for number in range(40):
+        _write(folder / f"p{number}" / ".gitignore", "")
+    started = 0
+    run = subprocess.run
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal started
+        started += 1
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(checkpoints_module.subprocess, "run", counted)
+    preview = await store.preview(folder, commit)
+
+    assert len(preview.left_out) == 40 and preview.remove == []
+    assert started < 25
+
+
+@pytest.mark.asyncio
 async def test_a_list_too_long_to_note_is_worked_out_instead(
     store: TurnCheckpoints, folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -177,7 +230,6 @@ async def test_a_list_too_long_to_note_is_worked_out_instead(
     for number in range(9):
         _write(folder / f"{number}.env", "KEY=1\n")
     commit = await store.snapshot(folder, "before")
-    await asyncio.sleep(1.1)
     _write(folder / ".gitignore", "")
     _write(folder / "made.txt", "by the turn")
 

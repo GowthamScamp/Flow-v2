@@ -20,12 +20,14 @@ from app.browser.errors import (
     BlockedUrlError,
     BrowserActionError,
     BrowserClosedError,
+    BrowserLaunchError,
     BrowserStoppedError,
     NavigationError,
     PasswordFieldError,
     StaleReferenceError,
 )
 from app.browser.session import PageSnapshot
+from app.tools.browser.safety import classify_step
 
 from .fake_cdp import NO_REPLY, FakeCdp, Fault
 from .fake_page import (
@@ -706,6 +708,169 @@ async def test_a_click_that_downloads_does_not_wait_for_a_page(
     assert any("Downloading a.zip" in note for note in result.notes)
 
 
+@pytest.mark.parametrize(
+    ("role", "textarea", "chat"),
+    [
+        # Google and Bing search from a textarea with suggestions.
+        ("combobox", True, False),
+        ("searchbox", True, False),
+        ("textbox", True, True),
+        # An editable area with suggestions is how some chats take a message.
+        ("combobox", False, True),
+    ],
+)
+async def test_enter_in_a_search_box_of_several_lines_does_not_count_as_sending(
+    rig: Rig, role: str, textarea: bool, chat: bool
+) -> None:
+    box = El(
+        20,
+        role,
+        "Search",
+        tag="textarea" if textarea else "div",
+        form={"multiline": True, "textarea": textarea, "submit": "Web search"},
+    )
+    rig.page.sites[SHOP] = Site("Search", elements=[box])
+    await rig.browser.open(SHOP)
+
+    node = (await rig.browser.describe("e20")).node
+
+    assert node is not None and node.multiline is chat
+    step = classify_step("press", node, "Enter")
+    assert (step.level == "consequential") is chat
+
+
+async def _starts(rig: Rig, name: str = "Budget.xlsx", guid: str = "g1") -> None:
+    """The shop's page starts a download, as a click on a link does."""
+
+    await rig.cdp.emit(
+        "Browser.downloadWillBegin",
+        {"guid": guid, "frameId": TARGET, "suggestedFilename": name},
+    )
+
+
+async def test_a_step_that_downloads_answers_with_the_name_the_file_got(
+    rig: Rig, tmp_path: Path
+) -> None:
+    # It named Budget.xlsx, the user's old file, and the new one was Budget (1).xlsx.
+    (tmp_path / "Budget.xlsx").write_bytes(b"the user's own")
+    await _open_shop(rig)
+    rig.browser._download_wait_s = 5.0
+
+    async def downloads_a_file(params: dict[str, Any], _session: str | None) -> Any:
+        if params["type"] == "mouseReleased":
+            await _starts(rig)
+
+            async def finish() -> None:
+                await asyncio.sleep(0.5)
+                (rig.browser._staging() / "g1").write_bytes(b"new")
+                await rig.cdp.emit(
+                    "Browser.downloadProgress", {"guid": "g1", "state": "completed"}
+                )
+
+            later.append(asyncio.create_task(finish()))
+        return {}
+
+    later: list[asyncio.Task[None]] = []
+    rig.cdp.handlers["Input.dispatchMouseEvent"] = downloads_a_file
+
+    result = await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
+
+    (note,) = result.notes
+    assert note.startswith(f"A download finished: Budget (1).xlsx in {tmp_path}")
+    assert "not Budget.xlsx, which was there already" in note
+    assert (tmp_path / "Budget (1).xlsx").read_bytes() == b"new"
+
+
+async def test_a_download_still_under_way_is_not_called_there(
+    rig: Rig, tmp_path: Path
+) -> None:
+    await _open_shop(rig)
+    await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
+    await _starts(rig)
+    await eventually(lambda: bool(rig.browser._downloading))
+
+    (note,) = (await rig.browser.snapshot()).notes
+    assert "It is not there yet" in note and "browser_look" in note
+    # Said once.
+    assert (await rig.browser.snapshot()).notes == ()
+
+
+async def test_a_download_that_stops_is_reported(rig: Rig, tmp_path: Path) -> None:
+    await _open_shop(rig)
+    await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
+    await _starts(rig)
+    await eventually(lambda: bool(rig.browser._downloading))
+    await rig.browser.snapshot()
+
+    await rig.cdp.emit("Browser.downloadProgress", {"guid": "g1", "state": "canceled"})
+    await eventually(lambda: not rig.browser._downloading)
+
+    (note,) = (await rig.browser.snapshot()).notes
+    assert "Budget.xlsx stopped before it was finished; nothing was saved" in note
+
+
+async def test_a_browser_left_alone_stays_open_while_a_download_moves(
+    rig: Rig, tmp_path: Path
+) -> None:
+    # Ten minutes without a call closed the browser, and the download with it.
+    await _open_shop(rig)
+    rig.browser._idle_close_s = 0.2
+    await rig.browser.act("e18", "click", downloads_to=str(tmp_path))
+    await _starts(rig)
+    for received in range(1, 8):
+        await rig.cdp.emit(
+            "Browser.downloadProgress",
+            {"guid": "g1", "state": "inProgress", "receivedBytes": received},
+        )
+        await asyncio.sleep(0.1)
+        assert rig.browser.running
+
+    # One that gets no further does not keep it open for good.
+    await eventually(lambda: not rig.browser.running, 3.0)
+
+
+async def test_a_frames_download_is_its_pages_with_several_pages_open(
+    rig: Rig, tmp_path: Path
+) -> None:
+    await _two_tasks(rig)
+    await rig.browser.act(None, "scroll", downloads_to=str(tmp_path), task="b")
+    await rig.cdp.emit(
+        "Page.frameAttached", {"frameId": "F1", "parentFrameId": "T2"}, "S2"
+    )
+    await rig.cdp.emit(
+        "Browser.downloadWillBegin",
+        {"guid": "g1", "frameId": "F1", "suggestedFilename": "a.zip"},
+    )
+    await eventually(lambda: bool(rig.browser._downloading))
+
+    assert not rig.cdp.sent("Browser.cancelDownload")
+
+
+async def test_a_browser_that_cannot_start_leaves_the_downloads_alone(
+    tmp_path: Path,
+) -> None:
+    # The folder may be in use: by the browser of another Flow, which is why this
+    # one cannot start.
+    running = tmp_path / "downloads" / "g1.crdownload"
+    running.parent.mkdir()
+    running.write_bytes(b"half")
+
+    async def held() -> Any:
+        raise BrowserLaunchError("Another Flow holds the profile.")
+
+    async def resolver(_host: str) -> list[str]:
+        return ["93.184.216.34"]
+
+    browser = EdgeBrowser(
+        profile_dir=tmp_path / "profile", start=held, resolver=resolver
+    )
+    with pytest.raises(BrowserLaunchError):
+        await browser.open("https://example.com/")
+    await browser.aclose()
+
+    assert running.exists()
+
+
 async def test_a_download_that_did_not_finish_leaves_nothing_behind(
     rig: Rig, tmp_path: Path
 ) -> None:
@@ -741,7 +906,7 @@ async def test_a_download_that_cannot_be_saved_says_so(
     (rig.browser._staging() / "g1").write_bytes(b"whole")
     folder.rmdir()
     await rig.cdp.emit("Browser.downloadProgress", {"guid": "g1", "state": "completed"})
-    await eventually(lambda: not rig.browser._saving)
+    await eventually(lambda: not rig.browser._downloading)
 
     notes = (await rig.browser.snapshot()).notes
     assert any("could not be saved" in note for note in notes)
@@ -755,6 +920,13 @@ async def test_a_download_that_cannot_be_saved_says_so(
         ("../x/.env", "_x_.env"),
         ("a:b.txt", "a_b.txt"),
         ("NUL.txt", "_NUL.txt"),
+        ("nul .txt", "_nul.txt"),
+        # A device's name only once it is cut.
+        ("nul" + " " * 160 + "x", "nul x"),
+        ("con." + "." * 200 + "x", "_con.x"),
+        ("COM¹.txt", "_COM¹.txt"),
+        ("My  report .pdf", "My report.pdf"),
+        ("a." + "y" * 300, "a." + "y" * 148),
         ("trailing. ", "trailing"),
         ("", "download"),
         ("...", "download"),
@@ -765,14 +937,25 @@ def test_a_page_names_a_file_and_nothing_else(suggested: str, name: str) -> None
     assert downloads.file_name(suggested) == name
 
 
+def _on_another_drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where a finished download is, on a drive no file can be moved from."""
+
+    file = tmp_path / "g1"
+    move = os.replace
+
+    def elsewhere(source: Path, target: Path) -> None:
+        if source == file:
+            raise OSError(17, "The system cannot move the file to a different drive")
+        move(source, target)
+
+    monkeypatch.setattr(downloads.os, "replace", elsewhere)
+    return file
+
+
 def test_another_drive_is_copied_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def elsewhere(*_args: object) -> None:
-        raise OSError(17, "The system cannot move the file to a different disk drive")
-
-    monkeypatch.setattr(downloads.os, "replace", elsewhere)
-    file = tmp_path / "g1"
+    file = _on_another_drive(tmp_path, monkeypatch)
     file.write_bytes(b"whole")
     folder = tmp_path / "granted"
     folder.mkdir()
@@ -781,6 +964,67 @@ def test_another_drive_is_copied_to(
 
     assert saved.read_bytes() == b"whole" and saved.name == "a.zip"
     assert not file.exists()
+    assert os.listdir(folder) == ["a.zip"]
+
+
+def test_a_copy_cut_off_never_has_the_files_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Flow ended halfway through: the user had a Report.zip of the right size with
+    # most of it missing.
+    file = _on_another_drive(tmp_path, monkeypatch)
+    file.write_bytes(b"whole")
+    folder = tmp_path / "granted"
+    folder.mkdir()
+    seen: list[list[str]] = []
+
+    def cut_off(_from: Path, to: Path) -> None:
+        Path(to).write_bytes(b"who")
+        seen.append(os.listdir(folder))
+        raise SystemExit
+
+    monkeypatch.setattr(downloads.shutil, "copy2", cut_off)
+    with pytest.raises(SystemExit):
+        downloads.move_in(file, str(folder), "Report.zip")
+
+    assert seen == [["Report.zip.part"]]
+    assert os.listdir(folder) == ["Report.zip.part"]
+
+
+def test_a_copy_that_fails_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = _on_another_drive(tmp_path, monkeypatch)
+    file.write_bytes(b"whole")
+    folder = tmp_path / "granted"
+    folder.mkdir()
+
+    def full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(downloads.shutil, "copy2", full)
+    with pytest.raises(OSError, match="No space"):
+        downloads.move_in(file, str(folder), "Report.zip")
+
+    assert os.listdir(folder) == []
+
+
+def test_a_folder_of_that_name_counts_as_taken(tmp_path: Path) -> None:
+    file = tmp_path / "g1"
+    file.write_bytes(b"whole")
+    folder = tmp_path / "granted"
+    (folder / "a.zip").mkdir(parents=True)
+
+    assert downloads.move_in(file, str(folder), "a.zip").name == "a (1).zip"
+
+
+def test_a_name_in_any_script_can_be_saved(tmp_path: Path) -> None:
+    for suggested in ("\U0001f600" * 200 + ".zip", "க" * 200 + ".zip", "\ud800.zip"):
+        file = tmp_path / "g1"
+        file.write_bytes(b"whole")
+        saved = downloads.move_in(file, str(tmp_path), suggested)
+        assert saved.read_bytes() == b"whole"
+        assert saved.suffix == ".zip"
 
 
 async def test_a_download_goes_only_to_the_folder_of_the_task_that_has_it(
@@ -801,13 +1045,15 @@ async def test_a_download_goes_only_to_the_folder_of_the_task_that_has_it(
         )
     await rig.until("Browser.cancelDownload", count=2)
     await eventually(lambda: not list(rig.browser._staging().iterdir()))
-    await eventually(lambda: not rig.browser._saving)
+    await eventually(lambda: not rig.browser._downloading)
 
     cancelled = [c.params["guid"] for c in rig.cdp.sent("Browser.cancelDownload")]
     assert cancelled == ["g1", "g3"]
     a, b = [(await rig.browser.snapshot(task=task)).notes for task in ("a", "b")]
     assert any("g1.exe" in note and "refused" in note for note in a)
-    assert any("Downloading g2.exe" in note for note in b)
+    # Whose the third was cannot be told, so it is said without its name.
+    assert any("could not tell which" in note for note in b)
+    assert not any("g3" in note for note in (*a, *b))
     assert any("download finished" in note for note in b)
     assert not any("finished" in note for note in a)
     assert os.listdir(tmp_path) == ["g2.exe"]

@@ -200,6 +200,62 @@ def test_the_standard_library_is_not_a_project_file_of_the_same_name(tmp_path: P
     assert "file:queue.py" in uses("worker.py")
 
 
+def test_a_projects_package_named_like_a_standard_one_keeps_its_own_modules(
+    tmp_path: Path,
+):
+    """Python has an ``email``, and no ``email.sender``: that one is the project's."""
+    index = _index(
+        tmp_path,
+        {
+            "backend/email/__init__.py": "",
+            "backend/email/sender.py": "def send(to):\n    return to\n",
+            "backend/profile/models.py": "class Profile:\n    pass\n",
+            "backend/test/helpers.py": "def make():\n    return 1\n",
+            # The library does have modules of these names.
+            "backend/app/http/client.py": "class HTTPConnection:\n    pass\n",
+            "backend/app/logging/config.py": "def dictConfig(settings):\n    pass\n",
+            "backend/app/os/path.py": "def join(*parts):\n    return parts\n",
+            "backend/app/orders.py": (
+                "import http.client\n"
+                "import logging.config\n"
+                "import os.path\n"
+                "from email import sender\n"
+                "from email.sender import send\n"
+                "from profile.models import Profile\n\n"
+                "def order(to):\n"
+                "    http.client.HTTPConnection(to)\n"
+                "    sender.send(to)\n"
+                "    return send(to)\n"
+            ),
+            "backend/app/check.py": "from test.helpers import make\n\nmake()\n",
+        },
+    )
+    graph = index.snapshot()
+
+    def imported(source: str) -> set[str]:
+        return {
+            str(target)
+            for _, target, data in graph.out_edges(f"file:{source}", data=True)
+            if data.get("kind") == "imports"
+        }
+
+    assert imported("backend/app/orders.py") == {
+        "file:backend/email/sender.py",
+        "file:backend/profile/models.py",
+        # ``from email import …`` alone could be either one.
+        "pkg:email",
+        "pkg:http",
+        "pkg:logging",
+        "pkg:os",
+    }
+    assert "file:backend/test/helpers.py" in {
+        str(target) for target in graph.successors("file:backend/app/check.py")
+    }
+    assert graph.has_edge(
+        "sym:backend/app/orders.py#order", "sym:backend/email/sender.py#send"
+    )
+
+
 def test_from_package_import_submodule_binds_the_module(tmp_path: Path):
     index = _index(
         tmp_path,

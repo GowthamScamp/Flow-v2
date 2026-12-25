@@ -15,6 +15,6 @@ Local commands run with the user's own rights; only Docker isolates them. See
 | `local_sandbox.py`  | The local subprocess runner                                                     |
 | `docker_sandbox.py` | Short-lived Docker containers with network and resource isolation               |
 | `process.py`        | Subprocess hardening shared by both runners                                     |
-| `job.py`            | Windows Job Objects: a command and everything it starts, ended together         |
+| `job.py`            | Windows Job Objects: a command and all it started or starts, ended together     |
 | `pty_process.py`    | Commands on a real pseudo-terminal: ConPTY on Windows, `pty` elsewhere          |
 | `shell.py`          | Which shell the agent's commands run in on this machine                         |

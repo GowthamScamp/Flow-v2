@@ -34,6 +34,8 @@ class ProviderError(RuntimeError):
         retry_after_s: float | None = None,
         retry_after: float | None = None,
         provider_message: str | None = None,
+        status_code: int | None = None,
+        error_type: str | None = None,
     ) -> None:
         if retry_after is not None and retry_after_s is not None:
             raise ValueError("Supply only one retry delay")
@@ -47,6 +49,9 @@ class ProviderError(RuntimeError):
             if provider_message is not None
             else None
         )
+        #: The HTTP status and the typed cause the provider gave, if any.
+        self.status_code = status_code
+        self.error_type = error_type
         self.retryable = retryable
         self.retry_after = min(float(delay), 60.0) if delay is not None else None
         self.retry_after_s = self.retry_after

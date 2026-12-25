@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 
 from ...sandbox.protected import is_secret_path
 from ...sandbox.shell import host_shell
+from .shell_folders import place_in_workspace, program_of, where_each_runs
 from .shell_parse import ParsedCommand, SimpleCommand
 from .workspace_files import SKIP_DIRS, _ignore_spec, expand_braces
 
@@ -63,6 +64,10 @@ _PRINTS = frozenset(
     }
 )
 _GREPS = frozenset({"grep", "egrep", "fgrep"})
+#: What git shows of a file named after a colon, or at the end of a range of lines.
+_GIT_SHOWS = frozenset(
+    {"annotate", "archive", "blame", "cat-file", "diff", "log", "show"}
+)
 
 
 def _words(text: str) -> frozenset[str]:
@@ -92,6 +97,8 @@ _NAMES_ONLY = _words(
 _RG_TYPES = {
     "all": ("*",),
     "json": ("*.json",),
+    "sh": (".env", "*.env"),
+    "tf": ("*.tfvars", "*.tfvars.json"),
     "toml": ("*.toml",),
     "yaml": ("*.yaml", "*.yml"),
 }
@@ -113,6 +120,8 @@ class _Read:
     #: Whether it passes by hidden files, and those .gitignore names.
     skips_hidden: bool = False
     skips_ignored: bool = False
+    #: Whether a letter in a pattern also stands for the other case.
+    any_case: bool = True
 
 
 def _options(
@@ -162,9 +171,21 @@ def _searched(
     from_file = bool(names & {"-f", "--file"})
     if not given and not from_file and rest:
         given, rest = rest[:1], rest[1:]
-    if from_file or names & {"-v", "--invert-match", "--passthru"}:
+    if (
+        from_file
+        or "-v" in names
+        # GNU programs take the start of a long option for all of it.
+        or any(name.startswith(("--inv", "--passthr")) for name in names)
+    ):
         return None, rest
     return given, rest
+
+
+def _any_case(names: Iterable[str], patterns: Sequence[str] | None) -> bool:
+    return any(
+        name in {"-i", "-y", "-S", "--smart-case"} or name.startswith("--ig")
+        for name in names
+    ) or any(pattern.startswith("(?") for pattern in patterns or ())
 
 
 def _grep(words: Sequence[str]) -> _Read | None:
@@ -184,6 +205,7 @@ def _grep(words: Sequence[str]) -> _Read | None:
         _values(options, "--include"),
         _values(options, "--exclude", "--exclude-dir"),
         patterns,
+        any_case=_any_case(names, patterns),
     )
 
 
@@ -213,6 +235,8 @@ def _ripgrep(words: Sequence[str], piped: bool) -> _Read | None:
         skips_ignored=not only
         and not free
         and not any(name.startswith("--no-ignore") for name in names),
+        # A file of the user's own settings may ask for it.
+        any_case="RIPGREP_CONFIG_PATH" in os.environ or _any_case(names, patterns),
     )
 
 
@@ -247,12 +271,18 @@ def _read(item: SimpleCommand, program: str, words: Sequence[str]) -> _Read | No
     if program in {"select-string", "sls"}:
         # Its switches take whole words; any of them may be the place it looks in.
         return _Read([word for word in words if not word.startswith("-")])
-    if program == "git" and words[:1] == ["grep"] and "--no-index" in words:
-        return _grep(["-r", *(word for word in words[1:] if word != "--no-index")])
+    if program == "git" and words[:1] == ["grep"]:
+        searched = _grep(["-r", *(word for word in words[1:] if word != "--no-index")])
+        if searched is not None and "--no-index" not in words:
+            # Only files git keeps, which one it was told to ignore seldom is.
+            searched.skips_ignored = True
+        return searched
     places = [word for word in words if not word.startswith("-")]
     if program == "git":
         if words[:1] == ["diff"] and "--no-index" in words:
             return _Read(places[1:], True)
+        if words[:1] in (["blame"], ["annotate"]):
+            return _Read(places[1:])
         return None
     if program not in _PRINTS:
         return None
@@ -315,28 +345,6 @@ def _fits(path: str, glob: str) -> bool:
     )
 
 
-def _place(word: str, folder: str, workspace: Path) -> str | None:
-    """A path the command names, from the workspace down. None: not in it."""
-
-    text = word.replace("\\", "/")
-    if os.name == "nt" and re.match(r"^/[a-z]/", text, re.IGNORECASE):
-        text = f"{text[1]}:{text[2:]}"
-    root = workspace.as_posix().rstrip("/") + "/"
-    if text.lower().startswith(root.lower()):
-        text = text[len(root) :]
-    elif text.startswith("/") or re.match(r"^[a-z]:", text, re.IGNORECASE):
-        return None if text.lower() + "/" != root.lower() else ""
-    else:
-        text = f"{folder}/{text}"
-    parts: list[str] = []
-    for part in text.split("/"):
-        if part == ".." and parts:
-            parts.pop()
-        elif part not in {"", ".", ".."}:
-            parts.append(part)
-    return "/".join(parts)
-
-
 def _is_ignored(path: str, workspace: Path) -> bool:
     """Whether ripgrep passes this file by, for a .gitignore in a repository."""
 
@@ -379,12 +387,11 @@ def _must_hold(pattern: str) -> list[list[str]] | None:
     text = re.sub(r"(?:\\.|[^\\])?(?:[*?]|\\[*?])", ".", text)
     ways: list[list[str]] = []
     for way in re.split(r"\\?\||\n", text):
-        pieces = [piece.lower() for piece in re.split(r"\\.|[.^$+()\\]", way)]
-        ways.append([piece for piece in pieces if piece])
+        ways.append([piece for piece in re.split(r"\\.|[.^$+()\\]", way) if piece])
     return ways
 
 
-def _may_find(patterns: Sequence[str] | None, file: Path) -> bool:
+def _may_find(patterns: Sequence[str] | None, file: Path, any_case: bool) -> bool:
     if patterns is None:
         return True
     try:
@@ -395,10 +402,15 @@ def _may_find(patterns: Sequence[str] | None, file: Path) -> bool:
         return True
     if b"\0" in data:
         return True
-    text = data.decode("utf-8", errors="replace").lower()
+    text = data.decode("utf-8", errors="replace")
+    if any_case:
+        text = text.lower()
     for pattern in patterns:
         ways = _must_hold(pattern)
-        if ways is None or any(all(piece in text for piece in way) for way in ways):
+        if ways is None or any(
+            all((piece.lower() if any_case else piece) in text for piece in way)
+            for way in ways
+        ):
             return True
     return False
 
@@ -412,7 +424,7 @@ def _place_taking_in(
     covers = [secret, *(above if read.deep else ())]
     for word in read.places:
         for spelled in expand_braces(word):
-            place = _place(spelled, folder, workspace)
+            place = place_in_workspace(spelled, folder, workspace)
             if place is None:
                 continue
             if not place:
@@ -453,32 +465,69 @@ def _reaches(read: _Read, secret: str, folder: str, workspace: Path) -> bool:
     return not (read.skips_ignored and _is_ignored(secret, workspace))
 
 
+def _over_files(parsed: ParsedCommand) -> dict[str, list[str]]:
+    """What each ``for`` loop goes through, by its variable, as a command names it."""
+
+    loops: dict[str, list[str]] = {}
+    for item in parsed.commands:
+        words = [word for word in item.words if word != "do"]
+        if words[:1] == ["for"] and words[2:3] == ["in"]:
+            for name in (f"${words[1]}", f"${{{words[1]}}}"):
+                loops.setdefault(name, []).extend(words[3:])
+    return loops
+
+
+def files_git_shows(item: SimpleCommand) -> list[str]:
+    """What ``git show HEAD:secrets.json`` and ``git log -L 1,3:secrets.json`` name
+    after a colon."""
+
+    program, words = program_of(item)
+    if program != "git" or not _GIT_SHOWS.intersection(words[:1]):
+        return []
+    return [word.rpartition(":")[2] for word in words if ":" in word]
+
+
+def words_judged_as_paths(item: SimpleCommand) -> list[str]:
+    """A command's arguments without what a search looks for: ``process.env`` in
+    ``grep -rn process.env src`` is no file."""
+
+    program, words = program_of(item)
+    skipped = 0
+    if program == "git" and words[:1] == ["grep"]:
+        skipped = 1
+    elif program not in _GREPS and program != "rg":
+        return item.words[1:]
+    known = _RG_VALUES if program == "rg" else _GREP_VALUES
+    options, rest = _options(words[skipped:], known)
+    given = {"-e", "--regexp", "-f", "--file"} & {name for name, _ in options}
+    judged = list(item.words[1:])
+    if rest and not given:
+        # The first word like it. Is it there twice, the other one still counts.
+        judged.remove(rest[0])
+    return judged
+
+
 def printed_secret(parsed: ParsedCommand, workspace: Path) -> str | None:
     """The first file that may hold secrets which a command would print, or None."""
 
     secrets: list[str] | None = None
-    folder = ""
-    for item in parsed.commands:
-        words = list(item.words)
-        while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
-            words.pop(0)
-        if not words:
+    loops = _over_files(parsed)
+    for item, folders in where_each_runs(parsed, workspace):
+        program, words = program_of(item)
+        if not program:
             continue
-        program = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
-        if program in {"cd", "chdir", "pushd", "set-location"} and len(words) == 2:
-            folder = _place(words[1], folder, workspace) or ""
-            continue
-        read = _read(item, program, words[1:])
+        words = [spelled for word in words for spelled in loops.get(word, [word])]
+        read = _read(item, program, words)
         if read is None or not (read.deep or any(map(_WILD.search, read.places))):
             continue
         if secrets is None:
             secrets = _secret_files(workspace)
         for secret in secrets:
-            if _reaches(read, secret, folder, workspace) and _may_find(
-                read.patterns, workspace / secret
-            ):
+            if any(
+                _reaches(read, secret, folder, workspace) for folder in folders
+            ) and _may_find(read.patterns, workspace / secret, read.any_case):
                 return secret
     return None
 
 
-__all__ = ["printed_secret"]
+__all__ = ["files_git_shows", "printed_secret", "words_judged_as_paths"]

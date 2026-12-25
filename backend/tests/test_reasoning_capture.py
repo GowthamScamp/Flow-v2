@@ -32,10 +32,12 @@ from app.llm.base import (
 from app.llm.controls import ReasoningOptions
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
+from app.llm.reasoning import ReasoningDetails
 from app.settings.models import ProviderKind
 from app.tools.base import ToolContext
 from app.tools.echo import EchoTool
 from app.tools.registry import ToolRegistry
+from app.usage import CallModel, ModelCallRecord
 
 
 def _sse(chunks: list[dict]) -> bytes:
@@ -551,6 +553,51 @@ async def test_only_fragments_of_one_thought_are_joined():
     ]
 
 
+def _joined(*details: dict) -> list[tuple[str, str | None]]:
+    """The text and signature of each entry these fragments become."""
+
+    whole = ReasoningDetails()
+    for detail in details:
+        whole.add({"type": "reasoning.text", "index": 0, **detail})
+    return [(item.get("text", ""), item.get("signature")) for item in whole.finish()]
+
+
+@pytest.mark.parametrize(
+    ("fragments", "entries"),
+    [
+        # A thought that arrives whole does not take in the next one's words.
+        (
+            [
+                {"text": "one", "signature": "S1"},
+                {"text": "two "},
+                {"text": "2"},
+                {"signature": "S2"},
+            ],
+            [("one", "S1"), ("two 2", "S2")],
+        ),
+        # Nor does one with its signature last, as Anthropic sends it.
+        (
+            [
+                {"text": "one "},
+                {"text": "1"},
+                {"text": "", "signature": "S1"},
+                {"text": "two"},
+                {"text": "", "signature": "S2"},
+            ],
+            [("one 1", "S1"), ("two", "S2")],
+        ),
+        # A signature sent first, or with every piece, is of all the text.
+        (
+            [{"signature": "S1"}, {"text": "a"}, {"text": "b"}, {"text": "c"}],
+            [("abc", "S1")],
+        ),
+        ([{"text": piece, "signature": "S1"} for piece in "abc"], [("abc", "S1")]),
+    ],
+)
+def test_a_signature_stays_with_its_own_thought(fragments, entries):
+    assert _joined(*fragments) == entries
+
+
 @pytest.mark.asyncio
 async def test_the_limit_on_thinking_counts_its_text():
     """16 characters a token, 16,384 at the least: past that it is cut off."""
@@ -601,12 +648,42 @@ async def test_a_refusal_without_words_is_named_as_one():
         return httpx.Response(
             200,
             content=_sse(
-                [{"choices": [{"delta": {}, "finish_reason": "content_filter"}]}]
+                [
+                    _delta(reasoning="Hm."),
+                    {"choices": [{"delta": {}, "finish_reason": "content_filter"}]},
+                    {
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 9_000,
+                            "completion_tokens": 2_000,
+                            "total_tokens": 11_000,
+                        },
+                    },
+                ]
             ),
         )
 
+    calls: list[ModelCallRecord] = []
+
+    async def record(call: ModelCallRecord) -> None:
+        calls.append(call)
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        result = _result(await _collect(_openai(http), REQUEST))
+        client = _openai(http)
+        result = _result(await _collect(client, REQUEST))
+        loop = AgentLoop(client, ToolRegistry(), "system")
+        loop.configure_accounting(CallModel(token_kind="openrouter"), None, record)
+        events = [event async for event in loop.run_turn("hi")]
 
     assert result.error_code == "provider_refused"
     assert "content filter" in (result.error or "")
+    assert [item.code for item in events if item.type == "error"] == [
+        "provider_refused"
+    ]
+    # Paid for like any answer, so it is booked with what the provider counted.
+    [call] = calls
+    assert (call.outcome, call.prompt_tokens, call.completion_tokens) == (
+        "failed",
+        9_000,
+        2_000,
+    )

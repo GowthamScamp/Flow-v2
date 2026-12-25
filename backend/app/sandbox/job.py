@@ -16,6 +16,7 @@ import ctypes
 import functools
 import logging
 import sys
+from collections.abc import Iterator
 from ctypes import wintypes
 from typing import Any
 
@@ -76,11 +77,29 @@ class _MemoryStatus(ctypes.Structure):
     )
 
 
+class _ProcessEntry(ctypes.Structure):
+    _fields_ = (
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * wintypes.MAX_PATH),
+    )
+
+
 _EXTENDED_LIMIT_INFORMATION = 9
 _LIMIT_JOB_MEMORY = 0x200
 _LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 _PROCESS_TERMINATE = 0x0001
 _PROCESS_SET_QUOTA = 0x0100
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_SNAPSHOT_PROCESSES = 0x2
+_NO_SNAPSHOT = ctypes.c_void_p(-1).value
 
 
 @functools.cache
@@ -103,6 +122,22 @@ def _kernel32() -> Any:
     kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
     kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
     kernel32.TerminateJobObject.restype = wintypes.BOOL
+    kernel32.IsProcessInJob.argtypes = (
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.BOOL),
+    )
+    kernel32.IsProcessInJob.restype = wintypes.BOOL
+    kernel32.GetProcessTimes.argtypes = (
+        wintypes.HANDLE,
+        *(ctypes.POINTER(wintypes.FILETIME),) * 4,
+    )
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for walk in (kernel32.Process32FirstW, kernel32.Process32NextW):
+        walk.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
+        walk.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel32.CloseHandle.restype = wintypes.BOOL
     kernel32.GlobalMemoryStatusEx.argtypes = (ctypes.POINTER(_MemoryStatus),)
@@ -139,8 +174,79 @@ class CommandJob:
             _kernel32().CloseHandle(handle)
 
 
+def _parents() -> Iterator[tuple[int, int]]:
+    """Every process there is, with the one that started it."""
+
+    kernel32 = _kernel32()
+    snapshot = kernel32.CreateToolhelp32Snapshot(_SNAPSHOT_PROCESSES, 0)
+    if snapshot in (None, _NO_SNAPSHOT):
+        return
+    entry = _ProcessEntry()
+    entry.dwSize = ctypes.sizeof(_ProcessEntry)
+    try:
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            yield int(entry.th32ProcessID), int(entry.th32ParentProcessID)
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
+def _started(process: int) -> int | None:
+    """When a process began, on Windows's own clock."""
+
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not _kernel32().GetProcessTimes(process, *map(ctypes.byref, times)):
+        return None
+    return int(times[0].dwHighDateTime) << 32 | int(times[0].dwLowDateTime)
+
+
+def _take_in_children(job: int, pid: int, started: int) -> int:
+    """Put in the job what a process began before it was in the job itself.
+
+    A child is in its parent's job only if the parent already was. On a busy computer
+    a shell has often started the command by then, which was then left running after
+    Stop. Those begun later join by themselves, so this ends as soon as a look finds
+    nothing new. Returns how many it took in.
+    """
+
+    kernel32 = _kernel32()
+    began = {pid: started}
+    taken = 0
+    looking = True
+    while looking:
+        looking = False
+        for child, parent in list(_parents()):
+            if parent not in began or child in began:
+                continue
+            process = kernel32.OpenProcess(
+                _PROCESS_SET_QUOTA
+                | _PROCESS_TERMINATE
+                | _PROCESS_QUERY_LIMITED_INFORMATION,
+                False,
+                child,
+            )
+            if not process:
+                continue
+            try:
+                since = _started(process)
+                # Windows gives the number of an ended process to a new one. What the
+                # ended one left running still names it, and is not ours to end.
+                if since is None or since < began[parent]:
+                    continue
+                began[child] = since
+                looking = True
+                inside = wintypes.BOOL()
+                kernel32.IsProcessInJob(process, job, ctypes.byref(inside))
+                if inside or kernel32.AssignProcessToJobObject(job, process):
+                    taken += 1
+            finally:
+                kernel32.CloseHandle(process)
+    return taken
+
+
 def contain(pid: int) -> CommandJob | None:
-    """Put a just-started process in a job of its own.
+    """Put a just-started process, and what it has started so far, in a job.
 
     None where there are no jobs, or if this one could not be set up. Nothing
     depends on it: the caller still has ``terminate_process_tree``.
@@ -168,14 +274,22 @@ def contain(pid: int) -> CommandJob | None:
         ):
             raise ctypes.WinError(ctypes.get_last_error())
         process = kernel32.OpenProcess(
-            _PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid
+            _PROCESS_SET_QUOTA
+            | _PROCESS_TERMINATE
+            | _PROCESS_QUERY_LIMITED_INFORMATION,
+            False,
+            pid,
         )
         if not process:
             raise ctypes.WinError(ctypes.get_last_error())
-        if not kernel32.AssignProcessToJobObject(job, process):
-            raise ctypes.WinError(ctypes.get_last_error())
+        # It may have finished already, and have left something running.
+        inside = kernel32.AssignProcessToJobObject(job, process)
+        refused = ctypes.get_last_error()
+        started = _started(process)
+        children = 0 if started is None else _take_in_children(job, pid, started)
+        if not inside and not children:
+            raise ctypes.WinError(refused)
     except OSError as cause:
-        # The process may simply have finished already.
         logger.info("No job for process %s: %s", pid, cause)
         kernel32.CloseHandle(job)
         return None

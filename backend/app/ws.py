@@ -116,6 +116,7 @@ from .memory.db import (
     SessionStore,
     SessionStoreError,
 )
+from .memory.recovery import CUT_OFF_CODE, CUT_OFF_TEXT
 from .memory.research_adapter import ResearchPersistence
 from .memory.tree import BranchError, PathEntry
 from .memory.vector import VectorStore, build_vector_store
@@ -997,12 +998,24 @@ def _title_from_prompt(text: str) -> str:
 
 
 def _report_title(markdown: str, question: str = "") -> str:
-    """The report's own title, or what was asked: most start at a ``##``."""
+    """The report's own title, or what was asked: most start at a ``##``.
 
+    Only its first heading can be a title. A ``#`` in a code block is a comment, and
+    one further down names a section.
+    """
+
+    in_code = False
     for line in markdown.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("# ") and stripped[2:].strip():
-            return stripped[2:].strip()[:200]
+        if line.lstrip().startswith(("```", "~~~")):
+            in_code = not in_code
+            continue
+        heading = None if in_code else re.match(r"(#{1,6})(?:\s+(.*))?$", line.strip())
+        if heading is None:
+            continue
+        title = (heading[2] or "").strip()
+        if heading[1] == "#" and title:
+            return title[:200]
+        break
     return _title_from_prompt(question) or "Research report"
 
 
@@ -1068,6 +1081,7 @@ class _Connection:
         self._session_id = session_id
         self._vectors = vectors
         self._persisted = persisted
+        self._persist_lock = asyncio.Lock()
         self._identity = RunIdentity(
             session_id=session_id,
             protocol_version=protocol_version,
@@ -2357,6 +2371,8 @@ class _Connection:
                 self._research_notes.begin_run()
             stopped = False
             turn_error: tuple[str, str] | None = None
+            #: How the run ended, once it has: only its bookkeeping is left then.
+            ending: dict[str, Any] | None = None
             try:
                 if self._store is not None and self._session_id is not None:
                     try:
@@ -2676,6 +2692,23 @@ class _Connection:
                     if audit is not None and event.type in _AUDITED_EVENTS:
                         await self._audit_event(audit, event)
 
+                ending = {
+                    "status": "cancelled"
+                    if stopped
+                    else "failed"
+                    if turn_error
+                    else "completed",
+                    "outcome": "cancelled"
+                    if stopped
+                    else "error"
+                    if turn_error
+                    else "success",
+                    "stopped": stopped,
+                    "error_code": turn_error[0] if turn_error and not stopped else None,
+                    "error_message": turn_error[1]
+                    if turn_error and not stopped
+                    else None,
+                }
                 await flush_deltas()
                 # Persist on the *normal* path, not in `finally`. If the task is
                 # being cancelled (client vanished mid-turn), every `await` — including
@@ -2688,21 +2721,7 @@ class _Connection:
                 await asyncio.shield(self._persist_tail())
                 await self._finish_turn_snapshot()
                 await self._say_what_is_left()
-                await self._complete_run(
-                    status="cancelled"
-                    if stopped
-                    else "failed"
-                    if turn_error
-                    else "completed",
-                    outcome="cancelled"
-                    if stopped
-                    else "error"
-                    if turn_error
-                    else "success",
-                    stopped=stopped,
-                    error_code=turn_error[0] if turn_error and not stopped else None,
-                    error_message=turn_error[1] if turn_error and not stopped else None,
-                )
+                await asyncio.shield(self._complete_run(**ending))
                 if first_turn and not stopped and not turn_error:
                     # After the terminal event: naming never delays the answer
                     # or the next prompt.
@@ -2713,7 +2732,13 @@ class _Connection:
             except asyncio.CancelledError:
                 # Torn down mid-turn: still try to save, shielded so the write can
                 # finish even though this task is cancelled.
-                await asyncio.shield(self._persist_tail())
+                await asyncio.shield(self._persist_tail(cut_off=ending is None))
+                if ending is not None and self._persisted == len(self._loop.history):
+                    # Only its snapshot was still being taken. Left open, the next
+                    # start called it interrupted and offered to go on with it. An
+                    # answer that could not be stored does need that: the next start
+                    # restores it from the run's events (memory/recovery.py).
+                    await asyncio.shield(self._complete_run(**ending))
                 raise
             finally:
                 self._cancel = None
@@ -3285,27 +3310,49 @@ class _Connection:
                 stopped=event.stopped,
             )
 
-    async def _persist_tail(self) -> None:
+    async def _persist_tail(self, *, cut_off: bool = False) -> None:
         """Write the messages appended since the last save, and index the turn.
+
+        ``cut_off``: the turn was torn down in the middle, and is first made one that
+        the next message can follow.
 
         Persistence is best-effort by design: a disk hiccup must not take down a
         live conversation, so failures are reported to the client as a non-fatal
         error rather than raised into the turn.
         """
+        async with self._persist_lock:
+            # Asked only now: a save cut short from outside goes on by itself, and
+            # what it is still writing must not be stored, or sealed, once more.
+            if cut_off and len(self._loop.history) > self._persisted:
+                self._loop.seal_cut_off_turn(CUT_OFF_TEXT, CUT_OFF_CODE)
+            tail = await self._store_tail()
+
+        # Vector memory is intentionally isolated from relational persistence.
+        # A degraded Qdrant endpoint must never make a saved chat look failed.
+        if tail and self._vectors is not None:
+            try:
+                await self._index_turn(tail)
+            except Exception as exc:
+                await self._report_memory_degraded("write", exc)
+
+    async def _store_tail(self) -> list[ChatMessage]:
+        """Store what is not stored yet; returns it, or nothing if that failed."""
+
         if not self._retain_history:
             self._persisted = len(self._loop.history)
-            return
+            return []
         if self._store is None or self._session_id is None:
-            return
+            return []
         history = self._loop.history
         tail = history[self._persisted :]
         if not tail:
-            return
+            return []
         try:
             await self._store.append_many(
                 self._session_id, tail, run_id=self._identity.run_id
             )
-            self._persisted = len(history)
+            # What was stored, not what the history holds by now.
+            self._persisted += len(tail)
             path = await self._store.path(self._session_id)
             self.note_leaf(path)
             if any(message.role == "user" for message in tail):
@@ -3335,15 +3382,8 @@ class _Connection:
         except Exception:
             _log.exception("Could not persist session history")
             await self._send_soft_error()
-            return
-
-        # Vector memory is intentionally isolated from relational persistence.
-        # A degraded Qdrant endpoint must never make a saved chat look failed.
-        if self._vectors is not None:
-            try:
-                await self._index_turn(tail)
-            except Exception as exc:
-                await self._report_memory_degraded("write", exc)
+            return []
+        return tail
 
     async def _title_untitled_session(self, text: str) -> None:
         """Name a new conversation as soon as its first prompt is accepted.
@@ -3453,24 +3493,38 @@ class _Opening:
     done: bool = False
 
 
+#: Storage could not be read. The window tries again by itself after this one.
+_STORAGE_UNAVAILABLE = (
+    "Your tasks and sessions could not be opened. "
+    "Restart Flow; Settings > Diagnostics has the logs."
+)
+
+
 async def _end_failed_start(
-    ws: WebSocket, session_id: str | None, message: str
+    ws: WebSocket, session_id: str | None, mode: str, exc: Exception
 ) -> None:
     """Say why this one cannot be opened, and close.
 
-    The window stops at this code and shows the reason. After a bare close it would
-    reconnect, fail again, and never say why.
+    The window stops at ``session_start_failed`` and shows the reason. After a bare
+    close it would reconnect, fail again, and never say why. A database that another
+    part of Flow holds for a moment is no reason to stop: only that is tried again,
+    since a missing folder or file (``OSError``) does not come back by itself.
     """
 
+    storage = isinstance(exc, sqlite3.Error)
+    payload = {
+        "code": "memory_unavailable" if storage else "session_start_failed",
+        "message": _STORAGE_UNAVAILABLE if storage else _start_failure(mode, exc),
+    }
     # The client may already have gone; the failure is in the log.
     with contextlib.suppress(WebSocketDisconnect, RuntimeError):
         await ws.send_json(
             RunIdentity(
                 session_id=session_id,
                 protocol_version=PROTOCOL_VERSION_V2,
-            ).envelope("error", {"code": "session_start_failed", "message": message})
+            ).envelope("error", payload)
         )
-        await ws.close()
+        await ws.close(code=1011 if storage else 1000)
 
 
 def _start_failure(mode: str, exc: Exception) -> str:
@@ -3493,7 +3547,7 @@ async def chat_socket(ws: WebSocket) -> None:
             raise
         _log.exception("A connection could not be set up")
         await _end_failed_start(
-            ws, ws.query_params.get("session_id"), _start_failure(opening.mode, exc)
+            ws, ws.query_params.get("session_id"), opening.mode, exc
         )
         if opening.conn is not None:
             # Its model clients too: each try would leave one more open.
@@ -3642,10 +3696,7 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                     "error",
                     {
                         "code": "memory_unavailable",
-                        "message": (
-                            "Your tasks and sessions could not be opened. "
-                            "Restart Flow; Settings > Diagnostics has the logs."
-                        ),
+                        "message": _STORAGE_UNAVAILABLE,
                     },
                 )
             )
@@ -3956,7 +4007,7 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                 # Cleanup must not replace the original session startup failure.
                 with reported_failure("chat_socket"):
                     await closer()
-        await _end_failed_start(ws, session_id, _start_failure(mode, exc))
+        await _end_failed_start(ws, session_id, mode, exc)
         return
 
     conn = _Connection(

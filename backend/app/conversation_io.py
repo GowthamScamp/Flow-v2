@@ -13,7 +13,9 @@ new id, and keeps the tree shape.
 
 from __future__ import annotations
 
+import re
 import time
+from collections.abc import Iterator
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -25,9 +27,13 @@ from .attachments import display_text, references_in
 from .memory.catalog import AttachmentRow
 from .memory.db import SessionRow
 from .memory.tree import PathEntry, TreeEntry
+from .reports import Block, parse_blocks, typed_block
 
 FORMAT = "flow/1"
 MAX_IMPORT_MESSAGES = 20_000
+_INTERRUPTED = "This answer was interrupted."
+#: The line a code block in Markdown begins or ends with, and what else is on it.
+_FENCE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})(.*)")
 
 
 class ConversationImportError(ValueError):
@@ -154,10 +160,12 @@ def export_markdown(
     return f"# {export_title(session)}\n\n{export_body(path, attachments)}"
 
 
-def export_body(path: list[PathEntry], attachments: dict[str, AttachmentRow]) -> str:
-    """The conversation in Markdown without its title, which a document sets itself."""
+def _parts(
+    path: list[PathEntry], attachments: dict[str, AttachmentRow]
+) -> Iterator[tuple[Literal["speaker", "typed", "answer", "note"], str]]:
+    """The conversation in the order it is read: who speaks, what the user typed, what
+    Flow wrote in Markdown, and what is to be said about either."""
 
-    lines: list[str] = []
     answering = False
     for entry in path:
         message = entry.message
@@ -169,29 +177,78 @@ def export_body(path: list[PathEntry], attachments: dict[str, AttachmentRow]) ->
             continue
         if message.role == "user":
             answering = False
-            lines += ["## You", ""]
-            text = display_text(message.content) or ""
-            lines += [text.strip(), ""]
+            yield "speaker", "You"
+            yield "typed", (display_text(message.content) or "").strip()
             names = [
                 row.filename
                 for attachment_id in references_in(message.content)
                 if (row := attachments.get(attachment_id)) is not None
             ]
             if names:
-                lines += ["Attached: " + ", ".join(f"`{name}`" for name in names), ""]
+                yield "note", "Attached: " + ", ".join(f"`{name}`" for name in names)
         elif message.role == "assistant":
             text = content_text(message.content).strip()
             if (text or message.tool_calls) and not answering:
                 # Once for the whole answer: a session has a message for each step.
                 answering = True
-                lines += ["## Flow", ""]
+                yield "speaker", "Flow"
             if text:
-                lines += [text, ""]
+                yield "answer", text
             for call in message.tool_calls:
-                lines += [f"> Used tool `{call.name}`", ""]
+                yield "note", f"> Used tool `{call.name}`"
             if message.incomplete:
-                lines += ["> _This answer was interrupted._", ""]
+                yield "note", f"> _{_INTERRUPTED}_"
+
+
+def _with_its_code_closed(text: str) -> str:
+    """An answer stopped inside a code block, with the block ended.
+
+    Left open, it takes everything after it into the block.
+    """
+
+    fence = ""
+    for line in text.splitlines():
+        if (mark := _FENCE.match(line)) is None:
+            continue
+        if not fence:
+            fence = mark[1]
+        elif mark[1].startswith(fence) and not mark[2].strip():
+            fence = ""
+    return f"{text}\n{fence}" if fence else text
+
+
+def export_body(path: list[PathEntry], attachments: dict[str, AttachmentRow]) -> str:
+    """The conversation in Markdown, without its title."""
+
+    lines: list[str] = []
+    for kind, text in _parts(path, attachments):
+        if kind == "answer":
+            text = _with_its_code_closed(text)
+        lines += [f"## {text}" if kind == "speaker" else text, ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def export_blocks(
+    path: list[PathEntry], attachments: dict[str, AttachmentRow]
+) -> list[Block]:
+    """The same for a document, which sets the title itself.
+
+    Each answer is read by itself: one that was stopped inside a code block took
+    everything after it into that block. What the user typed is no Markdown.
+    """
+
+    blocks: list[Block] = []
+    for kind, text in _parts(path, attachments):
+        if kind == "speaker":
+            blocks.append(Block("heading", text, level=2))
+        elif kind == "typed":
+            blocks.append(typed_block(text))
+        elif text == f"> _{_INTERRUPTED}_":
+            # Documents do not read underscores as "in italics".
+            blocks.append(Block("quote", _INTERRUPTED))
+        else:
+            blocks += parse_blocks(text)
+    return blocks
 
 
 def parse_import(document: dict[str, Any]) -> ExportedConversation:

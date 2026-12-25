@@ -55,7 +55,10 @@ _HIDDEN = re.compile(
 #: Hidden in Outlook on Windows only.
 _OUTLOOK_HIDDEN = re.compile(r"mso-hide\s*:\s*all", re.IGNORECASE)
 #: ``font-size: 0``, or the size in ``font: 14px/20px Arial``.
-_FONT = re.compile(r"(?:^|;)\s*font(?P<size>-size)?\s*:\s*([^;!]*)", re.IGNORECASE)
+_FONT = re.compile(
+    r"(?:^|;)\s*font(?P<size>-size)?\s*:(?P<value>[^;!]*)(?P<important>!\s*important)?",
+    re.IGNORECASE,
+)
 _LENGTH = re.compile(r"(\d*\.?\d+)([a-z]+|%)?")
 _SIZE_WORDS = frozenset(
     {"xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large"}
@@ -86,24 +89,43 @@ def _no_size(style: str, around: bool) -> bool:
     """Whether text in an element of this style has the size 0. ``around`` is
     whether the text around the element has."""
 
-    none = around
+    none, settled = around, False
     for found in _FONT.finditer(style):
-        for word in found[2].lower().replace("/", " /").split():
-            length = _LENGTH.fullmatch(word)
-            if word in _SIZE_WORDS:
-                none = False
-            elif length is None:
-                continue
-            elif float(length[1]) == 0:
-                none = True
-            elif length[2] in _RELATIVE:
-                none = around
-            elif length[2] is None and not found["size"]:
-                continue  # A weight: "font: 700 14px Arial".
-            else:
-                none = False
-            break
+        said = _says_no_size(found["value"], bool(found["size"]), around)
+        if said is None or (settled and not found["important"]):
+            continue
+        none, settled = said, bool(found["important"])
     return none
+
+
+def _says_no_size(value: str, size_alone: bool, around: bool) -> bool | None:
+    """The same for the value of one ``font-size`` or ``font``. None: it sets no size,
+    or a browser takes it for a mistake and passes it by."""
+
+    words = re.sub(r"\s*/\s*", "/", value.lower()).split()
+    if words in (["inherit"], ["unset"]):
+        return around
+    for at, word in enumerate(words):
+        size = word.partition("/")[0]
+        length = _LENGTH.fullmatch(size)
+        if size in _SIZE_WORDS:
+            none = False
+        elif length is None:
+            continue
+        elif float(length[1]) == 0:
+            none = True
+        elif length[2] in _RELATIVE:
+            none = around
+        elif length[2] is None:
+            if size_alone:
+                return None  # A length needs its unit.
+            continue  # A weight: "font: 700 14px Arial".
+        else:
+            none = False
+        # ``font`` needs the name of a font after the size.
+        whole = size_alone or len(words) > at + 1 or words == ["initial"]
+        return none if whole else None
+    return None
 
 
 class _Text(HTMLParser):

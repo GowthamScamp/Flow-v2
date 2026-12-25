@@ -29,8 +29,6 @@ MAX_FOUND = 8
 MAX_SHOWN = 8_000
 #: The most of all the arguments together.
 MAX_SHOWN_IN_ALL = 40_000
-#: A value longer than this goes after the short ones.
-_LONG = 200
 _WORDS = re.compile(r"[a-z0-9]+")
 
 
@@ -63,15 +61,15 @@ def _cut(text: str, limit: int) -> str:
 
 
 def _short_first(value: Any) -> Any:
-    """``value`` with short fields before long ones and long texts cut: a bcc is
-    not to be found only after a long body."""
+    """``value`` with its fields from the shortest to the longest and long texts
+    cut: a bcc is not to be found only after a long body."""
 
     if isinstance(value, dict):
         shown = {name: _short_first(item) for name, item in value.items()}
         return dict(
             sorted(
                 shown.items(),
-                key=lambda pair: len(json.dumps(pair[1], ensure_ascii=False)) > _LONG,
+                key=lambda pair: len(json.dumps(pair[1], ensure_ascii=False)),
             )
         )
     if isinstance(value, list):

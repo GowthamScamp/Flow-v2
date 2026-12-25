@@ -11,10 +11,14 @@ back to it is far more recoverable than a downstream ``KeyError``.
 
 from __future__ import annotations
 
+import importlib
 import math
 import re
 from dataclasses import dataclass
 from typing import Any
+
+#: What ``re`` itself reads a pattern with.
+_parser: Any = importlib.import_module("re._parser")
 
 
 @dataclass
@@ -86,7 +90,7 @@ def _validate_node(
 
     if expected is None:
         if isinstance(value, dict):
-            for key in schema.get("required", []):
+            for key in schema.get("required") or []:
                 if key not in value:
                     errors.append(
                         ValidationError(f"{path}.{key}", "required property missing")
@@ -99,12 +103,12 @@ def _validate_node(
                 ValidationError(path, f"expected object, got {_type_of(value)}")
             )
             return
-        for key in schema.get("required", []):
+        for key in schema.get("required") or []:
             if key not in value:
                 errors.append(
                     ValidationError(f"{path}.{key}", "required property missing")
                 )
-        for key, prop_schema in schema.get("properties", {}).items():
+        for key, prop_schema in (schema.get("properties") or {}).items():
             if key in value:
                 _validate_node(
                     prop_schema,
@@ -114,7 +118,7 @@ def _validate_node(
                     depth=depth + 1,
                 )
         if schema.get("additionalProperties") is False:
-            allowed = set(schema.get("properties", {}))
+            allowed = set(schema.get("properties") or {})
             for key in value.keys() - allowed:
                 errors.append(ValidationError(f"{path}.{key}", "unknown property"))
         maximum = schema.get("maxProperties")
@@ -155,12 +159,16 @@ def _validate_node(
         if isinstance(pattern, str):
             # Anywhere in the text, as JSON Schema has it: a pattern for the
             # whole value says so with ^ and $. One written for JavaScript that
-            # Python cannot read is left to the server to check.
+            # Python cannot read, or that could take long on this value, is left
+            # to the server to check.
             try:
-                matches = re.search(pattern, value) is not None
-            except re.error:
-                matches = True
-            if not matches:
+                fits = (
+                    not _quick(pattern, len(value))
+                    or re.search(pattern, value) is not None
+                )
+            except (re.error, OverflowError, RecursionError):
+                fits = True
+            if not fits:
                 errors.append(
                     ValidationError(path, "value does not match required pattern")
                 )
@@ -200,6 +208,61 @@ def _validate_node(
         return
 
     # Unknown/absent type: accept. The registry still parsed it as valid JSON.
+
+
+#: How many tries a pattern may need on a value, as a power of ten: some 4
+#: million, which take a few hundredths of a second. ``^\S+@\S+$`` is checked on
+#: values up to about 2,000 characters, and ``\S+@\S+``, which can start
+#: anywhere, up to about 150.
+_MAX_TRIES = 6.6
+_REPEATS = frozenset({"MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"})
+
+
+def _quick(pattern: str, length: int) -> bool:
+    """Whether ``pattern`` is surely quick on a text of ``length`` characters.
+
+    Another program wrote it, and nothing can stop a search once it runs, which
+    holds up all of Flow: ``(a+)+$`` takes minutes on thirty characters, and
+    ``[a-z]+@`` seconds on a long text.
+    """
+
+    parsed = _parser.parse(pattern)
+    anchored = len(parsed) > 0 and "AT_BEGINNING" in str(parsed[0])
+    starts = 1 if anchored and not parsed.state.flags & re.MULTILINE else length
+    ways, steps = _work(parsed, length)
+    walk = min(steps, length) / 100  # A short one is part of what a try costs.
+    return ways + math.log10(max(starts, 1) * max(walk, 1)) <= _MAX_TRIES
+
+
+def _work(parsed: Any, length: int) -> tuple[float, int]:
+    """How many ways there are at most to fit a parsed pattern to a text of
+    ``length`` from one place in it, as a power of ten, and the characters each
+    of them reads at least."""
+
+    ways, steps = 0.0, 0
+    for kind, argument in parsed:
+        name = str(kind)
+        steps += 1
+        if name in _REPEATS:
+            low, high, item = argument
+            high = max(low, min(high, length))
+            inner_ways, inner_steps = _work(item, length)
+            ways += math.log10(high - low + 1) + high * inner_ways
+            steps += low * inner_steps
+        elif name == "BRANCH":
+            parts = [_work(item, length) for item in argument[1]]
+            ways += math.log10(len(parts)) + max(part[0] for part in parts)
+            steps += max(part[1] for part in parts)
+        elif name == "GROUPREF":
+            steps += length
+        else:
+            # A group, an assertion: whatever patterns it holds.
+            for item in argument if isinstance(argument, tuple) else (argument,):
+                if isinstance(item, type(parsed)):
+                    inner_ways, inner_steps = _work(item, length)
+                    ways += inner_ways
+                    steps += inner_steps
+    return ways, steps
 
 
 def _check_length(

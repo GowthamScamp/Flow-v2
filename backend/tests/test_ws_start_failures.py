@@ -8,6 +8,7 @@ research worker model whose provider has no key.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from typing import Any
 
@@ -19,6 +20,7 @@ from app import services
 from app import ws as ws_module
 from app.llm.errors import ProviderConfigurationError
 from app.main import app
+from app.memory.db import SessionStore
 from app.settings import MemorySecretStore, SecretStoreError
 
 HEADERS = {"Authorization": "Bearer start-token"}
@@ -131,6 +133,34 @@ def test_a_failure_after_the_connection_was_made_is_said_and_closed(
     assert "could not be read" not in frame["payload"]["message"]
     assert closed["type"] == "websocket.close"
     assert own.closed == 1, "the model's client is not left open"
+
+
+@pytest.mark.parametrize("where", ["attachments", "path"])
+def test_a_database_that_is_busy_is_tried_again(opened, monkeypatch, where) -> None:
+    client, own = opened
+    session_id = _session(client, "chat")
+    read = getattr(SessionStore, where)
+    busy = [True]
+
+    async def once(self: SessionStore, *args: Any, **kwargs: Any) -> Any:
+        # The first reading is the storage check, which had its own answer before.
+        if busy and (where == "attachments" or len(busy) == 2):
+            busy.clear()
+            raise sqlite3.OperationalError("database is locked")
+        busy.append(True)
+        return await read(self, *args, **kwargs)
+
+    monkeypatch.setattr(SessionStore, where, once)
+    with client.websocket_connect(f"/api/v2/ws?session_id={session_id}") as ws:
+        frame = ws.receive_json()
+        closed = ws.receive()
+
+    # Not `session_start_failed`: the window gives up at that, and its words are
+    # about the model and the folder.
+    assert frame["payload"]["code"] == "memory_unavailable"
+    assert (closed["type"], closed["code"]) == ("websocket.close", 1011)
+    assert own.closed == 1
+    monkeypatch.undo()
 
 
 def test_a_failure_before_there_is_a_connection_is_said_too(

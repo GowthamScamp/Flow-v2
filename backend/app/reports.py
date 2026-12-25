@@ -14,9 +14,10 @@ import io
 import os
 import re
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .text_safety import well_formed
 
@@ -24,7 +25,16 @@ if TYPE_CHECKING:
     from docx.document import Document as DocxDocument
 
 BlockKind = Literal[
-    "heading", "paragraph", "bullet", "number", "quote", "code", "table", "rule"
+    "heading",
+    "paragraph",
+    "bullet",
+    "number",
+    "quote",
+    "code",
+    "table",
+    "rule",
+    #: What a person typed, line by line: not Markdown.
+    "typed",
 ]
 
 
@@ -35,6 +45,12 @@ class Block:
     #: A heading's level, or the number a numbered item was written with.
     level: int = 0
     rows: list[list[str]] = field(default_factory=list)
+
+    @property
+    def words(self) -> str:
+        """All its text, a table's cells too."""
+
+        return "\n".join([self.text, *(cell for row in self.rows for cell in row)])
 
 
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
@@ -60,6 +76,17 @@ def _cells(line: str) -> list[str]:
 def _printable(text: str) -> str:
     text = well_formed(text).replace("\r\n", "\n").replace("\r", "\n")
     return _CONTROL.sub("", text)
+
+
+def typed_block(text: str) -> Block:
+    """``text`` as it was typed: its own line breaks and spaces, and no
+    Markdown. A letter's lines ran together, and ``# comment`` was a heading."""
+
+    return Block("typed", _printable(text).strip("\n"))
+
+
+def _blocks(content: str | Sequence[Block]) -> Sequence[Block]:
+    return parse_blocks(content) if isinstance(content, str) else content
 
 
 def parse_blocks(markdown: str) -> list[Block]:
@@ -222,10 +249,10 @@ def _inline_html(text: str) -> str:
     return "".join(parts)
 
 
-def markdown_to_html(title: str, markdown: str) -> str:
+def markdown_to_html(title: str, markdown: str | Sequence[Block]) -> str:
     out: list[str] = []
     open_list: str | None = None
-    for block in parse_blocks(markdown):
+    for block in _blocks(markdown):
         wanted = {"bullet": "ul", "number": "ol"}.get(block.kind)
         if open_list and wanted != open_list:
             out.append(f"</{open_list}>")
@@ -246,6 +273,8 @@ def markdown_to_html(title: str, markdown: str) -> str:
             out.append(f"<blockquote>{_inline_html(block.text)}</blockquote>")
         elif block.kind == "rule":
             out.append("<hr>")
+        elif block.kind == "typed":
+            out.append(f'<p class="typed">{html.escape(block.text)}</p>')
         elif block.kind == "code":
             out.append(f"<pre><code>{html.escape(block.text)}</code></pre>")
         elif block.kind == "table":
@@ -276,6 +305,7 @@ def markdown_to_html(title: str, markdown: str) -> str:
         "pre{overflow:auto;border-radius:8px;padding:16px;"
         "background:#15171b;color:#eee}"
         "code{font-family:ui-monospace,monospace}a{color:#4f46b8}"
+        ".typed{white-space:pre-wrap;overflow-wrap:anywhere}"
         "blockquote{margin:1em 0;padding:.4em 1em;border-left:3px solid #c9c9d1;"
         "color:#4a4b52}"
         "table{border-collapse:collapse;width:100%;margin:1em 0;font-size:.92em}"
@@ -453,8 +483,20 @@ _SHAPING_NOTE = (
 _CODE_COLUMNS = 94
 
 
+def _typed_pdf(line: str) -> str:
+    """A typed line as markup that keeps its spaces, which a PDF paragraph would
+    make one. The last of a run stays a plain one, where the line may wrap."""
+
+    text = _pdf_text(line.expandtabs(4)) or " "
+    text = re.sub(" (?= )", "\u00a0", text)
+    return f"\u00a0{text[1:]}" if text.startswith(" ") else text
+
+
 def render_pdf(
-    title: str, markdown: str, *, footer: str = "Flow research report"
+    title: str,
+    markdown: str | Sequence[Block],
+    *,
+    footer: str = "Flow research report",
 ) -> bytes:
     """Render a paginated PDF with safe built-in fonts. ``footer`` stands before the
     number on every page."""
@@ -505,6 +547,7 @@ def render_pdf(
         leftIndent=10,
         textColor=colors.HexColor("#4a4b52"),
     )
+    typed = ParagraphStyle(name="ReportTyped", parent=body, spaceAfter=0)
     code_style = ParagraphStyle(
         name="ReportCode",
         fontName="Courier",
@@ -533,11 +576,12 @@ def render_pdf(
         Paragraph(_pdf_text(title), title_style),
         Spacer(1, 3 * mm),
     ]
-    if _NEEDS_SHAPING.search(f"{title}\n{markdown}"):
+    blocks = _blocks(markdown)
+    if any(_NEEDS_SHAPING.search(text) for text in (title, *(b.words for b in blocks))):
         story.append(Paragraph(f"<i>{_SHAPING_NOTE}</i>", quote))
     width = A4[0] - 40 * mm
     number = 0
-    for block in parse_blocks(markdown):
+    for block in blocks:
         if block.kind != "number":
             number = 0
         if block.kind == "rule":
@@ -561,6 +605,12 @@ def render_pdf(
             story.append(Paragraph(f"{number}. " + _inline_pdf(block.text), body))
         elif block.kind == "quote":
             story.append(Paragraph(_inline_pdf(block.text), quote))
+        elif block.kind == "typed":
+            # A paragraph for each line, so a long one can go on to the next page.
+            story += [
+                Paragraph(_typed_pdf(line), typed) for line in block.text.split("\n")
+            ]
+            story.append(Spacer(1, body.spaceAfter))
         elif block.kind == "code":
             # Long lines wrap: past the margin they were cut off the page.
             wrapped = "\n".join(
@@ -615,7 +665,7 @@ def render_pdf(
 # -- DOCX ------------------------------------------------------------------------
 
 
-def render_docx(title: str, markdown: str) -> bytes:
+def render_docx(title: str, markdown: str | Sequence[Block]) -> bytes:
     """A Word document with real headings, lists and tables."""
 
     from docx import Document
@@ -630,6 +680,20 @@ def render_docx(title: str, markdown: str) -> bytes:
     document.core_properties.title = title[:255]
     document.core_properties.author = "Flow"
     document.add_heading(title, level=0)
+    body = document.element.body
+    end = body.sectPr
+    style_ids: dict[str, str] = {}
+
+    def add_paragraph(style: str | None = None) -> DocxParagraph:
+        # As ``document.add_paragraph`` does, which reads every style and all that
+        # is written so far again for each one: a long task took minutes.
+        element: Any = OxmlElement("w:p")
+        end.addprevious(element)
+        if style is not None:
+            if style not in style_ids:
+                style_ids[style] = document.styles[style].style_id
+            element.style = style_ids[style]
+        return DocxParagraph(element, document._body)
 
     def add_runs(paragraph: DocxParagraph, text: str) -> None:
         for span in parse_inline(text):
@@ -655,29 +719,30 @@ def render_docx(title: str, markdown: str) -> bytes:
 
     previous = ""
     numbering: int | None = None
-    for block in parse_blocks(markdown):
+    for block in _blocks(markdown):
         if block.kind == "number" and previous != "number":
             numbering = _numbered_list(document, block.level)
         previous = block.kind
         if block.kind == "heading":
-            add_runs(
-                document.add_heading("", level=min(max(block.level, 1), 4)), block.text
-            )
+            level = min(max(block.level, 1), 4)
+            add_runs(add_paragraph(f"Heading {level}"), block.text)
         elif block.kind == "paragraph":
-            add_runs(document.add_paragraph(), block.text)
+            add_runs(add_paragraph(), block.text)
+        elif block.kind == "typed":
+            add_paragraph().add_run(block.text)
         elif block.kind == "bullet":
-            add_runs(document.add_paragraph(style="List Bullet"), block.text)
+            add_runs(add_paragraph("List Bullet"), block.text)
         elif block.kind == "number":
-            item = document.add_paragraph(style="List Number")
+            item = add_paragraph("List Number")
             if numbering is not None:
                 properties = item._p.get_or_add_pPr().get_or_add_numPr()
                 properties.get_or_add_ilvl().val = 0
                 properties.get_or_add_numId().val = numbering
             add_runs(item, block.text)
         elif block.kind == "quote":
-            add_runs(document.add_paragraph(style="Quote"), block.text)
+            add_runs(add_paragraph("Quote"), block.text)
         elif block.kind == "code":
-            paragraph = document.add_paragraph()
+            paragraph = add_paragraph()
             run = paragraph.add_run(block.text)
             run.font.name = "Consolas"
             run.font.size = Pt(9)
@@ -894,4 +959,5 @@ __all__ = [
     "render_docx",
     "render_pdf",
     "render_ris",
+    "typed_block",
 ]

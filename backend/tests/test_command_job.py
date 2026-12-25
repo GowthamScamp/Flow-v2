@@ -195,6 +195,66 @@ def test_a_process_already_gone_is_not_an_error() -> None:
     assert contain(finished.pid) is None
 
 
+def _begin(*arguments: str, folder: Path | None = None) -> subprocess.Popen[bytes]:
+    # Not the one of a virtual environment: on Windows that only starts the real one,
+    # and is gone when it is.
+    python = getattr(sys, "_base_executable", sys.executable)
+    return subprocess.Popen([python, *arguments], cwd=folder)
+
+
+async def _child_of(command: subprocess.Popen[bytes], folder: Path) -> int:
+    for _ in range(100):
+        recorded = folder / "child.pid"
+        if recorded.exists() and (pid := recorded.read_text()):
+            return int(pid)
+        await asyncio.sleep(0.05)
+    command.kill()
+    raise AssertionError("the child did not start")
+
+
+@windows_only
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parent_stays", [True, False])
+async def test_a_child_begun_before_the_job_ends_with_it(
+    tmp_path: Path, parent_stays: bool
+) -> None:
+    _tree(tmp_path, parent_stays=parent_stays)
+    command = _begin("tree.py", folder=tmp_path)
+    child = await _child_of(command, tmp_path)
+    if not parent_stays:
+        command.wait(timeout=10)
+    # As on a computer so busy that Flow gets to it only now.
+    job = contain(command.pid)
+    assert job is not None
+    job.terminate()
+    command.wait(timeout=10)
+    assert await _gone(child)
+    job.close()
+
+
+@windows_only
+def test_a_child_older_than_the_command_is_not_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What an ended program left running still names the number the command now has."""
+
+    others = _begin("-c", "import time; time.sleep(60)")
+    command = _begin("-c", "import time; time.sleep(60)")
+    monkeypatch.setattr(
+        job_module, "_parents", lambda: iter([(others.pid, command.pid)])
+    )
+    job = contain(command.pid)
+    assert job is not None
+    try:
+        job.terminate()
+        command.wait(timeout=10)
+        assert others.poll() is None
+    finally:
+        job.close()
+        others.kill()
+        others.wait()
+
+
 def test_ending_a_job_twice_is_harmless() -> None:
     process = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(30)"],

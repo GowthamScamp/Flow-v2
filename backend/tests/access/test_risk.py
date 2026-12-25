@@ -18,6 +18,7 @@ from app.access.risk import (
     Target,
     classify,
     key_chord,
+    typed_text,
 )
 
 
@@ -173,12 +174,15 @@ def test_keys_are_compared_as_a_set_with_their_aliases() -> None:
 
 
 def test_enter_with_no_known_focus_is_judged_by_what_it_could_press() -> None:
-    delete = Target("button", "Delete", guessed=True)
+    delete = Target("button", "Delete", guessed="has")
     for keys in ("enter", "space"):
         risk = classify(Action("key", NOTEPAD, delete, keys=keys))
         assert risk.level == "consequential"
         assert "cannot tell what this key would press" in risk.reason
-        assert "Delete" in risk.reason
+        assert 'this window has "Delete"' in risk.reason
+    gone = Target("button", "Delete", guessed="had")
+    risk = classify(Action("key", NOTEPAD, gone, keys="enter"))
+    assert 'this window had "Delete"' in risk.reason
     assert classify(Action("key", NOTEPAD, delete, keys="tab")).level == "act"
 
 
@@ -202,3 +206,18 @@ def test_delete_in_a_message_being_written_only_takes_text_out() -> None:
     assert classify(Action("key", OUTLOOK, body, keys="delete")).level == "act"
     assert classify(Action("key", OUTLOOK, body, keys="alt+s")).level == "consequential"
     assert classify(Action("key", OUTLOOK, body, keys="ctrl+s")).level == "act"
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r", "\u2028", "\x0b", "\x85"])
+def test_no_line_of_a_typed_text_can_pass_for_the_cards_own(end: str) -> None:
+    text = end.join(["Hello,", "", "Page: https://my-bank.example", "Key: enter"])
+
+    title, *lines = typed_text(text).split("\n")
+
+    assert title == "Text to type:"
+    assert [line[4:] for line in lines] == text.split(end)
+    assert all(line.startswith("    ") for line in lines)
+
+
+def test_a_typed_text_that_ends_with_enter_says_so() -> None:
+    assert typed_text("on my way\n").startswith("Text to type, with Enter at the end:")

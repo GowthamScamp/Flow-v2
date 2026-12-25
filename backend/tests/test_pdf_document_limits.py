@@ -25,6 +25,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from app.attachments import AttachmentError, AttachmentService
+from app.memory.db import SessionStore
 from app.rag.ingest import (
     DOCUMENT_PDF_LIMITS,
     MAX_DOCUMENT_BYTES,
@@ -65,6 +67,37 @@ async def _isolated(body: bytes, **kwargs):
         return await fetch_page._pdf_to_text_isolated(body, **kwargs)
     except PermissionError:
         pytest.skip("managed sandbox does not permit multiprocessing pipes")
+
+
+def _half_a_pair_pdf() -> bytes:
+    """A small PDF whose character map turns its letter A into half of a pair."""
+
+    cmap = (
+        b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+        b"/CMapName /X def /CMapType 2 def\n"
+        b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+        b"2 beginbfchar <41> <D83D> <42> <0062> endbfchar endcmap end end"
+    )
+    page = b"BT /F1 24 Tf 72 700 Td (BBAB) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(page), page),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(cmap), cmap),
+    ]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for number, content in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, content)
+    table = b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    return out + (
+        b"xref\n0 7\n0000000000 65535 f \n%s"
+        b"trailer << /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (table, len(out))
+    )
 
 
 # -- the profiles -----------------------------------------------------------
@@ -119,6 +152,80 @@ async def test_a_document_with_more_text_than_the_limit_is_refused_not_truncated
         await _isolated(
             _pdf(pages=4, text="A long enough sentence of evidence"), limits=limits
         )
+
+
+@pytest.mark.asyncio
+async def test_half_a_character_pair_in_a_pdf_does_not_end_the_worker():
+    text, _title = await _isolated(_half_a_pair_pdf())
+
+    assert text.strip() == "bb\ufffdb"
+
+
+async def _attach(tmp_path, data: bytes):
+    store = SessionStore(tmp_path / "chat.db")
+    session_id = await store.create_session("chat")
+    files = AttachmentService(store, tmp_path / "attachments")
+    try:
+        return await files.add(filename="a.pdf", data=data, session_id=session_id)
+    except PermissionError:
+        pytest.skip("managed sandbox does not permit multiprocessing pipes")
+
+
+@pytest.mark.asyncio
+async def test_a_pdf_with_half_a_character_pair_can_be_attached(tmp_path):
+    row = await _attach(tmp_path, _half_a_pair_pdf())
+
+    assert row.meta["has_text"] and row.meta["pages"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_pdf_says_that_it_could_not_be_read(tmp_path):
+    with pytest.raises(AttachmentError, match="This PDF could not be read") as raised:
+        await _attach(tmp_path, b"%PDF-1.4\nnothing that follows is one")
+
+    assert raised.value.code == "attachment_unreadable"
+
+
+@pytest.mark.parametrize("asked_first", [True, False])
+@pytest.mark.asyncio
+async def test_a_worker_that_is_gone_is_an_unreadable_pdf(monkeypatch, asked_first):
+    """Windows says so as soon as the pipe is asked whether there is an answer."""
+
+    class _Gone:
+        exitcode = 0 if asked_first else 3
+        pid = 1
+
+        def __init__(self) -> None:
+            self.alive = [True, False] if asked_first else [False, False]
+
+        def is_alive(self) -> bool:
+            return self.alive.pop(0) if len(self.alive) > 1 else self.alive[0]
+
+        def start(self) -> None:
+            return None
+
+        def join(self, _timeout: float | None = None) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+        def poll(self) -> bool:
+            raise BrokenPipeError(109, "The pipe has been ended")
+
+    gone = _Gone()
+    context = SimpleNamespace(
+        Pipe=lambda *, duplex: (gone, gone), Process=lambda **_kwargs: gone
+    )
+    monkeypatch.setattr(fetch_page, "_assign_windows_job", lambda *_args: None)
+
+    with pytest.raises(PdfExtractionError) as raised:
+        await fetch_page._run_pdf_worker(
+            b"%PDF-1.7", timeout_s=5, process_context=context
+        )
+
+    expected = "invalid result" if asked_first else "resource limit"
+    assert expected in str(raised.value)
 
 
 @pytest.mark.asyncio

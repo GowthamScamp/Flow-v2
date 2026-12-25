@@ -36,11 +36,11 @@ _UNHOOK: Callable[[], None] | None = None
 def server_config(record: McpServerRecord, secrets: SecretStore) -> ServerConfig:
     """A settings row as the manager runs it, its secret values filled in."""
 
-    env = dict(record.env)
-    for name, reference in record.secret_env.items():
-        value = secrets.get(reference)
-        if value is not None:
-            env[name] = value
+    secret = {
+        name: value
+        for name, reference in record.secret_env.items()
+        if (value := secrets.get(reference)) is not None
+    }
     tools = []
     for tool in record.tools:
         permission: Permission = tool.permission
@@ -68,7 +68,8 @@ def server_config(record: McpServerRecord, secrets: SecretStore) -> ServerConfig
         transport=record.transport,
         command=record.command,
         args=tuple(record.args),
-        env=env,
+        env={**record.env, **secret},
+        secrets=tuple(secret.values()),
         cwd=record.cwd,
         url=record.url,
         enabled=record.enabled,

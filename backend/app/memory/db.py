@@ -77,6 +77,12 @@ _T = TypeVar("_T")
 #: How long a deleted conversation can be restored before it is purged.
 SOFT_DELETE_GRACE_SECONDS = 15 * 60
 
+#: How many events of a deleted task one transaction removes. Their number has no
+#: limit, one for each piece of text a run streams, and they take most of the time.
+_PRUNE_EVENTS = 10_000
+#: How long one call goes on deleting old tasks, once it has done one.
+_PRUNE_CALL_S = 1.0
+
 
 class SessionStoreError(RuntimeError):
     """The transcript database cannot be used as it stands."""
@@ -1014,10 +1020,28 @@ class SessionStore:
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if run_id is not None:
+                restored = recovery.restored_before(conn, session_id, run_id, messages)
+                if restored:
+                    self._take_back(conn, session_id, restored)
             self._insert_messages(conn, session_id, messages, run_id, now)
             conn.execute(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id)
             )
+
+    @staticmethod
+    def _take_back(
+        conn: sqlite3.Connection, session_id: str, restored: list[tree.PathEntry]
+    ) -> None:
+        """Remove the end of a task as shown, for what holds all of it."""
+
+        first = conn.execute(
+            "SELECT parent_id FROM messages WHERE id = ?", (restored[0].id,)
+        ).fetchone()
+        tree.set_active_leaf(conn, session_id, first["parent_id"])
+        conn.executemany(
+            "DELETE FROM messages WHERE id = ?", [(entry.id,) for entry in restored]
+        )
 
     def _insert_messages(
         self,
@@ -1223,41 +1247,67 @@ class SessionStore:
             )
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
-    def _prune_older_than_sync(self, cutoff: float, limit: int) -> list[str]:
-        """Delete sessions whose last activity is older than ``cutoff``, the
-        oldest ``limit`` of them.
+    def _prune_older_than_sync(self, cutoff: float) -> list[str]:
+        """Delete sessions whose last activity is older than ``cutoff``, oldest
+        first, for about a second. The caller asks again for the rest, until none is
+        returned.
 
         A pinned one stays: pinning is how the user says to keep it.
 
-        Deleting thousands at once held the database longer than another write
-        waits for it, so the caller asks again for the rest. Each call looks again
-        at what is old enough: a task the user has gone back to since is kept.
+        Other writes wait five seconds for the database and are then refused, which
+        cost a run its answer. So each task goes in transactions of its own, and
+        after each one the others have as long as it took to come in between.
+        """
 
-        Foreign-key cascades remove runs, plans, approvals, artifacts, and
-        research provenance in the same transaction. Returned IDs let the
-        vector store remove the corresponding semantic memories.
+        removed: list[str] = []
+        began = time.monotonic()
+        while not removed or time.monotonic() - began < _PRUNE_CALL_S:
+            step = time.monotonic()
+            session_id, whole = self._prune_step(cutoff)
+            if session_id is None:
+                break
+            if whole:
+                removed.append(session_id)
+            time.sleep(time.monotonic() - step)
+        return removed
+
+    def _prune_step(self, cutoff: float) -> tuple[str | None, bool]:
+        """Delete the oldest session past ``cutoff``, or only a part of a long event
+        log of its: which session, if any, and whether it is gone.
+
+        Each step looks again at what is old enough: a task the user has gone back to
+        since is kept. The events are only for a window that comes back to a run.
+
+        Foreign-key cascades remove runs, plans, approvals, artifacts, and research
+        provenance in the same transaction. The IDs let the vector store remove the
+        corresponding semantic memories.
         """
 
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            rows = conn.execute(
+            row = conn.execute(
                 "SELECT id FROM sessions WHERE updated_at < ? AND pinned_at IS NULL "
-                "ORDER BY updated_at LIMIT ?",
-                (float(cutoff), limit),
-            ).fetchall()
-            session_ids = [str(row["id"]) for row in rows]
-            if session_ids:
-                conn.executemany(
-                    "INSERT INTO vector_deletions "
-                    "(session_id, created_at) VALUES (?, ?) "
-                    "ON CONFLICT(session_id) DO NOTHING",
-                    [(session_id, time.time()) for session_id in session_ids],
-                )
-                conn.executemany(
-                    "DELETE FROM sessions WHERE id = ?",
-                    [(session_id,) for session_id in session_ids],
-                )
-        return session_ids
+                "ORDER BY updated_at LIMIT 1",
+                (float(cutoff),),
+            ).fetchone()
+            if row is None:
+                return None, False
+            session_id = str(row["id"])
+            events = conn.execute(
+                "DELETE FROM run_events WHERE rowid IN (SELECT e.rowid "
+                "FROM run_events AS e JOIN runs AS r ON r.id = e.run_id "
+                "WHERE r.session_id = ? LIMIT ?)",
+                (session_id, _PRUNE_EVENTS),
+            )
+            if events.rowcount >= _PRUNE_EVENTS:
+                return session_id, False
+            conn.execute(
+                "INSERT INTO vector_deletions (session_id, created_at) VALUES (?, ?) "
+                "ON CONFLICT(session_id) DO NOTHING",
+                (session_id, time.time()),
+            )
+            conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        return session_id, True
 
     def _vector_deletions_sync(self, limit: int) -> list[str]:
         with self._connect() as conn:
@@ -1481,10 +1531,10 @@ class SessionStore:
             ).fetchall()
             for row in private_runs:
                 self._purge_run_content(conn, str(row["id"]))
-        self._recover_cut_off_runs()
+        self._recover_cut_off_runs(now)
         return cursor.rowcount
 
-    def _recover_cut_off_runs(self) -> None:
+    def _recover_cut_off_runs(self, started: float) -> None:
         """Give each task back the question and the work of a run that was cut off.
 
         What says a run still needs it is that it has no messages, written with its
@@ -1494,21 +1544,25 @@ class SessionStore:
         """
 
         with self._connect() as conn:
-            runs = recovery.cut_off_runs(conn)
-        for run in runs:
-            run_id, session_id = str(run["id"]), str(run["session_id"])
+            runs = [str(row["id"]) for row in recovery.cut_off_runs(conn, started)]
+        for run_id in runs:
             try:
                 with self._connect() as conn:
                     conn.execute("BEGIN IMMEDIATE")
-                    messages = recovery.messages_from_events(
-                        recovery.stored_events(conn, run_id)
-                    )
-                    if messages:
-                        # When it was cut off, not now: starting Flow is no
-                        # activity in the task.
-                        self._insert_messages(
-                            conn, session_id, messages, run_id, run["cut_off_at"]
-                        )
+                    # Asked again now that nobody else can write: a second Flow
+                    # starting on the same data reads the same list.
+                    for run in recovery.cut_off_runs(conn, started, run_id):
+                        messages = recovery.rebuild(conn, run)
+                        if messages:
+                            # When it was cut off, not now: starting Flow is no
+                            # activity in the task.
+                            self._insert_messages(
+                                conn,
+                                str(run["session_id"]),
+                                messages,
+                                run_id,
+                                run["cut_off_at"],
+                            )
             except (sqlite3.Error, ValueError):
                 _log.warning(
                     "Could not restore what a cut-off run had written", exc_info=True
@@ -2666,8 +2720,8 @@ class SessionStore:
     async def delete(self, session_id: str) -> None:
         await asyncio.to_thread(self._delete_sync, session_id)
 
-    async def prune_older_than(self, cutoff: float, *, limit: int = 100) -> list[str]:
-        return await asyncio.to_thread(self._prune_older_than_sync, cutoff, limit)
+    async def prune_older_than(self, cutoff: float) -> list[str]:
+        return await asyncio.to_thread(self._prune_older_than_sync, cutoff)
 
     async def live_sessions(self, session_ids: Collection[str]) -> set[str]:
         """Those of ``session_ids`` that still exist and are not deleted."""

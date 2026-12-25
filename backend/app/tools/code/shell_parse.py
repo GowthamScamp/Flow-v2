@@ -14,7 +14,9 @@ asks the user.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import count
 
 _MAX_DEPTH = 8
 #: A backslash before one of these keeps it from meaning anything. Anywhere else it
@@ -34,6 +36,13 @@ class SimpleCommand:
     expands: bool = False
     #: What the command before it prints is read in here.
     piped: bool = False
+    #: The operators on both sides of it, such as "&&". "": it is the first or last,
+    #: or a new line does it.
+    before: str = ""
+    after: str = ""
+    #: The shells inside the shell it runs in, outermost first: ``( )`` starts one, and
+    #: ``$( )`` does.
+    shells: tuple[int, ...] = ()
 
 
 @dataclass
@@ -49,9 +58,13 @@ class _Unreadable(Exception):
 
 
 class _Parser:
-    def __init__(self, text: str, depth: int) -> None:
+    def __init__(
+        self, text: str, shells: tuple[int, ...], numbers: Iterator[int]
+    ) -> None:
         self.text = text
-        self.depth = depth
+        self.shells = shells
+        #: Each shell has a number of its own in the whole line.
+        self.numbers = numbers
         self.at = 0
         self.out: list[SimpleCommand] = []
         self.current = SimpleCommand()
@@ -74,18 +87,20 @@ class _Parser:
         else:
             self.current.words.append(text)
 
-    def end_command(self) -> None:
+    def end_command(self, operator: str = "") -> None:
         self.end_word()
         if self.pending is not None:
             raise _Unreadable(f"nothing follows the redirect {self.pending}")
         if self.current.words or self.current.redirects:
+            self.current.after = operator
+            self.current.shells = self.shells
             self.out.append(self.current)
-        self.current = SimpleCommand()
+        self.current = SimpleCommand(piped=operator in {"|", "|&"}, before=operator)
 
     def nested(self, inner: str) -> None:
-        if self.depth >= _MAX_DEPTH:
+        if len(self.shells) >= _MAX_DEPTH:
             raise _Unreadable("substitutions nested too deeply")
-        parser = _Parser(inner, self.depth + 1)
+        parser = _Parser(inner, (*self.shells, next(self.numbers)), self.numbers)
         parser.run()
         self.out.extend(parser.out)
 
@@ -275,12 +290,10 @@ class _Parser:
             elif char in "<>":
                 self.redirect(char)
             elif two in {"&&", "||", "|&"}:
-                self.end_command()
-                self.current.piped = two == "|&"
+                self.end_command(two)
                 self.at += 2
             elif char in ";&|":
-                self.end_command()
-                self.current.piped = char == "|"
+                self.end_command(char)
                 self.at += 1
             elif char == "(":
                 self.end_command()
@@ -298,7 +311,7 @@ class _Parser:
 def parse_command(text: str) -> ParsedCommand:
     """Every simple command in ``text``, or why it could not be read."""
 
-    parser = _Parser(text, 0)
+    parser = _Parser(text, (), count(1))
     try:
         parser.run()
     except _Unreadable as cause:
