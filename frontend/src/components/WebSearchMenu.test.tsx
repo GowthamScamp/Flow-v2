@@ -37,9 +37,9 @@ test("offers Off, Ask and Auto, each saying what it does", () => {
   fireEvent.click(screen.getByRole("button", { name: "Web search: Auto" }));
   const items = screen.getAllByRole("menuitemradio");
   expect(items.map((item) => item.textContent)).toEqual([
-    "OffAnswers without searching the web",
-    "AskAsks before each search or page it reads",
-    "AutoSearches the web when it helps, without asking",
+    "OffAnswers without searching the web.",
+    "AskAsks before each search or page it reads.",
+    "AutoSearches the web when it helps, without asking.",
   ]);
   expect(items[2]).toHaveAttribute("aria-checked", "true");
 });
@@ -49,8 +49,8 @@ test("in Research, Ask is one approval per round of searches", () => {
   withSetting("ask");
   render(<WebSearchMenu />);
   fireEvent.click(screen.getByRole("button", { name: "Web search: Ask" }));
-  expect(screen.getByText("Shows each round of searches and asks first")).toBeVisible();
-  expect(screen.getByText("Uses only your files and documents")).toBeVisible();
+  expect(screen.getByText("Shows each round of searches and asks first.")).toBeVisible();
+  expect(screen.getByText("Uses only your files and documents.")).toBeVisible();
 });
 
 test("a choice is saved for every mode and shows at once", async () => {

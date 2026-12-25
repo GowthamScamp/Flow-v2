@@ -57,6 +57,18 @@ a,
     opacity var(--motion-fast) var(--ease-standard);
 }
 
+/* A native select's list is drawn outside the page. It took the pale text of a
+   dark theme and left its own white behind it, so both are said here. */
+select option,
+select optgroup {
+  background-color: var(--surface-raised);
+  color: var(--text);
+}
+
+select option:disabled {
+  color: var(--text-faint);
+}
+
 /* Themed tooltips for icon-only chrome, replacing the native `title` on those
    controls -- that one is drawn by the OS, waits about a second, and ignores
    the theme. Radix positions and portals it; this only paints it. */

@@ -9,7 +9,42 @@ released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
 
 Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
-ADR-062 to ADR-080 and the [threat model](docs/v3/THREAT_MODEL.md).
+ADR-062 to ADR-083 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### Safer, faster, open source (2026-12-25)
+
+- **Flow is open source (ADR-081).** The MIT License replaces the End User License Agreement: anyone may use, change
+  and share Flow. Setup no longer asks you to accept a license, and first-run setup says what Flow can reach and how to
+  stop it. `SECURITY.md` says how to report a security problem.
+- **Full auto no longer reaches past your project unasked (ADR-082).** Earlier builds of 3.0.0-beta.1 would run commands
+  such as `rm -rf "$USERPROFILE/Documents"`, disguised or nested commands, new scheduled tasks and registry changes
+  without a question. Flow now follows a command to what it really starts, and asks where that cannot be told. **If you
+  use Full auto, update.**
+- **Secrets stay out of the model's sight.** Other spellings of `.env`, and Git history that ever held a secret file, ask
+  first. Values from the project's own secret files are replaced in the output of commands, tests and Git.
+- **Safer hands on your apps.** Flow never presses a Windows-key combination, Alt+Tab or its own stop key. After you
+  approve a step it looks again, and does nothing if the window or the button is no longer the same. More buttons ask
+  first (Yes, Replace, Authorize, Subscribe…, in ten languages), and so does Enter in more chat apps.
+- **After reading a web page,** Flow's browser asks before it opens an address that carries your data.
+- **Faster local models (ADR-083).** They have a context limit of their own, 32,768 tokens unless you change it in
+  Settings → Local model. A large limit meant for cloud models made a small local one take several gigabytes more.
+- **Changing Ask, Plan, Edit or Auto is immediate.** The chat stays on screen, and a message sent meanwhile waits until the
+  new mode holds.
+- **Code makes several edits to a file in one step,** Work opens without waiting for Docker, and saving an answer as it
+  arrives takes a fraction of the time.
+- **Code works with models whose service refused its edit tool,** such as Claude's.
+- A message sent just as Flow closes is back in its task's box at the next start.
+- **A clearer ＋ menu.** Every row lines up: an icon in a tile, the words, the control. An icon takes its colour while its
+  setting is on, the chosen option stands out in dark themes too, and opening it no longer puts a thick ring around
+  "Attach files".
+- **Ask, Plan, Edit and Auto have a menu of Flow's own,** with an icon and a line on what each does. It was a list drawn
+  by Windows, white with pale text in a dark theme. The lists in Settings that Windows still draws have readable
+  colours.
+- **Holding Alt+A no longer answers the next request.** A new request ignores Alt+A and Alt+D for its first 0.4 seconds
+  and while they are held down, as it does Enter and Space.
+- **A double-click on Delete removes one task,** not the next one too, which had moved up under the pointer.
+- In the approval window, the buttons beside a change are the app's own, and everything ends at one edge. The sidebar's
+  search box no longer sticks out in a narrow window, and the side panel's edge is one line.
 
 ### Final check before the beta (2026-12-24 and 25)
 
@@ -201,7 +236,6 @@ defects have a row in [AUDIT.md](AUDIT.md) (B-223 onward).
 - A right-click menu with spelling suggestions, copy and paste. On Linux the spelling check is off, because it would
   download a dictionary first.
 - With update checks turned on, Flow looks once a day while it stays open, not only when it starts.
-- The license agreement names the version it comes with.
 - "Launch on startup" works with the portable version. It pointed to a temporary folder that is deleted on closing.
 
 **Files and terminal**

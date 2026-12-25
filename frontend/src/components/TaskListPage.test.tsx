@@ -11,6 +11,7 @@ import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { clickWithMouse, press } from "../test/press";
+import { useTaskLists } from "../store/taskLists";
 import { TaskListPage } from "./TaskListPage";
 
 // `vi.hoisted` so the mock factory, which is lifted above every import, can still
@@ -103,6 +104,7 @@ function reloadsSinceMount(before: number): number {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useTaskLists.setState({ lastDeleteAt: null });
   vi.mocked(backend.deleteSession).mockImplementation(async () => ({}) as never);
   kept.bootstrap = null;
   vi.mocked(backend.allSessions).mockResolvedValue(rows);

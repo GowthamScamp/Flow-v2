@@ -18,7 +18,9 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from "@
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  agentMode,
   api,
+  chooseAgentMode,
   ensureSeeded,
   openApp,
   openPanelTab,
@@ -398,9 +400,7 @@ test.describe("acceptance (scripted model)", () => {
     await page.goto("/coding/new");
     await sendPrompt(page, "Say hello.");
     await waitForRunToFinish(page);
-    const picker = page.getByLabel("How the agent may act");
-    await picker.selectOption("ask_only");
-    await expect(picker).toHaveValue("ask_only");
+    await chooseAgentMode(page, "Ask");
 
     await sendPrompt(page, "Explore this project, then write a short note.");
     await waitForRunToFinish(page);
@@ -533,9 +533,7 @@ test.describe("acceptance (scripted model)", () => {
     const card = page.getByRole("region", { name: "Approve the plan" });
     await expect(card).toHaveCount(0);
 
-    const picker = page.getByLabel("How the agent may act");
-    await picker.selectOption("strict");
-    await expect(picker).toHaveValue("strict");
+    await chooseAgentMode(page, "Plan");
     await sendPrompt(page, "Plan a small change.");
     await waitForRunToFinish(page);
     await expect(card).toContainText("Nothing has changed yet");
@@ -543,7 +541,7 @@ test.describe("acceptance (scripted model)", () => {
     await card.getByRole("button", { name: "Continue as Edit" }).click();
 
     // The mode changes, the conversation reconnects, and the agent is told to go on.
-    await expect(picker).toHaveValue("supervised", { timeout: 15_000 });
+    await expect(agentMode(page, "Edit")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("The plan is approved.")).toBeVisible({ timeout: 15_000 });
     await waitForRunToFinish(page);
     await expect(card).toHaveCount(0);
@@ -551,7 +549,7 @@ test.describe("acceptance (scripted model)", () => {
     // Reloaded, it is still in Edit, with nothing left to approve.
     await page.reload();
     await page.locator("textarea.composer-input").waitFor();
-    await expect(page.getByLabel("How the agent may act")).toHaveValue("supervised");
+    await expect(agentMode(page, "Edit")).toBeVisible();
     await expect(card).toHaveCount(0);
     expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
     await context.close();

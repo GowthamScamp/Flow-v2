@@ -274,7 +274,7 @@ the place named).
 | B-026 | P2 | Research | Reports are stamped `citations_validated: true` without any check that an excerpt supports its claim, and every citation links to the first note of its source. | `ws.py` `_complete_run_inner` | code | Fixed (7.2: every cited claim checked against its excerpts; `citations_validated` only when the check ran) | 7.2 |
 | B-027 | P3 | Theme | The compact theme toggle (sidebar, landing) flips light↔dark only; there is no way back to System from it. | `ThemeToggle` | code | Fixed (3.7; verified: `ThemeToggle.test.tsx` cycles light → dark → system and saves each) | 3.7 |
 | B-028 | P3 | Efficiency | React Query's provider is mounted but nothing uses it; `/runs` is polled by both the session list (every 3 s) and the Task Center. | `app/AppProviders.tsx`, `SessionList.tsx`, `TaskCenter.tsx` | code | Fixed (3.7; verified in Phase 9: React Query removed, one `/runs` poller in `store/runs.ts`) | 3.7 |
-| B-029 | P3 | Legal | The project has no LICENSE (and no `license` field in any package.json), which matters before distributing builds that bundle third-party code. | repo root | code | Fixed (2026-11-08, ADR-055): the owner's End User License Agreement is `LICENSE.txt`. Setup shows it before installing, it ships beside the app, Settings → About & license and first-run setup show it, and every package names it. | 8.4 |
+| B-029 | P3 | Legal | The project has no LICENSE (and no `license` field in any package.json), which matters before distributing builds that bundle third-party code. | repo root | code | Fixed (2026-11-08, ADR-055): the owner's End User License Agreement is `LICENSE.txt`. Setup shows it before installing, it ships beside the app, Settings → About & license and first-run setup show it, and every package names it. Since 2026-12-25 the license is MIT (ADR-081). | 8.4 |
 | B-030 | P3 | Logs | The Python servers print `ConnectionResetError: [WinError 10054]` tracebacks whenever a client disconnects (Windows Proactor event loop); in the desktop app these land in `desktop.log`. | e2e server output | run | Locally fixed; exact callback filter, forwarding regression and browser/Electron pass | 1.9 |
 
 Found while running the screenshot pass (section 4):
@@ -745,7 +745,7 @@ session scratchpad; the numbers below are what they printed.
 
 | Criterion | Finding |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| License | Apache-2.0 (code contributed earlier under MIT; ships `LICENSE`, `LICENSE-MIT`, `NOTICE`). Compatible with bundling; the NOTICE must ship. The project's own license is `LICENSE.txt` (B-029, ADR-055). |
+| License | Apache-2.0 (code contributed earlier under MIT; ships `LICENSE`, `LICENSE-MIT`, `NOTICE`). Compatible with bundling; the NOTICE must ship. The project's own license is MIT (`LICENSE.txt`, ADR-081). |
 | Windows / Python 3.14 | Installs from wheels in 62 s; tree-sitter grammars available for cp314. |
 | Bundling cost | 25 tree-sitter grammar packages plus networkx, numpy, rapidfuzz; not yet in the backend lock or the PyInstaller spec (B-003). |
 | Languages | All required ones produce symbol nodes and `contains`/`calls` edges in a 10-language fixture: TS, TSX, JS, JSX, Python, Rust, Go, Java, C, C++ (plus imports where present, `inherits` for Python/Java, `method` for classes). |

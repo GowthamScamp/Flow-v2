@@ -5,15 +5,21 @@ import { Tip } from "./Tip";
 import {
   Check,
   ChevronDown,
+  ClipboardList,
   FlaskConical,
   FolderClosed,
   FolderKanban,
   GitBranch,
+  MessageCircleQuestion,
   Network,
   PanelLeftOpen,
   PanelRight,
+  PencilLine,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
 import type { Bootstrap, PermissionMode } from "../api/types";
 import { appModeOf } from "../lib/modeMemory";
@@ -21,6 +27,7 @@ import { ALL_PERMISSION_MODES, FULL_AUTO, PERMISSION_MODES } from "../lib/permis
 import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { UsingAppChip } from "./UsingAppChip";
+import { MenuButton } from "./ui/MenuButton";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
@@ -130,46 +137,64 @@ function SandboxBadge({ onManage }: { onManage: () => void }) {
   );
 }
 
+const MODE_ICON: Record<PermissionMode, LucideIcon> = {
+  ask_only: MessageCircleQuestion,
+  strict: ClipboardList,
+  supervised: PencilLine,
+  auto_edit: Zap,
+  full: ShieldAlert,
+};
+
 /**
- * How the agent may act in this Code session (ADR-051): a native select, in
- * the composer beside the model, because it decides what happens when you
- * press Send. Before the first message it sets the mode the session starts in.
- * Changing it reconnects the session, so while a run goes on it is read only.
+ * How the agent may act in this Code session (ADR-051), in the composer beside
+ * the model, because it decides what happens when you press Send. Before the
+ * first message it sets the mode the session starts in. The mode is fixed while
+ * a run goes on, so the button is read only then and its tooltip says so.
+ *
+ * It was a native select: its list was drawn by Windows, white in a dark theme,
+ * and could not say what a mode does (the owner's review, 2026-12-25).
  */
 export function PermissionPicker({
   permission,
   onChange,
   disabled = false,
 }: {
-  permission: string;
+  permission: PermissionMode;
   onChange: (mode: PermissionMode) => void;
   disabled?: boolean;
 }) {
   const description = ALL_PERMISSION_MODES.find((item) => item.id === permission)?.description;
+  const choices = [
+    ...PERMISSION_MODES,
+    // Turned on in Settings; shown here only for one already using it.
+    ...(permission === FULL_AUTO.id ? [FULL_AUTO] : []),
+  ].map((item) => {
+    const Icon = MODE_ICON[item.id];
+    return {
+      value: item.id,
+      label: item.label,
+      hint: item.hint,
+      icon: <Icon aria-hidden size={14} />,
+      caution: item.id === FULL_AUTO.id,
+    };
+  });
   return (
-    <label className={`posture-picker posture-${permission}`}>
-      <span className="sr-only">How the agent may act</span>
-      <select
-        value={permission}
-        disabled={disabled}
-        title={
-          disabled
-            ? `${description ?? ""} Change it when this run ends, or stop the run first.`.trim()
-            : description
-        }
-        onChange={(event) => onChange(event.target.value as PermissionMode)}
-      >
-        {[
-          ...PERMISSION_MODES,
-          // Turned on in Settings; shown here only for one already using it.
-          ...(permission === FULL_AUTO.id ? [FULL_AUTO] : []),
-        ].map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <MenuButton
+      label="How the agent may act"
+      value={permission}
+      choices={choices}
+      onChange={(next) => {
+        if (next !== permission) onChange(next);
+      }}
+      align="end"
+      disabled={disabled}
+      title={
+        disabled
+          ? `${description ?? ""} Change it when this run ends, or stop the run first.`.trim()
+          : description
+      }
+      className={`posture-picker posture-${permission}`}
+    />
   );
 }
 

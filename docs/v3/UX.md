@@ -186,12 +186,13 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
     - **Web search:** Off / Ask / Auto (ADR-057);
     - **Thinking,** a switch, when the model supports it.
     - **(later)** Add a folder… (it needs the same ahead-of-time folder grant as Work's "Working in" line, §4.1), Connectors ▸ (each connected account, on/off) and Skills ▸.
+    - Every row has three columns: an icon in a tile, the words, the control. An icon is grey at rest and takes its setting's colour while that is on (honey for research, the accent for the others). Opened with the mouse, the panel holds the focus and marks no row; with the keyboard, the first row has it (2026-12-25).
   - **Active chips** follow ＋, and only for settings that are not on their default. As built, a chip opens its own menu to change or turn the setting off, instead of an ×:
     - **Thinking**, when on;
     - **Web search**, when not Ask;
     - **Research** and its options, in a research task while nothing is running;
     - **(later)** `Downloads · Edit`, one per folder granted to this task, and `Outlook`.
-  - **Code only: the approval picker** ("How the agent may act": Ask / Plan / Edit / Auto, and Full auto only when it is already on). It moved here from the top bar, so the choice sits beside Send. It works before the first message too: the session is created in the mode picked. While a run works it is disabled. Work has no picker: Work asks (Settings → Permissions & sandbox sets the default).
+  - **Code only: the approval picker** ("How the agent may act": Ask / Plan / Edit / Auto, and Full auto only when it is already on). It moved here from the top bar, so the choice sits beside Send. It works before the first message too: the session is created in the mode picked. While a run works it is disabled. Work has no picker: Work asks (Settings → Permissions & sandbox sets the default). Since 2026-12-25 it is a menu of the app's own, with an icon, a name and one line for each mode; the native list was drawn by Windows, white in a dark theme.
   - **Model button** (§4.7).
   - **Send ↑.** While working it becomes **Stop ■** (Esc). With text typed while working, it is Send again: that steers, and Stop moves beside it.
 - **Keys:**
@@ -218,7 +219,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - **A command** shows the command: **Approve**, **Allow for this task**, **Always allow** where a safe prefix can be worked out, and **Reject**.
 - **An app, a folder, the browser or a connected tool** shows what will happen and where, why Flow asks (risk tags), and a screenshot when there is one. A grant offers its level (Look / Look and act, or Read / Read and edit) and how long it lasts (**This task** / **Always**); the button says exactly what it gives, such as "Allow reading this folder for this task". **Take over** is offered where Flow will not act.
 - **Alt+A** allows and **Alt+D** refuses on every card.
-- **No answer by accident.** For the first 0.4 seconds a new request ignores Enter and Space, a key held down never answers, and neither does the second half of a double-click. An answer that could not be sent says so.
+- **No answer by accident.** For the first 0.4 seconds a new request ignores Enter, Space, Alt+A and Alt+D, a key held down never answers, and neither does the second half of a double-click. An answer that could not be sent says so.
 - An unanswered request expires after the time set in Settings → Permissions & sandbox (10 minutes unless changed), and the agent is told. The transcript shows it as a notice, not an error.
 
 **(later) The inline approval card** (at the point it happens, mirrored at the top of Steps):
@@ -526,7 +527,7 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 - **Live regions:**
   - approvals and "Needs you" in an **assertive** live region;
   - steps and streaming in a **polite** one, throttled to one update per 2 seconds.
-- **The keyboard path** reaches every approval: Alt+A or Alt+D, or Tab to the buttons. Enter and Space wait 0.4 seconds, so a sentence being typed never answers one (§4.3).
+- **The keyboard path** reaches every approval: Alt+A or Alt+D, or Tab to the buttons. They all wait 0.4 seconds, so a sentence being typed never answers one (§4.3).
 - **Shortcuts follow the key, not the letter,** so they work on a keyboard with another alphabet.
 - **Focus** returns to the composer after an approval.
 - **Contrast:** 4.5:1 for text and 3:1 for icons and borders, in every theme.

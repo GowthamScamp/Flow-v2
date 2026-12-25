@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../api/types";
 import { useSession } from "../store/session";
+import { useTaskLists } from "../store/taskLists";
 import { useToasts } from "../store/toasts";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { SessionList } from "./SessionList";
@@ -68,6 +69,7 @@ describe("Recents and All tasks", () => {
   beforeEach(() => {
     localStorage.clear();
     useToasts.setState({ toasts: [] });
+    useTaskLists.setState({ lastDeleteAt: null });
     useSession.setState({ sessionId: "b", busy: false });
     server.rows = [task("a"), task("b")];
   });

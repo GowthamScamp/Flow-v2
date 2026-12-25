@@ -1,3 +1,4 @@
+import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -6,6 +7,10 @@ export interface MenuChoice<T extends string> {
   label: string;
   /** One line under the label saying what the choice does. */
   hint?: string;
+  /** Drawn before the label, in the list and on the button once chosen. */
+  icon?: ReactNode;
+  /** A choice to think twice about: drawn in the warning colour. */
+  caution?: boolean;
 }
 
 /**
@@ -13,6 +18,9 @@ export interface MenuChoice<T extends string> {
  * the current one checked -- in place of a native select, whose list is drawn
  * by the operating system and cannot say what a choice means (the owner's
  * review, 2026-10-30).
+ *
+ * The list is placed in the window, not in the box the button sits in: beside
+ * an open side panel or on a narrow window that box would cut it off.
  *
  * Keyboard: Enter, Space or an arrow opens it; arrows, Home and End move;
  * typing a letter jumps to the next choice starting with it; Enter or Space
@@ -25,6 +33,9 @@ export function MenuButton<T extends string>({
   onChange,
   icon,
   placement = "above",
+  align = "start",
+  disabled = false,
+  title,
   className,
 }: {
   /** What is being chosen ("Mode"): the accessible name, with the value. */
@@ -32,34 +43,36 @@ export function MenuButton<T extends string>({
   value: T;
   choices: readonly MenuChoice<T>[];
   onChange: (value: T) => void;
+  /** Drawn on the button; without one, the current choice's own icon is. */
   icon?: ReactNode;
   /** Open above the button (in the composer) or below it. */
   placement?: "above" | "below";
+  /** Which edge of the button the list lines up with. */
+  align?: "start" | "end";
+  disabled?: boolean;
+  /** The button's tooltip, when it has more to say than the current choice. */
+  title?: string;
   className?: string;
 }) {
   const id = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const [wanted, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const current = choices.find((choice) => choice.value === value) ?? choices[0];
+  // A run that starts while the list is open takes the choice away.
+  const open = wanted && !disabled;
 
   useEffect(() => {
-    if (!open) return undefined;
-    const close = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (listRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [open]);
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  function focusItem(at: number): void {
+    listRef.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]")[at]?.focus();
+  }
 
   useEffect(() => {
-    if (!open) return;
-    const item = listRef.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]")[active];
-    item?.focus();
+    if (open) focusItem(active);
   }, [open, active]);
 
   function show(at: number): void {
@@ -97,7 +110,8 @@ export function MenuButton<T extends string>({
     else if (event.key === "End") setActive(last);
     else if (event.key === "Escape") close();
     else if (event.key === "Tab") {
-      setOpen(false);
+      // From the button, where the list belongs, Tab goes on to what follows it.
+      close();
       return;
     } else if (event.key.length === 1 && /\S/.test(event.key)) {
       const letter = event.key.toLowerCase();
@@ -109,32 +123,54 @@ export function MenuButton<T extends string>({
   }
 
   return (
-    <div className={["menu-button", className].filter(Boolean).join(" ")}>
-      <button
-        ref={buttonRef}
-        type="button"
-        className={`menu-button-trigger${open ? " open" : ""}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-menu` : undefined}
-        aria-label={`${label}: ${current?.label ?? ""}`}
-        title={current?.hint ? `${label}: ${current.hint}` : label}
-        onClick={() => (open ? setOpen(false) : show(selected))}
-        onKeyDown={onButtonKey}
-      >
-        {icon}
-        <span>{current?.label}</span>
-        <ChevronDown aria-hidden size={12} className="menu-button-chevron" />
-      </button>
-      {open && (
-        <div
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <div className={["menu-button", className].filter(Boolean).join(" ")}>
+        <Popover.Anchor asChild>
+          <button
+            ref={buttonRef}
+            type="button"
+            className={`menu-button-trigger${open ? " open" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={open ? `${id}-menu` : undefined}
+            aria-label={`${label}: ${current?.label ?? ""}`}
+            title={title ?? (current?.hint ? `${label}: ${current.hint}` : label)}
+            disabled={disabled}
+            onClick={() => (open ? setOpen(false) : show(selected))}
+            onKeyDown={onButtonKey}
+          >
+            {icon ?? current?.icon}
+            <span>{current?.label}</span>
+            <ChevronDown aria-hidden size={12} className="menu-button-chevron" />
+          </button>
+        </Popover.Anchor>
+      </div>
+      <Popover.Portal>
+        <Popover.Content
           ref={listRef}
           id={`${id}-menu`}
           role="menu"
           tabIndex={-1}
           aria-label={label}
-          className={`menu-list ${placement}`}
+          className="menu-list"
+          side={placement === "above" ? "top" : "bottom"}
+          align={align}
+          sideOffset={6}
+          collisionPadding={12}
           onKeyDown={onListKey}
+          // The current choice takes focus, and the button gets it back.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            focusItem(active);
+          }}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onPointerDownOutside={(event) => {
+            // The button's own click closes it; closed here first, it reopened.
+            const { target } = event;
+            if (target instanceof Node && buttonRef.current?.contains(target)) {
+              event.preventDefault();
+            }
+          }}
         >
           {choices.map((choice, index) => {
             const checked = choice.value === value;
@@ -144,7 +180,9 @@ export function MenuButton<T extends string>({
                 role="menuitemradio"
                 aria-checked={checked}
                 tabIndex={index === active ? 0 : -1}
-                className={`menu-item${checked ? " checked" : ""}`}
+                className={["menu-item", checked ? "checked" : "", choice.caution ? "caution" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
                 onClick={() => pick(choice)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" && event.key !== " ") return;
@@ -153,6 +191,7 @@ export function MenuButton<T extends string>({
                 }}
                 onPointerMove={() => setActive(index)}
               >
+                {choice.icon && <span className="menu-item-icon">{choice.icon}</span>}
                 <span className="menu-item-text">
                   <span className="menu-item-label">{choice.label}</span>
                   {choice.hint && <span className="menu-item-hint">{choice.hint}</span>}
@@ -161,8 +200,8 @@ export function MenuButton<T extends string>({
               </div>
             );
           })}
-        </div>
-      )}
-    </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

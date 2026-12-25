@@ -29,14 +29,14 @@ export function sessionScopeSentence(scope: string, noun = "session"): string {
   return `Allowing for this ${noun} covers ${covered}, until the ${noun} closes.`;
 }
 
-/** How long a new request ignores Enter and Space. */
+/** How long a new request ignores the keys that answer it. */
 export const SETTLE_MS = 400;
 
 /**
  * Keeps an answer from being given by accident. A request opens over whatever
  * the user was doing and takes focus, so the Space or Enter of a sentence being
  * typed answered it unread; and when one request follows another, the second
- * click of a double-click answered the next one.
+ * click of a double-click, or an Alt+A still held down, answered the next one.
  */
 function useSettledAnswer(id: string | undefined) {
   const openedAt = useRef(0);
@@ -45,8 +45,11 @@ function useSettledAnswer(id: string | undefined) {
   }, [id]);
   return {
     onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      if (!(event.target instanceof HTMLElement) || !event.target.closest("button")) return;
+      const shortcut = event.altKey && /^[ad]$/i.test(event.key);
+      if (!shortcut) {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!(event.target instanceof HTMLElement) || !event.target.closest("button")) return;
+      }
       if (!event.repeat && performance.now() - openedAt.current >= SETTLE_MS) return;
       event.preventDefault();
       event.stopPropagation();

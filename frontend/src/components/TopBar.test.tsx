@@ -95,30 +95,49 @@ describe("TopBar: the task's name", () => {
 });
 
 describe("PermissionPicker", () => {
-  it("offers the four ways to act, and Full auto only to a session already using it", () => {
+  const picker = () => screen.getByRole("button", { name: /^How the agent may act: / });
+  const offered = () =>
+    screen
+      .getAllByRole("menuitemradio")
+      .map((item) => item.querySelector(".menu-item-label")?.textContent);
+
+  it("offers the four ways to act, each with what it does", () => {
     const onChange = vi.fn();
-    const { unmount } = render(<PermissionPicker permission="supervised" onChange={onChange} />);
-    const picker = screen.getByLabelText("How the agent may act");
+    render(<PermissionPicker permission="supervised" onChange={onChange} />);
+    expect(picker()).toHaveAccessibleName("How the agent may act: Edit");
 
-    expect(picker).toHaveValue("supervised");
-    expect(
-      Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent),
-    ).toEqual(["Ask", "Plan", "Edit", "Auto"]);
-    fireEvent.change(picker, { target: { value: "auto_edit" } });
+    fireEvent.click(picker());
+
+    expect(offered()).toEqual(["Ask", "Plan", "Edit", "Auto"]);
+    expect(screen.getByRole("menuitemradio", { name: /^Edit/ })).toBeChecked();
+    expect(screen.getByRole("menuitemradio", { name: /^Ask/ })).toHaveTextContent(
+      "Reads and answers. Changes nothing.",
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
     expect(onChange).toHaveBeenCalledWith("auto_edit");
-    unmount();
+  });
 
-    render(<PermissionPicker permission="full" onChange={onChange} />);
-    expect(screen.getByLabelText("How the agent may act")).toHaveValue("full");
+  it("asks for no change when the mode it is in is chosen again", () => {
+    const onChange = vi.fn();
+    render(<PermissionPicker permission="supervised" onChange={onChange} />);
+    fireEvent.click(picker());
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Edit/ }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows Full auto only to a session already using it, as one to be careful with", () => {
+    render(<PermissionPicker permission="full" onChange={vi.fn()} />);
+    fireEvent.click(picker());
+    expect(offered()).toEqual(["Ask", "Plan", "Edit", "Auto", "Full auto"]);
+    expect(screen.getByRole("menuitemradio", { name: /^Full auto/ })).toHaveClass("caution");
   });
 
   it("is read only while a run goes on, and says when it can change", () => {
     render(<PermissionPicker permission="supervised" onChange={vi.fn()} disabled />);
-    const picker = screen.getByLabelText("How the agent may act");
 
-    expect(picker).toBeDisabled();
-    expect(picker).toHaveValue("supervised");
-    expect(picker).toHaveAttribute("title", expect.stringContaining("when this run ends"));
+    expect(picker()).toBeDisabled();
+    expect(picker()).toHaveAccessibleName("How the agent may act: Edit");
+    expect(picker()).toHaveAttribute("title", expect.stringContaining("when this run ends"));
   });
 });
 

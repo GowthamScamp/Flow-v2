@@ -37,11 +37,11 @@ export const MODES: readonly Choice<ResearchMode>[] = [
  * a review of the research, a fact-check -- without a menu choice for each.
  */
 export const FORMATS: readonly Choice<ResearchFormat>[] = [
-  { value: "chat", label: "Answer", hint: "A cited answer in the task" },
+  { value: "chat", label: "Answer", hint: "A cited answer in the task." },
   {
     value: "detailed",
     label: "Report",
-    hint: "A cited report to open and download; comparisons and fact-checks take their own shape",
+    hint: "A cited report to open and download.",
   },
 ];
 

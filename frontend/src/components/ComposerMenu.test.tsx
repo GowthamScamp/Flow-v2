@@ -63,7 +63,7 @@ describe("the composer's ＋", () => {
       "aria-pressed",
       "true",
     );
-    expect(within(web).getByText("Asks before each search or page it reads")).toBeVisible();
+    expect(within(web).getByText("Asks before each search or page it reads.")).toBeVisible();
     // A model that cannot think gets no switch; Format belongs to research tasks.
     expect(within(panel).queryByRole("switch", { name: "Thinking" })).toBeNull();
     expect(within(panel).queryByRole("group", { name: "Format" })).toBeNull();

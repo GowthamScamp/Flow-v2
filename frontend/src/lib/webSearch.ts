@@ -28,21 +28,21 @@ export function webSearchChoices(
       label: "Off",
       hint:
         mode === "research"
-          ? "Uses only your files and documents"
-          : "Answers without searching the web",
+          ? "Uses only your files and documents."
+          : "Answers without searching the web.",
     },
     {
       value: "ask",
       label: "Ask",
       hint:
         mode === "research"
-          ? "Shows each round of searches and asks first"
-          : "Asks before each search or page it reads",
+          ? "Shows each round of searches and asks first."
+          : "Asks before each search or page it reads.",
     },
     {
       value: "auto",
       label: "Auto",
-      hint: "Searches the web when it helps, without asking",
+      hint: "Searches the web when it helps, without asking.",
     },
   ];
 }

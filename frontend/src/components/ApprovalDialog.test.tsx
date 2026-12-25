@@ -32,12 +32,29 @@ describe("ApprovalDialog", () => {
   });
 
   it("answers from the keyboard with Alt+A and Alt+D", () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
     render(<ApprovalDialog />);
     const dialog = screen.getByRole("dialog");
+    now.mockReturnValue(1_000 + SETTLE_MS);
     fireEvent.keyDown(dialog, { key: "d", altKey: true });
     expect(answerApproval).toHaveBeenLastCalledWith(false, undefined, undefined, { message: "" });
     fireEvent.keyDown(dialog, { key: "a", altKey: true });
     expect(answerApproval).toHaveBeenLastCalledWith(true, undefined);
+    now.mockRestore();
+  });
+
+  it("does not take an Alt+A held down, or pressed as it opens, for its answer", () => {
+    // Held after one request, it approved the next before anyone could read it.
+    answerApproval.mockClear();
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    render(<ApprovalDialog />);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "a", altKey: true });
+    now.mockReturnValue(1_000 + SETTLE_MS);
+    fireEvent.keyDown(dialog, { key: "a", altKey: true, repeat: true });
+    fireEvent.keyDown(dialog, { key: "A", altKey: true, repeat: true });
+    expect(answerApproval).not.toHaveBeenCalled();
+    now.mockRestore();
   });
 
   it("ignores the Space of a sentence being typed as it opens", () => {

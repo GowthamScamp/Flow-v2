@@ -21,6 +21,13 @@ function itemsNoun(sessions: readonly SessionSummary[]): string {
 const UNDO_MS = 60_000;
 
 /**
+ * Two presses of Delete closer together than this are one. The row goes and the
+ * next one moves up under the pointer, so the second half of a double-click
+ * deleted a task nobody chose.
+ */
+export const ONE_DELETE_MS = 600;
+
+/**
  * Take what was typed for a deleted task off this computer: its unsent message
  * and its queue. Returns the way to put it back, held only by the Undo.
  */
@@ -119,6 +126,7 @@ export function useSessionActions(
    * undo window catches the mistakes that actually happen.
    */
   async function remove(session: SessionSummary): Promise<boolean> {
+    if (!useTaskLists.getState().claimDelete(ONE_DELETE_MS)) return false;
     try {
       await backend.deleteSession(session.id, { undoable: true });
       const typed = new Map([[session.id, forgetTyped(session.id)]]);

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { MenuButton, type MenuChoice } from "./MenuButton";
@@ -85,7 +85,7 @@ describe("MenuButton", () => {
     expect(screen.getByRole("button", { name: "Fruit: Banana" })).toHaveFocus();
   });
 
-  it("picks with a click and closes on a click elsewhere", () => {
+  it("picks with a click and closes on a click elsewhere", async () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Fruit: Banana" }));
@@ -93,7 +93,49 @@ describe("MenuButton", () => {
     expect(onChange).toHaveBeenCalledWith("cherry");
 
     fireEvent.click(screen.getByRole("button", { name: "Fruit: Cherry" }));
+    // It listens from the next moment on, so that the click that opened it does not close it.
+    await act(async () => void (await new Promise((next) => setTimeout(next, 0))));
     fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("MenuButton that cannot be changed now", () => {
+  const show = (disabled: boolean) => (
+    <MenuButton
+      label="Fruit"
+      value="apple"
+      choices={CHOICES}
+      onChange={vi.fn()}
+      disabled={disabled}
+      title={disabled ? "Change it later." : undefined}
+    />
+  );
+
+  it("closes an open list as it is taken away, and leaves it closed after", () => {
+    const { rerender } = render(show(false));
+    fireEvent.click(screen.getByRole("button", { name: "Fruit: Apple" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    rerender(show(true));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("button", { name: "Fruit: Apple" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Fruit: Apple" })).toHaveAttribute(
+      "title",
+      "Change it later.",
+    );
+
+    rerender(show(false));
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes from its own button, rather than closing and opening again", async () => {
+    render(show(false));
+    const button = screen.getByRole("button", { name: "Fruit: Apple" });
+    fireEvent.click(button);
+    await act(async () => void (await new Promise((next) => setTimeout(next, 0))));
+    fireEvent.pointerDown(button);
+    fireEvent.click(button);
     expect(screen.queryByRole("menu")).toBeNull();
   });
 });

@@ -10,9 +10,21 @@ interface TaskListsState {
   /** Bumped when a task was deleted, brought back, renamed or pinned. */
   revision: number;
   changed: () => void;
+  /** When a delete was last asked for, in every list together. */
+  lastDeleteAt: number | null;
+  /** Whether this delete is one of its own, not the last one pressed twice. */
+  claimDelete: (withinMs: number) => boolean;
 }
 
-export const useTaskLists = create<TaskListsState>((set) => ({
+export const useTaskLists = create<TaskListsState>((set, get) => ({
   revision: 0,
   changed: () => set((state) => ({ revision: state.revision + 1 })),
+  lastDeleteAt: null,
+  claimDelete: (withinMs) => {
+    const now = performance.now();
+    const last = get().lastDeleteAt;
+    if (last !== null && now - last < withinMs) return false;
+    set({ lastDeleteAt: now });
+    return true;
+  },
 }));

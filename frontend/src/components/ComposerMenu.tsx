@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { FileText, FlaskConical, Globe, Lightbulb, Paperclip, Plus } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { MenuChoice } from "./ui/MenuButton";
 import { useResearchChoice } from "./research/ResearchChip";
 import { useResearchFormat } from "./research/ResearchOptions";
@@ -14,7 +14,9 @@ import { useWebSearchChoice } from "./WebSearchMenu";
  * chip beside ＋ (Composer.tsx), and everything else waits in here.
  *
  * Each setting is a row of choices on the panel itself rather than a menu
- * inside a menu, and each choice says what it does.
+ * inside a menu, and each choice says what it does. Every row has the same three
+ * columns -- icon, words, control -- and an icon takes its colour while its
+ * setting is on, so what is switched on can be seen without reading.
  */
 export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
   const [open, setOpen] = useState(false);
@@ -22,6 +24,9 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
   const format = useResearchFormat();
   const web = useWebSearchChoice();
   const think = useThinkToggle();
+  const panel = useRef<HTMLDivElement>(null);
+  /** Opened with the mouse, not the keyboard. */
+  const byPointer = useRef(false);
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -31,18 +36,30 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
           className="composer-tool composer-plus"
           aria-label="Add files and options"
           title="Attach files, and choose research, web search and thinking"
+          onClick={(event) => {
+            // A click made by Enter or Space counts no presses.
+            byPointer.current = event.detail > 0;
+          }}
         >
           <Plus aria-hidden size={17} />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          ref={panel}
           className="composer-menu"
           side="top"
           align="start"
           sideOffset={10}
           collisionPadding={12}
           aria-label="Add files and options"
+          onOpenAutoFocus={(event) => {
+            // Focus goes in either way. On the first row it drew a thick ring,
+            // which after a click read as that row being chosen.
+            if (!byPointer.current) return;
+            event.preventDefault();
+            panel.current?.focus({ preventScroll: true });
+          }}
         >
           <button
             type="button"
@@ -52,17 +69,18 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
               onAttach();
             }}
           >
-            <Paperclip aria-hidden size={15} />
-            <span>
-              <strong>Attach files</strong>
-              <small>Images, PDFs or text files. You can also paste or drop them.</small>
+            <span className="composer-menu-icon">
+              <Paperclip aria-hidden size={16} />
             </span>
+            <span className="composer-menu-label">Attach files</span>
+            <small>Images, PDFs or text. Paste and drop work too.</small>
           </button>
 
           {research.visible && (
             <ChoiceRow
               label="Research"
-              icon={<FlaskConical aria-hidden size={14} />}
+              icon={<FlaskConical aria-hidden size={16} />}
+              lit={research.value === "off" ? undefined : "research"}
               value={research.value}
               choices={research.choices}
               onChange={(next) => {
@@ -76,7 +94,7 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
           {format.visible && (
             <ChoiceRow
               label="Format"
-              icon={<FileText aria-hidden size={14} />}
+              icon={<FileText aria-hidden size={16} />}
               value={format.value}
               choices={format.choices}
               onChange={format.choose}
@@ -85,7 +103,8 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
           {web.visible && (
             <ChoiceRow
               label="Web search"
-              icon={<Globe aria-hidden size={14} />}
+              icon={<Globe aria-hidden size={16} />}
+              lit={web.value === "off" ? undefined : "accent"}
               value={web.value}
               choices={web.choices}
               onChange={(next) => void web.choose(next)}
@@ -93,10 +112,10 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
           )}
           {think.visible && (
             <div className="composer-menu-row composer-menu-switch">
-              <span className="composer-menu-label">
-                <Lightbulb aria-hidden size={14} />
-                Thinking
+              <span className={`composer-menu-icon${think.on ? " accent" : ""}`}>
+                <Lightbulb aria-hidden size={16} />
               </span>
+              <span className="composer-menu-label">Thinking</span>
               <button
                 type="button"
                 role="switch"
@@ -124,12 +143,15 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
 function ChoiceRow<T extends string>({
   label,
   icon,
+  lit,
   value,
   choices,
   onChange,
 }: {
   label: string;
   icon: ReactNode;
+  /** The colour the icon takes while the setting is on. */
+  lit?: "accent" | "research";
   value: T;
   choices: readonly MenuChoice<T>[];
   onChange: (value: T) => void;
@@ -137,10 +159,8 @@ function ChoiceRow<T extends string>({
   const current = choices.find((choice) => choice.value === value);
   return (
     <div className="composer-menu-row" role="group" aria-label={label}>
-      <span className="composer-menu-label">
-        {icon}
-        {label}
-      </span>
+      <span className={`composer-menu-icon${lit ? ` ${lit}` : ""}`}>{icon}</span>
+      <span className="composer-menu-label">{label}</span>
       <div className="composer-menu-choices">
         {choices.map((choice) => (
           <button

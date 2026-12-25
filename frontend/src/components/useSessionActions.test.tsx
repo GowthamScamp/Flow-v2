@@ -5,6 +5,7 @@ import type { SessionSummary } from "../api/types";
 import { useComposer } from "../store/composer";
 import { useFollowups } from "../store/followups";
 import { useSession } from "../store/session";
+import { useTaskLists } from "../store/taskLists";
 import { toast, useToasts } from "../store/toasts";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { useSessionActions } from "./useSessionActions";
@@ -29,6 +30,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   useToasts.setState({ toasts: [] });
+  useTaskLists.setState({ lastDeleteAt: null });
   useFollowups.setState({ queues: {}, paused: {} });
   useComposer.setState({ context: "draft:work", draft: "", files: {}, setAside: null });
   useSession.setState({ sessionId: "a", sessionTitle: "Task a" });
@@ -98,6 +100,8 @@ describe("what was typed in a deleted task", () => {
     typeInto("a");
     const hook = actions();
     for (const id of ["a", "b", "c", "d", "e", "f", "g"]) {
+      // One after another, each well after the last.
+      useTaskLists.setState({ lastDeleteAt: null });
       await act(async () => void (await hook.current.remove(task(id))));
     }
     for (let index = 0; index < 8; index += 1) toast({ level: "info", title: `News ${index}` });

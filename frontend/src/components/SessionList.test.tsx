@@ -8,16 +8,20 @@
  * transcript stayed on screen, and a reload came back to a dead conversation.
  * `onSessionDeleted` is what the workbench uses to leave.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
 import type { RunRecord } from "../api/types";
 import { useProjects } from "../store/projects";
 import { useRuns } from "../store/runs";
+import { useTaskLists } from "../store/taskLists";
 import { useToasts } from "../store/toasts";
 import { clickWithMouse, press } from "../test/press";
 import { SessionList } from "./SessionList";
+
+/** Past the time in which a second Delete is the first one pressed twice. */
+const aMomentLater = () => useTaskLists.setState({ lastDeleteAt: null });
 
 const resumeSession = vi.fn();
 let busy = false;
@@ -104,6 +108,7 @@ beforeEach(() => {
   busy = false;
   onSessionDeleted.mockClear();
   resumeSession.mockClear();
+  aMomentLater();
 });
 
 afterEach(() => {
@@ -203,6 +208,7 @@ describe("SessionList", () => {
       expect(screen.getByRole("group", { name: "Some other conversation" })).toHaveFocus();
 
       for (const title of ["Some other conversation", "Open conversation"]) {
+        aMomentLater();
         screen.getByRole("button", { name: `Delete ${title}` }).focus();
         await press("Enter");
       }
@@ -218,6 +224,20 @@ describe("SessionList", () => {
       expect(document.body).toHaveFocus();
       await press(" ");
       expect(left()).toEqual(["s2", "s3"]);
+    });
+
+    it("and a double-click on Delete takes one row, not the one that moves up too", async () => {
+      const left = await threeRows();
+      clickWithMouse(screen.getByRole("button", { name: "Delete Open conversation" }));
+      await waitFor(() => expect(screen.queryByText("Open conversation")).toBeNull());
+      // The next row is under the pointer by now.
+      clickWithMouse(screen.getByRole("button", { name: "Delete Some other conversation" }));
+      await act(async () => undefined);
+      expect(left()).toEqual(["s2", "s3"]);
+
+      aMomentLater();
+      clickWithMouse(screen.getByRole("button", { name: "Delete Some other conversation" }));
+      await waitFor(() => expect(left()).toEqual(["s3"]));
     });
 
     it("on the next row when a task moves to a project, chosen by a key pressed anew", async () => {

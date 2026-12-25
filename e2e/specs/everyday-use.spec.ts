@@ -8,7 +8,9 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import path from "node:path";
 import { LLM_BASE_URL } from "../support/ports";
 import {
+  agentMode,
   api,
+  chooseAgentMode,
   ensureSeeded,
   openApp,
   openPanelTab,
@@ -283,8 +285,7 @@ test.describe("the composer from the keyboard", () => {
     const { context, page } = await openApp(browser, WIDE, "light");
     try {
       await page.goto("/coding/new");
-      const picker = page.getByRole("combobox", { name: "How the agent may act" });
-      await picker.selectOption("strict");
+      await chooseAgentMode(page, "Plan");
       await sendPrompt(page, "Read the project.");
       await waitForRunToFinish(page);
       const session = await api<{ permission: { mode: string } | null }>(
@@ -293,7 +294,7 @@ test.describe("the composer from the keyboard", () => {
         `/sessions/${sessionIdOf(page)}`,
       );
       expect(session.permission?.mode).toBe("strict");
-      await expect(picker).toHaveValue("strict");
+      await expect(agentMode(page, "Plan")).toBeVisible();
     } finally {
       await context.close();
     }

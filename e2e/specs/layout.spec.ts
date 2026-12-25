@@ -8,6 +8,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import {
+  agentMode,
   api,
   ensureSeeded,
   openApp,
@@ -76,6 +77,8 @@ test("the sidebar keeps one column: every row starts where the row icons do", as
   request,
 }) => {
   for (const [width, scheme] of [
+    // The narrowest the sidebar gets beside the page.
+    [1110, "light"],
     [1280, "dark"],
     [1920, "light"],
   ] as const) {
@@ -116,6 +119,14 @@ test("the sidebar keeps one column: every row starts where the row icons do", as
         }
 
         const right = (found: { x: number; width: number }) => found.x + found.width;
+        // The two boxed rows, Work | Code and the search, are one width.
+        const modes = await box(sidebar.locator(".mode-switcher"));
+        const search = await box(sidebar.locator(".sidebar-search"));
+        expect(Math.abs(search.x - modes.x), `search box at ${label}`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(right(search) - right(modes)),
+          `search box's end at ${label}`,
+        ).toBeLessThanOrEqual(1);
         const edge = right(await box(sidebar.locator(".sidebar-new kbd")));
         const ends = {
           projectCount: right(await box(sidebar.locator(".project-row-count").first())),
@@ -199,6 +210,84 @@ test("a task's row gives its title the room, and its buttons come when it is poi
     await app.context.close();
   }
 });
+
+/** How readable text is on what is behind it, as WCAG counts it. */
+async function contrast(locator: Locator): Promise<number> {
+  return locator.evaluate((element) => {
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!canvas) throw new Error("no canvas");
+    const paint = (colours: string[]) => {
+      canvas.clearRect(0, 0, 1, 1);
+      for (const colour of colours) {
+        canvas.fillStyle = colour;
+        canvas.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = Array.from(canvas.getImageData(0, 0, 1, 1).data.slice(0, 3), (value) => {
+        const share = value / 255;
+        return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const behind: string[] = [];
+    for (let at: Element | null = element; at; at = at.parentElement) {
+      behind.unshift(getComputedStyle(at).backgroundColor);
+    }
+    const ground = paint(behind);
+    const ink = paint([...behind, getComputedStyle(element).color]);
+    return (Math.max(ground, ink) + 0.05) / (Math.min(ground, ink) + 0.05);
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the ＋ panel and the mode list line up and can be read, in ${scheme}`, async ({
+    browser,
+  }) => {
+    for (const width of [1280, 360]) {
+      const { context, page } = await openApp(browser, { width, height: 800 }, scheme);
+      await page.goto("/work/new");
+      await page.getByRole("button", { name: "Add files and options" }).click();
+      const panel = page.getByRole("dialog", { name: "Add files and options" });
+      await expect(panel).toBeVisible();
+      // Opened with the mouse, nothing in it looks chosen.
+      await expect(panel).toBeFocused();
+      const lefts: number[] = [];
+      for (const line of await panel.locator(".composer-menu-label, small").all()) {
+        lefts.push(await textStart(line));
+        expect(await contrast(line)).toBeGreaterThan(4.5);
+      }
+      expect(lefts.length).toBeGreaterThanOrEqual(6);
+      expect(Math.max(...lefts) - Math.min(...lefts)).toBeLessThanOrEqual(1.5);
+      const inside = await box(panel);
+      expect(inside.x).toBeGreaterThanOrEqual(0);
+      expect(inside.x + inside.width).toBeLessThanOrEqual(width);
+      expect(await cutOff(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+
+      await page.goto("/coding/new");
+      await agentMode(page).click();
+      const list = page.getByRole("menu", { name: "How the agent may act" });
+      await expect(list.getByRole("menuitemradio")).toHaveCount(4);
+      for (const line of await list.locator(".menu-item-label, .menu-item-hint").all()) {
+        expect(await contrast(line)).toBeGreaterThan(4.5);
+      }
+      const area = await box(list);
+      expect(area.x).toBeGreaterThanOrEqual(0);
+      expect(area.x + area.width).toBeLessThanOrEqual(width);
+      expect(await cutOff(page)).toEqual([]);
+
+      // The lists Windows still draws, in Settings: their text on their own ground.
+      await page.keyboard.press("Escape");
+      await page.goto("/coding/new?settings=permissions");
+      const option = page.locator(".settings-drawer select option").first();
+      await option.waitFor({ state: "attached" });
+      expect(
+        await option.evaluate((element) => getComputedStyle(element).backgroundColor),
+      ).not.toBe("rgba(0, 0, 0, 0)");
+      expect(await contrast(option)).toBeGreaterThan(4.5);
+      await context.close();
+    }
+  });
+}
 
 test("the answer column has the chat box's edges and sits centred, at every window size", async ({
   browser,

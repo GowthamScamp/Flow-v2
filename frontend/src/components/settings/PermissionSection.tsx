@@ -71,7 +71,7 @@ export function PermissionSection({
       workspace.permission_mode !== "full" &&
       !(await confirm({
         title: `Turn on Full auto for “${workspace.name}”?`,
-        body: "Flow stops asking for approval on most actions in this folder. The built-in block list and any command allowlist stay active.",
+        body: "Flow stops asking about most actions in this folder. It still asks about secrets, the network, anything outside the project and changes to Windows, but it cannot see into a script it writes and runs. Only Docker truly isolates commands.",
         confirmLabel: "Turn on Full auto",
         tone: "danger",
       }))
@@ -168,7 +168,7 @@ export function PermissionSection({
           placeholder={"npm test\npytest\ngit status"}
           lines={permissions.command_allowlist ?? []}
           onChange={(command_allowlist) => patch({ command_allowlist })}
-          hint="Empty: Full auto runs every command except the built-in block list (disk and boot tools, registry deletes, credential stores, downloads piped into a shell, recursive deletes outside the workspace). With entries: anything not listed asks first."
+          hint="Empty: Full auto runs the project's commands without asking. Secrets, the network, anything outside the project and changes to Windows still ask, and a few commands (disk and boot tools, downloads piped into a shell) are always refused. With entries: anything not listed asks first."
         />
       </article>
 

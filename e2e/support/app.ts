@@ -3,6 +3,7 @@ import {
   type APIRequestContext,
   type Browser,
   type BrowserContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { LLM_BASE_URL, SEARCH_BASE_URL, TOKEN } from "./ports";
@@ -191,6 +192,22 @@ export async function ensureSeeded(
   if (!list.some((provider) => provider.id === "scripted")) {
     await seedConfiguration(request, workspacePath);
   }
+}
+
+/** Code's "how the agent may act", in the composer. Its name ends in the mode it is in. */
+export function agentMode(page: Page, mode?: string): Locator {
+  const label = "How the agent may act: ";
+  return page.getByRole("button", mode ? { name: label + mode, exact: true } : { name: label });
+}
+
+/** Choose how the agent may act: "Ask", "Plan", "Edit" or "Auto". */
+export async function chooseAgentMode(page: Page, mode: string): Promise<void> {
+  await agentMode(page).click();
+  await page
+    .getByRole("menu", { name: "How the agent may act" })
+    .getByRole("menuitemradio", { name: new RegExp(`^${mode}`) })
+    .click();
+  await expect(agentMode(page, mode)).toBeVisible();
 }
 
 /**

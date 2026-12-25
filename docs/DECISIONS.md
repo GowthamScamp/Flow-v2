@@ -1283,7 +1283,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-055 — Flow's own license, shown wherever it applies
 
-- **Status:** Implemented (2026-11-08). Closes B-029.
+- **Status:** Superseded by ADR-081 (2026-12-25). Implemented 2026-11-08; closed B-029.
 - **Context:** the owner chose a proprietary freeware End User License Agreement, `LICENSE.txt`, and asked for it in the app
   too. The agreement binds whoever installs, copies or uses Flow, so it has to be visible before installing and afterwards.
 - **Decision:** the one `LICENSE.txt` at the repository root is the source for every copy, and its text is never edited here.
@@ -1732,3 +1732,66 @@ Short ADR-style records of significant choices made during the production overha
   the document is left alone. Copies are kept for 30 days and at most 1 GB, oldest removed first. The step's result says where the copy is.
 - **Consequences:** bringing a version back is a copy by hand: there is no Undo button for Work yet. A document's
   earlier text stays in Flow's data folder for up to 30 days after it was changed or deleted.
+
+## ADR-081 — Flow is open source under the MIT License
+
+- **Status:** Implemented (2026-12-25). Supersedes ADR-055.
+- **Context:** the owner wants anyone to be able to use, change and share Flow. The End User License Agreement forbade
+  copying and changing it.
+- **Decision:** `LICENSE.txt` is the standard MIT text, unmodified, "Copyright (c) 2026 Gowtham S". It stays the one
+  source for every copy, and every package's metadata says `MIT`.
+  - Setup has no license page: MIT asks nobody to accept it, only that its text comes along. It ships beside the app,
+    and a release fails if that copy differs.
+  - First-run setup asks for no acceptance. It says that Flow can act on the computer only where allowed, and how to
+    stop it.
+  - `SECURITY.md` says how to report a security problem privately.
+- **Consequences:** anyone may also sell Flow or build closed products on it, as long as the notice stays. The old
+  agreement's "Outcomes of use" and dispute sections are gone; MIT's "as is" clause replaces them. Third-party parts
+  keep their own licences, so `THIRD_PARTY_NOTICES.txt` still ships. The owner's email is no longer in the app; it
+  stays in Git history, in old versions of the file.
+
+## ADR-082 — A command is judged by what it starts, and asks where that cannot be told
+
+- **Status:** Implemented (2026-12-25).
+- **Context:** the last safety check before the beta judged sample commands with the rules. Full auto would have run
+  `rm -rf "$USERPROFILE/Documents"` unasked, although `$HOME` asked: the rules knew names, not what a line means. So
+  did `r\m -rf`, `bash -c '…'`, encoded PowerShell, `schtasks /create` and changes to the registry. `cat .en{v..v}`
+  and a commit that holds an old `.env` were printed unasked in Auto as well.
+- **Decision:** `tools/code/shell_reading.py` follows a line to what it starts: through nested shells, runners such as
+  `xargs`, variables set in the same line and stray backslashes. What it cannot follow is asked about, in every mode,
+  where it decides what is gone to, deleted, moved, copied, written, printed or run.
+  - `system_changes.py` always asks about what Windows starts, its protections, the registry, settings shared by every
+    project, saved sign-ins and more rights.
+  - `git_history.py` asks Git which files a command would show, within two seconds; no answer in time means a question.
+  - `masking.py` takes the exact values in the project's secret files out of every command's, test's and Git's output
+    before the model sees it.
+- **Decision (the user's apps):** every chord with the Windows key, Ctrl+Esc, Alt+Tab and Flow's own stop key are
+  refused. After an answer Flow looks at the window again and acts only on the same control in the same window. Script
+  hosts are refused; Settings, the Store, launchers, file managers and wallets ask at each step. After reading a page,
+  the browser asks before opening an address that carries data nobody showed it.
+- **Consequences:** Full auto and Auto ask more often, for example about `rm -rf "$OUT"`. A script or test the agent
+  writes and then runs is still not seen into, and encoded or older values are not masked: only Docker isolates
+  commands, and the app and the guides say so.
+
+## ADR-083 — Local models get a limit of their own, and a change of mode keeps the chat
+
+- **Status:** Implemented (2026-12-25). Amends ADR-036, ADR-051 and ADR-062.
+- **Context:** the owner found answers slow. Their 2B model ran with a 123,333-token window, because one "Context
+  window" setting served cloud and local models alike. It held 6.4 GB on a computer with 16 GB and under 0.5 GB free.
+- **Decision:** `local_models.context_window` (32,768 unless changed) limits models Ollama runs on this computer, in
+  every request that sizes one, so none reloads it. The lowest limit wins; cloud and remote models keep the general one.
+- **Decision:** a change of Ask, Plan, Edit or Auto shows at once and keeps the chat on screen (`reopenWith`). The old
+  connection closes before the change is saved, a message sent meanwhile waits for the new one, and the server refuses a
+  prompt whose task has other rules stored than its connection was opened with.
+- **Decision:** `edit_file` takes several edits in one call by default. In the evaluation of 2026-12-12 that took 16%
+  less time and 21% fewer tokens for the same 23 of 36 tasks; false finishes were 8 against 7 of 36.
+- **Decision:** smaller waits: the database connection stays open during a run (a write takes 0.5 ms instead of 7),
+  Work does not wait for Docker, recall is skipped while the whole conversation is in view, and cloud connections stay
+  open for two minutes. On OpenRouter each task sends a hashed `session_id`, so it stays with one provider, and Claude
+  models get cache marks.
+- **Decision:** cloud requests leave out a rule in `edit_file`'s parameters (`anyOf` at the top level) that Claude's
+  interface refuses. Flow checks it itself.
+- **Not done:** reading a new task's instructions into a local model before its first message. The websocket's setup would
+  have to be shared with it first, and a copy that drifts would warm the wrong text (ADR-036).
+- **Consequences:** a long task on a local model is shortened earlier than before; a larger limit is one setting away. The
+  cloud parts were tested against scripted servers only.

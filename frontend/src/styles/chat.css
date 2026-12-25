@@ -1008,10 +1008,11 @@
 }
 
 /* The composer's ＋ panel (ComposerMenu.tsx): attach files, then one row per
-   setting, each with its choices side by side and a line on the current one. */
+   setting. Every row is the same grid -- an icon in a tile, the words, the
+   control -- so titles and their lines start at one edge down the panel. */
 .composer-menu {
   z-index: var(--z-popover);
-  width: min(23rem, calc(100vw - 24px));
+  width: min(25rem, calc(100vw - 24px));
   /* On a short window it scrolls instead of running off the top. */
   max-height: var(--radix-popover-content-available-height, calc(100vh - 24px));
   overflow-y: auto;
@@ -1024,13 +1025,25 @@
   box-shadow: var(--shadow-menu);
 }
 
-.composer-menu-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--flow-space-3);
+/* Opened with the mouse, the panel itself holds the focus: no ring around it. */
+.composer-menu:focus,
+.composer-menu:focus-visible {
+  outline: 0;
+}
+
+.composer-menu-item,
+.composer-menu-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--flow-space-3);
+  row-gap: 2px;
   border: 0;
   border-radius: var(--flow-radius-md);
-  padding: var(--flow-space-2) var(--flow-space-3);
+  padding: 10px var(--flow-space-2);
+}
+
+.composer-menu-item {
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -1040,53 +1053,49 @@
   background: var(--surface-subtle);
 }
 
-.composer-menu-item > svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: var(--text-soft);
-}
-
-.composer-menu-item strong,
-.composer-menu-item small {
-  display: block;
-}
-
-.composer-menu-item strong {
-  font-size: var(--text-base);
-  font-weight: 550;
-}
-
-.composer-menu-item small {
-  margin-top: 2px;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  line-height: var(--leading-snug);
-}
-
-.composer-menu-row {
+/* A tile of its own beside both lines. Grey at rest, and in the setting's
+   colour while it is on; the control beside it says the same in words. */
+.composer-menu-icon {
+  width: var(--row-sm);
+  height: var(--row-sm);
+  grid-row: 1 / span 2;
+  align-self: start;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--flow-space-1) var(--flow-space-3);
-  border-top: 1px solid var(--line);
-  padding: var(--flow-space-2) var(--flow-space-3);
+  place-items: center;
+  border-radius: var(--flow-radius-md);
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.composer-menu-item:hover .composer-menu-icon {
+  background: var(--segment-on);
+  color: var(--text);
+}
+
+.composer-menu-icon.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.composer-menu-icon.research {
+  background: color-mix(in srgb, var(--mode-research) 14%, transparent);
+  color: var(--mode-research);
 }
 
 .composer-menu-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--flow-space-2);
+  grid-column: 2;
   color: var(--text);
   font-size: var(--text-base);
   font-weight: 550;
+  line-height: var(--leading-snug);
 }
 
-.composer-menu-label > svg {
-  color: var(--text-soft);
-}
-
+.composer-menu-item > small,
 .composer-menu-row > small {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   color: var(--text-faint);
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
@@ -1096,7 +1105,7 @@
 .composer-menu-choices {
   display: inline-flex;
   gap: 2px;
-  border-radius: var(--flow-radius-sm);
+  border-radius: var(--flow-radius-md);
   padding: 2px;
   background: var(--surface-subtle);
 }
@@ -1104,7 +1113,7 @@
 .composer-menu-choices button {
   min-height: var(--row-xs);
   border: 0;
-  border-radius: calc(var(--flow-radius-sm) - 2px);
+  border-radius: calc(var(--flow-radius-md) - 2px);
   padding: 0 var(--flow-space-3);
   background: transparent;
   color: var(--text-soft);
@@ -1117,17 +1126,17 @@
 }
 
 .composer-menu-choices button[aria-pressed="true"] {
-  background: var(--surface-raised);
+  background: var(--segment-on);
   color: var(--text);
-  font-weight: 600;
   box-shadow: var(--shadow-1);
 }
 
-/* Thinking: an on/off switch, the accent when on. */
+/* Thinking: an on/off switch, the accent when on, its knob light in every
+   theme so that which side it is on is what stands out. */
 .composer-menu-switch > button {
   position: relative;
-  width: 2.25rem;
-  height: 1.25rem;
+  width: 2.375rem;
+  height: 1.375rem;
   border: 0;
   border-radius: 999px;
   padding: 0;
@@ -1136,13 +1145,14 @@
 
 .composer-menu-switch > button > i {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(1.25rem - 4px);
-  height: calc(1.25rem - 4px);
+  top: 3px;
+  left: 3px;
+  width: 1rem;
+  height: 1rem;
   border-radius: 50%;
-  background: var(--surface-raised);
+  background: var(--switch-knob);
   box-shadow: var(--shadow-1);
+  transition: left var(--motion-base) var(--ease-standard);
 }
 
 .composer-menu-switch > button.on {
@@ -1150,8 +1160,7 @@
 }
 
 .composer-menu-switch > button.on > i {
-  left: auto;
-  right: 2px;
+  left: calc(100% - 1rem - 3px);
 }
 
 /* Send, Steer and Stop: one round control in one place, whichever it is. */
@@ -2483,36 +2492,34 @@
   color: var(--text-faint);
 }
 
+/* Placed by Radix in the window (MenuButton.tsx), so no panel cuts it off. */
 .menu-list {
-  position: absolute;
   z-index: var(--z-popover);
-  left: 0;
   width: max-content;
   min-width: 15rem;
   max-width: min(22rem, calc(100vw - var(--flow-space-6)));
+  max-height: var(--radix-popover-content-available-height, calc(100vh - 24px));
+  overflow-y: auto;
   display: grid;
   gap: 2px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--flow-radius-md);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-lg);
   padding: var(--flow-space-1);
   background: var(--surface-raised);
   box-shadow: var(--shadow-menu);
 }
 
-.menu-list.above {
-  bottom: calc(100% + 6px);
-}
-
-.menu-list.below {
-  top: calc(100% + 6px);
+.menu-list:focus,
+.menu-list:focus-visible {
+  outline: 0;
 }
 
 .menu-item {
   display: flex;
   align-items: center;
   gap: var(--flow-space-3);
-  border-radius: var(--flow-radius-sm);
-  padding: 7px var(--flow-space-2) 7px var(--flow-space-3);
+  border-radius: var(--flow-radius-md);
+  padding: 7px var(--flow-space-3) 7px var(--flow-space-2);
   color: var(--text);
   cursor: pointer;
   outline: 0;
@@ -2525,6 +2532,33 @@
 
 .menu-item:focus-visible {
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* The same tile as in the ＋ panel; the chosen one takes the accent. */
+.menu-item-icon {
+  width: var(--row-xs);
+  height: var(--row-xs);
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: var(--flow-radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+}
+
+.menu-item:hover .menu-item-icon,
+.menu-item:focus-visible .menu-item-icon {
+  background: var(--segment-on);
+}
+
+.menu-item.checked .menu-item-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.menu-item.caution .menu-item-icon,
+.menu-item.caution .menu-item-check {
+  color: var(--warning);
 }
 
 .menu-item-text {
