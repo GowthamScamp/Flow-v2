@@ -1137,6 +1137,30 @@ async def test_the_same_button_in_another_row_is_another_button(
     assert desktop.acts == []
 
 
+async def test_a_slider_that_moves_by_itself_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def player(at: str, song: str = "Song") -> tuple[Element, ...]:
+        return (
+            Element(1, "Text", song),
+            Element(2, "Slider", "Seek", value=at),
+            Element(3, "Button", "Delete"),
+            Element(4, "ProgressBar", "", value=at),
+            Element(5, "Edit", "Comment", value="nice"),
+        )
+
+    step = {"window": "10", "action": "click", "element": 3}
+    for after, goes in ((player("0:43"), True), (player("0:43", "Other"), False)):
+        monkeypatch.setitem(globals(), "ELEMENTS", player("0:12"))
+        desktop = FakeDesktop()
+        moved = partial(monkeypatch.setitem, globals(), "ELEMENTS", after)
+        ctx = _ctx(desktop, _Meanwhile(moved), act=[10])
+        _, look, act = _tools()
+        await _looked(ctx, look)
+        assert (await act.execute(step, ctx)).ok is goes
+        assert len(desktop.acts) == goes
+
+
 async def test_a_list_that_stayed_as_it_was_is_acted_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -68,7 +68,8 @@ The newest observation may take a quarter of the window, cut from the middle (`a
 
 The line is read first as the shell will read it (`tools/code/shell_parse.py`, `tools/code/shell_reading.py`): the command
 inside `bash -c`, `cmd /c`, `powershell -Command` and `eval`, the program behind `sudo`, `timeout` and `xargs`, a variable set
-in the same line, and a word with its spare backslashes gone (`r\m` is `rm`). Then, in this order
+in the same line, and a word with its spare backslashes gone (`r\m` is `rm`). The text of a here-document is text,
+except for a `$( )` that runs in it, and a script the same line starts. Then, in this order
 (`tools/code/run_command.py`, `tools/code/policy.py`):
 
 1. **Denied outright:** a catastrophic pattern, or a redirect out of the workspace or into version control's files.
@@ -76,7 +77,8 @@ in the same line, and a word with its spare backslashes gone (`r\m` is `rm`). Th
    - **Outside the workspace:** a path named in an argument, a `--flag=value` value or a redirect, with `cd` followed
      (`cd .. && type x` counts). `~`, and `$HOME`, `$USERPROFILE`, `%APPDATA%`, `$env:TEMP` and the like in any spelling, are
      outside; `dir /s` and other Windows slash switches are not paths. Code given in the line (`python -c`, `node -e`, a
-     here-document) counts too: a string in it that is such a path, or a look-up of the user's folder (`Path.home()`).
+     here-document) counts too: a string in it that is such a path, but not a page of a website (`/users/1`), or a look-up of the
+     user's folder (`Path.home()`).
    - **Not said in the line:** what to go to, delete, move, copy, write or print, or which program to start, when a variable
      or another command decides it (`rm -rf "$OUT"`, `cat $(ls -A)`, `… | xargs rm`). In other arguments that is fine.
    - **Cannot be read:** a line with no end, or with more than 500 commands in it, PowerShell in code (`-EncodedCommand`),

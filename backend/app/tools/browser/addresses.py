@@ -53,8 +53,13 @@ def _is_code(piece: str) -> bool:
     )
 
 
-def _same(url: str) -> str:
-    parts = urlsplit(url.strip())
+def _same(url: str) -> str | None:
+    """An address in one spelling, or None if it is none: a page may show anything."""
+
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return None
     host = (parts.hostname or "").removeprefix("www.")
     path = unquote(parts.path).rstrip("/")
     return f"{host}{path}?{unquote_plus(parts.query)}#{parts.fragment}"
@@ -64,7 +69,7 @@ def _is_known(url: str, user_text: str, links: Collection[str]) -> bool:
     wanted = _same(url)
     if url.strip().rstrip("/") in user_text:
         return True
-    return any(wanted == _same(link) for link in links)
+    return wanted is not None and any(wanted == _same(link) for link in links)
 
 
 def _by_the_user(value: str, user_text: str) -> bool:

@@ -45,6 +45,9 @@ _LINE = re.compile(
     r"""^\s*(?:export\s+|set\s+|-\s+)?["']?([^\s"'=:]+(?:[:/][^\s"'=]*?)?)["']?"""
     r"""\s*(?:=|:\s|:(?=["'\s])|:$)\s*(.*?)\s*,?\s*$"""
 )
+#: The same, read in one go: some files are one line of tens of thousands of letters.
+_LONG_LINE = 8_192
+_START_OF_LINE = re.compile(r"""\s*["']?([\w.-]{1,100})["']?\s*[=:]\s*(.*)""")
 #: The same in the middle of a line of JSON.
 _IN_JSON = re.compile(r"""["']([\w.-]+)["']\s*:\s*["']([^"']+)["']""")
 #: The password in an address: ``postgres://user:password@host``.
@@ -127,6 +130,8 @@ def values_in(name: str, text: str) -> list[str]:
     found: list[str] = []
     last = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
     in_key = False
+    if last.endswith(".key") and re.fullmatch(r"\S{8,4096}", text.strip()):
+        found.append(text.strip())  # Nothing but the key, as Rails keeps its own.
     for line in text.splitlines():
         found += _IN_ADDRESS.findall(line)
         if line.startswith("-----"):
@@ -142,7 +147,7 @@ def values_in(name: str, text: str) -> list[str]:
         elif last in {".pgpass", ".htpasswd"} and not line.startswith("#"):
             found.append(line.rsplit(":", 1)[-1].strip())
         settings = _IN_JSON.findall(line)
-        setting = _LINE.match(line)
+        setting = (_LINE if len(line) < _LONG_LINE else _START_OF_LINE).match(line)
         if setting is not None:
             settings.append((setting[1], _plain(setting[2])))
         found += [

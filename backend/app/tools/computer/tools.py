@@ -255,6 +255,7 @@ _COMES_AND_GOES = re.compile(
 )
 #: How many elements with something to read on each side of one tell where it is.
 _NEIGHBOURS = 3
+_MOVE_BY_THEMSELVES = frozenset({"progressbar", "scrollbar", "slider", "spinner"})
 MOVED_ON = (
     "The window changed while the user was being asked, so Flow did nothing. Call "
     "computer_look again and choose from what it shows now."
@@ -531,15 +532,21 @@ def _place_of(state: WindowState, index: int) -> tuple[tuple[object, ...], ...] 
     def said(element: Element) -> tuple[object, ...]:
         return element.role, element.name, element.value, element.is_password
 
+    def named(element: Element) -> tuple[object, ...]:
+        # By its name: a slider beside a Play button moves by itself. One with no name
+        # is told by what it holds, unless that is all it is for.
+        moves = _role(element) in _MOVE_BY_THEMSELVES
+        return element.role, element.name or ("" if moves else element.value)
+
     it = said(state.elements[here])
     speaks = [
-        (at, said(element))
+        (at, element)
         for at, element in enumerate(state.elements)
         if element.name or element.value
     ]
-    before = [what for at, what in speaks if at < here][-_NEIGHBOURS:]
-    after = [what for at, what in speaks if at > here][:_NEIGHBOURS]
-    twins = [what for at, what in speaks if at != here and what == it]
+    before = [named(element) for at, element in speaks if at < here][-_NEIGHBOURS:]
+    after = [named(element) for at, element in speaks if at > here][:_NEIGHBOURS]
+    twins = any(at != here and said(element) == it for at, element in speaks)
     return (it, *before, *after, (state.text,) if twins else ())
 
 

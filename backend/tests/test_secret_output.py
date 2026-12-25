@@ -10,6 +10,7 @@ The repositories are real ones, made here. Their secrets are not.
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -442,6 +443,18 @@ def test_ordinary_values_are_not_taken_out_of_everything(line: str) -> None:
 )
 def test_a_value_is_one_when_its_name_or_its_look_says_so(line: str) -> None:
     assert values_in(".env", line) == [line.partition("=")[2]]
+
+
+def test_a_file_that_is_one_long_line_is_read_quickly() -> None:
+    line = "Ab1/" * 16_000
+    began = time.perf_counter()
+    for name in ("server.key", "server.pem", ".env"):
+        assert values_in(name, line) == []
+        assert values_in(name, f"{line}==") == []
+        assert values_in(name, f"API_KEY={line}") == [line]
+    assert time.perf_counter() - began < 1
+    # A key file with nothing else in it.
+    assert values_in("config/master.key", f"{VALUE}\n") == [VALUE]
 
 
 def test_output_in_pieces_is_held_back_only_where_a_value_may_begin() -> None:

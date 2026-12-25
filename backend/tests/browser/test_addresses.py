@@ -60,6 +60,18 @@ def test_once_something_private_was_read_any_value_counts() -> None:
     assert not _taken(f"{SITE}/about/team", private=True)
 
 
+@pytest.mark.parametrize("odd", ["http://[your-server]:8080/", "http://[::1", "x"])
+def test_an_odd_link_on_a_page_stops_nothing(odd: str) -> None:
+    good = f"{SITE}/?d=4417-secret"
+    taint = Taint()
+    taint.saw_links(f"See {odd} and {good}")
+    links = taint.links | {odd}
+    assert carries_data(good, user_text="", links=links, private=True) is None
+    other = f"{SITE}/?d=5528-secret"
+    assert carries_data(other, user_text="", links=links, private=True)
+    assert carries_data(odd, user_text="", links=links, private=True) is None
+
+
 def test_after_something_private_a_long_part_of_the_address_counts_too() -> None:
     said = "correct-horse-battery-staple"
     host = f"https://{said}.example.net/"

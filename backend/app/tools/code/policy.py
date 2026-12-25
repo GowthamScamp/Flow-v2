@@ -8,6 +8,7 @@ Docker remains the isolation boundary; this module is the human policy layer.
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from collections.abc import Iterator, Sequence
@@ -614,7 +615,7 @@ def _names_outside(parsed: ParsedCommand, workspace: Path | None) -> str | None:
     """
 
     for item, folders in where_each_runs(parsed, workspace):
-        if not item.words:
+        if not item.words or item.written:
             continue
         targets = [target for _, target in item.redirects]
         switches = program_of(item)[0] in _SLASH_SWITCHES
@@ -642,11 +643,14 @@ _HOME_IN_CODE = re.compile(
 )
 _CODE_STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n]){1,400})\1""")
 #: What a string starts with when it is a path from the top of a disk, and not a page of
-#: a website (``/api/items``) or a label (``x:``).
+#: a website (``/api/items``) or a label (``x:``). ``/users/1`` is far more often a page
+#: than a folder where the folders are on ``C:``.
+_TOPS = (
+    "bin|boot|etc|mnt|opt|proc|program files|programdata|root|sbin|srv|sys|usr|var"
+    "|windows"
+) + ("" if os.name == "nt" else "|applications|dev|home|library|media|users|volumes")
 _FROM_THE_TOP = re.compile(
-    r"^(?:[a-z]:/|~(?:/|$)|//[\w.?$-]+/|/[a-z]/|/(?:applications|bin|boot|dev|etc|home"
-    r"|library|media|mnt|opt|private|proc|program files|programdata|root|sbin|srv|sys"
-    r"|users|usr|var|volumes|windows)(?:/|$))",
+    rf"^(?:[a-z]:/|~(?:/|$)|//[\w.?$-]+/|/[c-h]/|(?-i:/Users/)|/(?:{_TOPS})(?:/|$))",
     re.IGNORECASE,
 )
 _UPWARDS = re.compile(r"(?:^|/)\.\.(?:/|$)")
@@ -733,6 +737,8 @@ def _touches_protected(parsed: ParsedCommand) -> str | None:
                 return f"touching {name}, which may hold secrets"
     folder = ""
     for item in parsed.commands:
+        if item.written:
+            continue
         targets = [target for _, target in item.redirects]
         named = _paths_in(words_judged_as_paths(item))
         program, words = program_of(item)

@@ -324,6 +324,20 @@ def _inner(item: SimpleCommand) -> _Inner | str | None:
         return _cmd_inner(item, words)
     if program in _POWERSHELLS:
         return _powershell_inner(item, words)
+    if program == "trap":
+        script = next((word for word in words if not word.startswith("-")), "")
+        return _Inner(script, 0, language=item.language, lasts=True) if script else None
+    if program in {"npm", "npx"}:
+        # Before the name of a tool: after it, ``-c`` is the tool's own.
+        rest = words[1:] if words[:1] in (["exec"], ["x"]) else words
+        for at, word in enumerate(rest):
+            if word in {"-c", "--call"} and at + 1 < len(rest):
+                return _Inner(rest[at + 1], len(words))
+            if word.startswith("--call="):
+                return _Inner(word.split("=", 1)[1], len(words))
+            if not word.startswith("-"):
+                break
+        return None
     if program == "eval":
         return _Inner(" ".join(words), 0, language=item.language, lasts=True)
     if program in {"iex", "invoke-expression"}:
@@ -381,10 +395,15 @@ class _Reader:
         self.numbers = count(1_000_000)
         self.opaque: str | None = None
         self.out: list[SimpleCommand] = []
+        self.commands = 0
         self.words = 0
+        #: Files this line writes a here-document to, by name, and the text.
+        self.wrote: dict[str, str] = {}
+        self.piped_text = ""
 
     def add(self, item: SimpleCommand) -> None:
         self.out.append(item)
+        self.commands += 1
         self.words += len(item.words)
 
     def apart(self, item: SimpleCommand) -> SimpleCommand:
@@ -397,15 +416,18 @@ class _Reader:
             self.take(item, depth)
 
     def take(self, item: SimpleCommand, depth: int) -> None:
-        if len(self.out) >= MAX_COMMANDS or self.words >= MAX_WORDS:
+        if item.written:
+            self.out.append(item)
+            return
+        if self.commands >= MAX_COMMANDS or self.words >= MAX_WORDS:
             self.opaque = self.opaque or TOO_LONG
             return
-        if item.written:
-            self.add(item)
-            return
-        item = self.filled(item)
+        item = self.given_text(self.filled(item))
         _learn(item, self.known)
         found = _inner(item)
+        script = None if isinstance(found, _Inner) else self.script_run_by(item)
+        if script is not None:
+            found = _Inner(script, len(item.words))
         if isinstance(found, str):
             self.opaque = self.opaque or found
             found = None
@@ -423,6 +445,40 @@ class _Reader:
         if plain is not None and depth < _MAX_DEPTH:
             self.take(self.apart(plain), depth + 1)
         self.started(item, depth)
+
+    def given_text(self, item: SimpleCommand) -> SimpleCommand:
+        """Follow a here-document to who gets it: the file it is written to, the next
+        program of a pipe, or an interpreter told to run that file."""
+
+        piped, self.piped_text = self.piped_text, ""
+        if item.piped and piped and not item.text:
+            item = replace(item, text=piped)
+        program, words = program_of(item)
+        if item.text:
+            targets = [name for sign, name in item.redirects if sign[:1] in ">&"]
+            targets += words if program == "tee" else []
+            for target in targets:
+                self.wrote[_named(target)] = item.text
+            if item.after == "|":
+                self.piped_text = item.text
+        elif _code_flag(program) is not None:
+            for word in words:
+                if _named(word) in self.wrote:
+                    return replace(item, text=self.wrote[_named(word)])
+        return item
+
+    def script_run_by(self, item: SimpleCommand) -> str | None:
+        """The text of a shell script that this line has just written and now runs."""
+
+        program, words = program_of(item)
+        if program in _POSIX_SHELLS or program in {"source", "."}:
+            names = [word for word in words if not word.startswith("-")][:1]
+        else:
+            names = [word for word in item.words if _named(word) == program][:1]
+        text = self.wrote.get(_named(names[0])) if names else None
+        if text is None or re.match(r"#!.*(?:node|perl|php|python|ruby)", text):
+            return None
+        return text
 
     def started(self, item: SimpleCommand, depth: int) -> None:
         if depth < _MAX_DEPTH:

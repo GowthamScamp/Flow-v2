@@ -645,7 +645,7 @@ def printed_secret(parsed: ParsedCommand, workspace: Path) -> str | None:
     secrets: list[str] | None = None
     for item, folders in where_each_runs(parsed, workspace):
         program, words = program_of(item)
-        if not program:
+        if not program or item.written:
             continue
         read = _read(item, program, words)
         if read is None:
