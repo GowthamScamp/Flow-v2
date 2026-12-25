@@ -97,7 +97,9 @@ export async function api<T>(
 ): Promise<T> {
   const response = await request.fetch(`/api/v1${route}`, {
     method,
-    headers: { authorization: `Bearer ${TOKEN}` },
+    // A connection of its own each time. The server closes one that has been
+    // idle for 5 s, and a kept one used again at that very moment is reset.
+    headers: { authorization: `Bearer ${TOKEN}`, connection: "close" },
     data: body,
   });
   if (!response.ok()) {

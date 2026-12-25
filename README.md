@@ -766,10 +766,14 @@ package and writes `SHA256SUMS-linux.txt`.
 The build at `3812b62` replaces every earlier 3.0.0-beta.1. It has the fixes of the final check before the beta and of
 the second look at them (B-263 – B-289), and of the faults the last look at every screen showed. Builds before it can
 lose work ([CHANGELOG](CHANGELOG.md)); do not publish them. Models were scripted: no cloud model, Ollama or search
-service was used. The commits after it change only documents and one browser test.
+service was used.
+
+The build at `73edde7`, later the same day, replaces it. It differs only in how the sidebar looks; its own results are
+the first row, and the others are those of `3812b62`.
 
 | Gate | Result |
 | ---- | ------ |
+| The build at `73edde7` | Vitest 1,444 passed; lint, types and bundle sizes passed. Browser suite 73 of 74: one test's own request was cut because the server closed an idle connection at that moment. The test helper now opens a connection of its own each time, and that file passed on three fresh servers. Every screen at four widths, light and dark, with nothing cut off; the desktop shell; `smoke:packaged` and `smoke:portable` PASS; 29 of 29 checks in the packaged app. Installer `5c12af2945e8e64d9abba6e67da16ec9a37ea4d398f47fba497b11289b99c089`, portable `12a3604c5b8f6362075c4626f466cb9b84c10a13a177bdc9f5c9ca0fc05d5447`. Not signed. Not run again: the backend tests and the speed measurements |
 | `scripts/verify.py --release --browser` | At `d369a5b`: every step passed in 27.5 min. Vitest 1,439 passed (142 files); backend `pytest -W error` 4,497 passed, 11 skipped, 0 failed; desktop 113 passed; browser acceptance 6 of 6; development console 47 of 47. `3812b62` changes only how a diagram is shown, so the backend was not run again; all 1,440 window tests, lint, types and bundle sizes passed on it |
 | Playwright e2e | At `3812b62`: 95 of 96 (every spec: browser, desktop shell, speed, and every screen at four widths in light and dark). The one that failed had sent its message, but counted a note Chromium writes when a connection is replaced before it is open. It now ignores that note; it then passed 12 times of 12, and its whole file 22 of 22 |
 | Speed, four runs | Start 0.40 – 0.51 s, first token 0.94 – 1.05 s, a task of 200 messages opens in 0.47 – 0.92 s, scrolling p95 17 ms |
