@@ -773,11 +773,15 @@ the second look at them (B-263 – B-289), and of the faults the last look at ev
 lose work ([CHANGELOG](CHANGELOG.md)); do not publish them. Models were scripted: no cloud model, Ollama or search
 service was used.
 
-The build at `73edde7`, later the same day, replaces it. It differs only in how the sidebar looks; its own results are
-the first row, and the others are those of `3812b62`.
+The build at `73edde7`, later the same day, differs from it only in how the sidebar looks.
+
+**The build at `6c24385`, that evening, replaces them all.** It has the last check of safety, speed and interface (B-290 –
+B-303) and the MIT License. In the builds before it, Full auto could run commands that reach past the project without a
+question. The first row is this build; the others are the builds they name.
 
 | Gate | Result |
 | ---- | ------ |
+| The build at `6c24385` | `verify.py --release --browser` passed at `89e245d`. After the last fixes (`ef3f7ae`): backend 5,095 passed, 11 skipped; Vitest 1,479 passed; lint and types passed. Playwright 76 of 76, the desktop shell and speed: 6 of the 76 failed at first, because one test pressed Alt+A in the 0.4 s in which a new review ignores it; corrected (`6c24385`, a test only), its file passed 22 of 22. Every screen at four widths, light and dark (320 pictures), with nothing cut off. Commands that should ask but would run in Full auto: 20 of 59 before, 0 of 59 now; that print a secret unasked: 6 of 63 before, 0 of 63 now. Dependency audits: only the reviewed exceptions. `smoke:packaged` and `smoke:portable` PASS; 29 of 29 checks in the packaged app. Installer `f8a989c0bfc1b67d2d6247da220bf8bf530d5f3da2998404f9a9e46e6d93907a`, portable `23bed5c8b2b3dde740ccef88cabc02667e8693e3d2b19b17a9babf512b06012f`. Not signed. Data written by 2.1.3, by the beta of 2026-12-24 and by the build at `73edde7` opened with nothing lost. Not run: what the last row names |
 | The build at `73edde7` | Vitest 1,444 passed; lint, types and bundle sizes passed. Browser suite 73 of 74: one test's own request was cut because the server closed an idle connection at that moment. The test helper now opens a connection of its own each time, and that file passed on three fresh servers. Every screen at four widths, light and dark, with nothing cut off; the desktop shell; `smoke:packaged` and `smoke:portable` PASS; 29 of 29 checks in the packaged app. Installer `5c12af2945e8e64d9abba6e67da16ec9a37ea4d398f47fba497b11289b99c089`, portable `12a3604c5b8f6362075c4626f466cb9b84c10a13a177bdc9f5c9ca0fc05d5447`. Not signed. Not run again: the backend tests and the speed measurements |
 | `scripts/verify.py --release --browser` | At `d369a5b`: every step passed in 27.5 min. Vitest 1,439 passed (142 files); backend `pytest -W error` 4,497 passed, 11 skipped, 0 failed; desktop 113 passed; browser acceptance 6 of 6; development console 47 of 47. `3812b62` changes only how a diagram is shown, so the backend was not run again; all 1,440 window tests, lint, types and bundle sizes passed on it |
 | Playwright e2e | At `3812b62`: 95 of 96 (every spec: browser, desktop shell, speed, and every screen at four widths in light and dark). The one that failed had sent its message, but counted a note Chromium writes when a connection is replaced before it is open. It now ignores that note; it then passed 12 times of 12, and its whole file 22 of 22 |
