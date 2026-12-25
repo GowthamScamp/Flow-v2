@@ -386,6 +386,8 @@ test.describe("acceptance (scripted model)", () => {
     await page.keyboard.up("Enter");
     await expect(dialog).toBeVisible();
 
+    // A new review ignores its keys for 0.4 s (SETTLE_MS): nobody has read it yet.
+    await page.waitForTimeout(500);
     await page.keyboard.press("Alt+A");
     await expect(dialog).toHaveCount(0);
     await waitForRunToFinish(page);
