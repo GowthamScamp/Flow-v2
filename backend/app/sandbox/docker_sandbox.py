@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -27,6 +28,8 @@ _PROBE_TTL_S = 60.0
 #: For a workspace that needs Docker, "not running" is believed only this long.
 _DOWN_FOR_S = 5.0
 _probe_cache: tuple[float, bool] | None = None
+#: Held by the one refresh in the background.
+_refreshing = threading.Lock()
 
 
 def _probe_docker() -> bool:
@@ -53,6 +56,30 @@ def docker_available() -> bool:
     result = _probe_docker()
     _probe_cache = (now, result)
     return result
+
+
+def docker_last_known() -> bool:
+    """What Docker last answered, at once; an old answer is asked for again behind
+    it. Nothing that decides where a command runs may rest on this."""
+
+    cached = _probe_cache
+    stale = cached is None or time.monotonic() - cached[0] >= _PROBE_TTL_S
+    if stale and _refreshing.acquire(blocking=False):
+
+        def refresh() -> None:
+            try:
+                docker_available()
+            finally:
+                _refreshing.release()
+
+        try:
+            threading.Thread(
+                target=refresh, name="flow-docker-probe", daemon=True
+            ).start()
+        except RuntimeError:
+            # No thread to be had: the next one asks.
+            _refreshing.release()
+    return cached is not None and cached[1]
 
 
 def look_again_if_down() -> None:

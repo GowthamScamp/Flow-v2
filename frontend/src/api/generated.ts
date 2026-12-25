@@ -2954,6 +2954,11 @@ export interface components {
              */
             load_on_start: boolean;
             /**
+             * Context Window
+             * @default 32768
+             */
+            context_window: number;
+            /**
              * Keep Loaded
              * @default until_close
              * @enum {string}

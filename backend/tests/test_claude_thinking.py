@@ -48,6 +48,21 @@ def _says(text: str) -> httpx.Response:
     return _sse({"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]})
 
 
+def _said(message: dict[str, Any]) -> dict[str, Any]:
+    """A message without its cache mark, which is an instruction about it and no
+    part of it: one plain text is the same as a list holding that text."""
+
+    content = message.get("content")
+    if not isinstance(content, list):
+        return message
+    parts = [
+        {key: value for key, value in part.items() if key != "cache_control"}
+        for part in content
+    ]
+    plain = len(parts) == 1 and parts[0].get("type") == "text"
+    return {**message, "content": parts[0]["text"] if plain else parts}
+
+
 class Claude:
     """Thinks, calls ``look`` for ``rounds`` rounds, then says it is done."""
 
@@ -81,7 +96,7 @@ class Claude:
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
-        messages = payload["messages"]
+        messages = [_said(message) for message in payload["messages"]]
         if "tools" not in payload:
             return _says("A summary.")
         self.requests.append(payload)

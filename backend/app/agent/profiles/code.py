@@ -15,6 +15,7 @@ from ...sandbox.select import build_sandbox
 from ...tools.base import Tool, ToolContext, WebBudget
 from ...tools.code.all import coding_tools
 from ...tools.plan import PlanTool
+from ..flags import HarnessFlags
 from ..plan import PlanStore
 from .base import AgentProfile, ProfileEnv, Setup, ToolGroup
 from .web import FETCH_TIMEOUT_S, web_tools
@@ -72,10 +73,10 @@ def _prompt(setup: Setup) -> str:
 
 
 def _code_tools(setup: Setup) -> Sequence[Tool]:
-    flags = setup.env.flags
+    flags = setup.env.flags or HarnessFlags()
     return coding_tools(
         include_graph=setup.env.graph_available,
-        multi_edit=flags is not None and flags.multi_edit,
+        multi_edit=flags.multi_edit,
     )
 
 

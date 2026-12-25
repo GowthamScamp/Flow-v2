@@ -22,6 +22,7 @@ from .docker_sandbox import (
     DockerSandbox,
     docker_available,
     docker_image_available,
+    docker_last_known,
     look_again_if_down,
     project_runtime_image,
 )
@@ -98,3 +99,12 @@ def active_sandbox_name(workspace_dir: str | os.PathLike[str] | None = None) -> 
     if forced == "docker" or docker_available():
         return "docker"
     return "local"
+
+
+def known_sandbox_name() -> str:
+    """``active_sandbox_name`` without waiting for Docker, for showing only."""
+
+    forced = load_config().sandbox
+    if forced == "local":
+        return "local"
+    return "docker" if forced == "docker" or docker_last_known() else "local"

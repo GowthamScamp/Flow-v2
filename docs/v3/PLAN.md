@@ -468,7 +468,7 @@ Steps, keeping every existing test green at each one:
      - `details` goes to the window only. It is on the event and on `tool_completed` when a tool gives some, and never in the history or the request.
      - `terminate` ends the turn without another model call only when **every** call in the round sets it. Steering typed before then is still read. Follow-ups (the checks, late steering) still run.
    - `edit_file` also accepting `edits[]`, with Pi's edit test cases ported. **As built (2026-11-21):**
-     - **Behind a flag.** `HarnessFlags.multi_edit` is off by default. With it on, `MultiEditFileTool` replaces `EditFileTool`, and the eval configuration is `--configs edits`.
+     - **On since 2026-12-25,** the owner's decision after the measurement in step 9. `HarnessFlags.multi_edit` was off until then. With it on, `MultiEditFileTool` replaces `EditFileTool`; the eval configuration without it is `--configs single-edit` (runs saved before then call the opposite `edits`).
      - **Rules,** as in Pi:
        - every edit is matched against the file as it was;
        - each must be found once;
@@ -715,9 +715,9 @@ Other users of `AgentLoop` checked at step 3:
   - a **"Use Flow safely"** help page;
   - THREAT_MODEL.md reviewed.
 - **License and privacy:**
-  - the EULA covers computer access and connectors;
+  - Flow is MIT licensed (ADR-081);
   - a privacy policy: data flows, Google's Limited Use statement, Microsoft's consent-revocation link;
-  - the owner has a lawyer review both.
+  - the owner has a lawyer review the privacy policy.
 - **Full gates:**
   - `verify.py` and `--release`;
   - both dependency audits;
@@ -744,7 +744,7 @@ Other users of `AgentLoop` checked at step 3:
   - Linux: Access and Connectors off is not checked; it needs an Ubuntu build;
   - `scripts/live-acceptance.py` was not run (it needs OpenRouter, which the owner tests by hand);
   - D7 is not built as one piece (ADR-068): there is no RAM and VRAM model catalog (`catalog.json`), no tool-calling probe when a model is chosen, and no OpenRouter `data_collection` setting. The P3.13 Chat eval became the Work eval (`backend/evals/work/`).
-- **The owner's:** the EULA (it still says 2.1.3 and does not cover computer use) and a privacy policy, both reviewed by a lawyer; code signing; a Microsoft Entra app id for Outlook and Teams; publishing the beta for at least two weeks.
+- **The owner's:** a privacy policy, reviewed by a lawyer; code signing; a Microsoft Entra app id for Outlook and Teams; publishing the beta for at least two weeks.
 
 **3.1 backlog:** scheduled tasks, Chat's browser (Edge with a Flow profile over the DevTools protocol, behind a reliability spike), the MCP client, sub-agents, Access and Connectors on Linux, Microsoft's WAM sign-in, Execution Containers as a native sandbox.
 
@@ -785,8 +785,8 @@ Other users of `AgentLoop` checked at step 3:
 | When                             | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Now** (these take weeks) | 1. Register an app in Microsoft Entra ID (App registrations): accounts "in any organisational directory and personal Microsoft accounts"; platform "Mobile and desktop applications" with the redirect URI `http://localhost` (no port, no path); "Allow public client flows" on. Send Flow its client ID. 2. Join the Microsoft AI Cloud Partner Program and complete publisher verification; it is free, but needs a custom domain. 3. **Check code-signing eligibility:** Azure Artifact Signing (formerly Trusted Signing) issued public certificates to individuals only in some countries (the US and Canada at last check). Keep a commercial OV certificate as the fallback |
-| Before the beta                  | A website or download page (the EULA's "Official Source") with the privacy policy and the "Use Flow safely" page                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Before 3.0.0                     | A lawyer reviews the EULA and the privacy policy. Publish the beta, then the release. An update feed on GitHub Releases                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Before the beta                  | A website or download page with the privacy policy and the "Use Flow safely" page                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Before 3.0.0                     | A lawyer reviews the privacy policy.              Publish the beta, then the release. An update feed on GitHub Releases                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Any time                         | The OpenRouter test run; live connector checks with your own accounts; the Ubuntu build on Linux                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Later, optional                  | A shared Gmail client (restricted-scope review plus a yearly CASA assessment); a Slack Marketplace listing                                                                                                                                                                                                                                                                                                                                                                                                                     |
 

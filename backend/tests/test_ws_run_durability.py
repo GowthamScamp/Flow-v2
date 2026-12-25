@@ -90,6 +90,8 @@ class _BlockingHistoryLoop(_CompletingLoop):
 async def test_prompt_is_persisted_before_a_degraded_recall_error(tmp_path) -> None:
     socket = _RecordingSocket()
     loop = _CompletingLoop()
+    # Only a task whose older messages were shortened looks them up again.
+    loop.context_summary = "Summary of older messages."
     store = SessionStore(tmp_path / "degraded-recall.db")
     session_id = await store.create_session("skeleton")
     connection = _Connection(

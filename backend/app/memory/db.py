@@ -25,8 +25,10 @@ import hashlib
 import json
 import logging
 import sqlite3
+import threading
 import time
 import uuid
+import weakref
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -514,6 +516,64 @@ class _Connection(sqlite3.Connection):
         return super().executemany(sql, map(_storable, parameters))
 
 
+def _open(path: Path) -> sqlite3.Connection:
+    # check_same_thread=False: every call runs on whichever worker thread is free.
+    conn = sqlite3.connect(
+        path, timeout=5.0, check_same_thread=False, factory=_Connection
+    )
+    try:
+        ensure_private_file(path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        # What is deleted is overwritten, not only marked as free: the words of a
+        # run with history off could be read in the file after it was purged.
+        conn.execute("PRAGMA secure_delete = ON")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+class _EventWriter:
+    """One connection kept open while a run writes its events.
+
+    Every piece of an answer is saved before it is shown. Opening and closing the
+    database for each took 7 ms, because the last connection to close also moves
+    the write-ahead log into the file; on an open connection the same write, just
+    as safe against a power cut, takes 0.5 ms (2026-12-25). It closes when a run
+    ends, which also empties the log of what a private run deleted.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._conn: sqlite3.Connection | None = None
+
+    def write(self, work: Callable[[sqlite3.Connection], bool]) -> None:
+        """Run ``work`` in one transaction; it answers whether more may follow."""
+
+        with self._lock:
+            conn = self._conn or _open(self._path)
+            self._conn = conn
+            more = False
+            try:
+                with conn:
+                    more = work(conn)
+            finally:
+                if not more:
+                    self._close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close()
+
+    def _close(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            conn.close()
+
+
 class SessionStore:
     """Async-friendly wrapper over a SQLite file of sessions and messages."""
 
@@ -521,23 +581,18 @@ class SessionStore:
         self._path = Path(path)
         ensure_private_directory(self._path.parent)
         ensure_private_file(self._path)
+        self._events = _EventWriter(self._path)
+        # A run that never got to its end leaves the connection open.
+        weakref.finalize(self, self._events.close)
         self._init_schema()
 
     # -- connection helpers ---------------------------------------------------
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        # check_same_thread=False: each call runs on an arbitrary worker thread,
-        # and we open/close a fresh connection per operation, so there's no
-        # cross-thread sharing of a single connection object.
-        conn = sqlite3.connect(
-            self._path, timeout=5.0, check_same_thread=False, factory=_Connection
-        )
+        # A fresh connection per operation, so none is shared between threads.
+        conn = _open(self._path)
         try:
-            ensure_private_file(self._path)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA busy_timeout = 5000")
             # sqlite3.Connection's context manager owns the transaction, but it
             # deliberately does not close the handle. Wrap it here so every
             # short-lived operation both commits/rolls back and releases the
@@ -1450,6 +1505,7 @@ class SessionStore:
             ).fetchone()
             if retained is not None and not bool(retained["retain_history"]):
                 self._purge_run_content(conn, run_id)
+        self._events.close()
 
     @staticmethod
     def _purge_run_content(conn: sqlite3.Connection, run_id: str) -> None:
@@ -1664,22 +1720,22 @@ class SessionStore:
         payload: dict[str, Any],
         created_at: float,
     ) -> None:
-        with self._connect() as conn:
+        def write(conn: sqlite3.Connection) -> bool:
             run = conn.execute(
                 "SELECT completed_at, retain_history FROM runs WHERE id=?", (run_id,)
             ).fetchone()
-            if (
-                run is not None
-                and not bool(run["retain_history"])
-                and run["completed_at"] is not None
-            ):
-                return
+            going = run is not None and run["completed_at"] is None
+            if run is not None and not going and not bool(run["retain_history"]):
+                return False
             conn.execute(
                 "INSERT OR REPLACE INTO run_events "
                 "(run_id, sequence, event_type, payload_json, created_at) "
                 "VALUES (?,?,?,?,?)",
                 (run_id, sequence, event_type, json.dumps(payload), created_at),
             )
+            return going
+
+        self._events.write(write)
 
     def _run_events_sync(
         self, run_id: str, after_sequence: int, limit: int

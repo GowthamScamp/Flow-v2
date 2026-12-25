@@ -662,10 +662,13 @@ describe("Workbench terminal panel", () => {
 
 describe("Workbench: carrying out an approved plan", () => {
   const sendPrompt = vi.fn(async () => true);
-  // As the store does it: the new mode needs a new connection.
-  const connect = vi.fn((_mode?: unknown, id?: string | null) =>
-    useSession.setState({ connected: false, sessionId: id ?? null }),
-  );
+  const connect = vi.fn();
+  // As the store does it: saved, then connected again for the new mode.
+  const reopenWith = vi.fn(async (save: () => Promise<unknown>) => {
+    const saved = await save();
+    if (useSession.getState().sessionId === "s1") useSession.setState({ connected: false });
+    return saved;
+  }) as unknown as ReturnType<typeof useSession.getState>["reopenWith"];
 
   beforeEach(() => {
     sendPrompt.mockClear();
@@ -674,6 +677,7 @@ describe("Workbench: carrying out an approved plan", () => {
     useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
     useSession.setState({
       connect,
+      reopenWith,
       setTransportEnabled: vi.fn(),
       startConversation,
       sendPrompt,
@@ -703,7 +707,9 @@ describe("Workbench: carrying out an approved plan", () => {
 
   it("tells the session to go ahead once it has connected again", async () => {
     await approve();
-    expect(connect).toHaveBeenCalledWith("coding", "s1");
+    expect(backend.updateSession).toHaveBeenCalledWith("s1", { permission_mode: "supervised" });
+    // The chat, with the plan in it, is not opened afresh.
+    expect(connect).not.toHaveBeenCalled();
     expect(sendPrompt).not.toHaveBeenCalled();
 
     await act(async () => useSession.setState({ connected: true }));
@@ -733,6 +739,68 @@ describe("Workbench: carrying out an approved plan", () => {
 
     expect(connect).not.toHaveBeenCalled();
     expect(sendPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("Workbench: how the agent may act, changed in an open session", () => {
+  let end: { save: (value: unknown) => void; fail: (cause: Error) => void };
+
+  beforeEach(() => {
+    useToasts.setState({ toasts: [] });
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect: vi.fn(),
+      reopenWith: (save) => save(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      mode: "coding",
+      timeline: [{ kind: "user", id: "u1", text: "Hello" }],
+      artifacts: [],
+      plan: [],
+      sessionId: "s1",
+      connected: true,
+      busy: false,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    vi.spyOn(backend, "session").mockResolvedValue({
+      id: "s1",
+      mode: "coding",
+      permission: { mode: "supervised" },
+    } as never);
+    vi.spyOn(backend, "updateSession").mockReturnValue(
+      new Promise<never>((resolve, reject) => {
+        end = { save: resolve as (value: unknown) => void, fail: reject };
+      }),
+    );
+  });
+
+  async function choosePlan() {
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    act(() => useSession.setState({ sessionId: "s1", connected: true }));
+    const picker = await screen.findByText("stub permission supervised");
+    vi.mocked(useSession.getState().connect).mockClear();
+    fireEvent.click(picker);
+  }
+
+  it("shows the choice at once, and never opens the chat afresh", async () => {
+    await choosePlan();
+    // Not saved yet, and already on screen.
+    expect(screen.getByText("stub permission strict")).toBeInTheDocument();
+
+    await act(async () => end.save({ id: "s1", mode: "coding", permission: { mode: "strict" } }));
+    expect(screen.getByText("stub permission strict")).toBeInTheDocument();
+    expect(useSession.getState().connect).not.toHaveBeenCalled();
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("goes back to the old one, and says so, when it could not be saved", async () => {
+    await choosePlan();
+    await act(async () => end.fail(new Error("Stop this session first.")));
+
+    expect(screen.getByText("stub permission supervised")).toBeInTheDocument();
+    expect(useToasts.getState().toasts).toMatchObject([
+      { title: "Could not change the permission mode", message: "Stop this session first." },
+    ]);
   });
 });
 

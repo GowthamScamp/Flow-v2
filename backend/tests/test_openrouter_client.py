@@ -6,7 +6,8 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app.agent.events import ChatMessage
+from app.agent.content import TextPart
+from app.agent.events import ChatMessage, ToolCall
 from app.llm.base import CompletionRequest
 from app.llm.factory import build_provider_client
 from app.llm.openrouter_client import OpenRouterClient
@@ -21,6 +22,7 @@ from app.settings import (
     SettingsService,
     SettingsStore,
 )
+from app.tools.code.all import coding_tools
 
 
 def test_openrouter_profile_uses_official_api_root_and_repairs_models_page_url():
@@ -487,3 +489,148 @@ async def test_verify_credentials_rejects_a_bad_key_and_hides_it():
     message = str(raised.value)
     assert "rejected the API key" in message
     assert "sk-secret-value" not in message
+
+
+# ---- a task stays where its prompt is cached (2026-12-25) --------------------------
+
+
+async def _sent(
+    model: str, messages: list[ChatMessage], *, task_id: str | None = None, **request
+) -> dict:
+    """What one call puts on the wire."""
+
+    bodies: list[dict] = []
+
+    async def handler(call: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(call.content))
+        return httpx.Response(
+            200,
+            content='data: {"choices":[{"delta":{"content":"ok"},'
+            '"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = build_provider_client(
+            ProviderProfile(name="OpenRouter", kind="openrouter", model=model),
+            api_key="sk-or-test",
+            http_client=http,
+            task_id=task_id,
+        )
+        async for _ in client.stream(CompletionRequest(messages=messages, **request)):
+            pass
+    return bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_a_task_names_itself_only_by_an_opaque_key():
+    hello = [ChatMessage(role="user", content="hello")]
+
+    first = (await _sent("vendor/m", hello, task_id="4f2a"))["session_id"]
+    again = (await _sent("vendor/m", hello, task_id="4f2a"))["session_id"]
+    other = (await _sent("vendor/m", hello, task_id="77b1"))["session_id"]
+
+    assert first == again != other
+    assert "4f2a" not in first and len(first) == 32
+    # The connection test and the like belong to no task.
+    assert "session_id" not in await _sent("vendor/m", hello)
+
+
+@pytest.mark.asyncio
+async def test_claude_is_asked_to_cache_the_instructions_and_the_newest_message():
+    mark = {"type": "ephemeral"}
+    history = [
+        ChatMessage(role="system", content="You are Flow."),
+        ChatMessage(role="user", content="first"),
+        ChatMessage(role="assistant", content="answer"),
+        ChatMessage(role="user", content=[TextPart(text="a"), TextPart(text="b")]),
+        ChatMessage(
+            role="assistant",
+            content=None,
+            tool_calls=[ToolCall(id="c1", name="read_file", arguments="{}")],
+        ),
+        ChatMessage(role="tool", content="lines", tool_call_id="c1"),
+    ]
+
+    sent = (await _sent("anthropic/claude-x", history))["messages"]
+
+    assert sent[0]["content"] == [
+        {"type": "text", "text": "You are Flow.", "cache_control": mark}
+    ]
+    assert sent[3]["content"] == [
+        {"type": "text", "text": "a"},
+        {"type": "text", "text": "b", "cache_control": mark},
+    ]
+    # Everything else is as it was, a tool's answer included.
+    assert sent[1]["content"] == "first" and sent[5]["content"] == "lines"
+    assert json.dumps(sent).count("cache_control") == 2
+    # The history itself is not marked: it is sent to other models too.
+    assert history[0].content == "You are Flow."
+
+
+@pytest.mark.asyncio
+async def test_only_claude_is_marked_and_nothing_empty_is():
+    messages = [
+        ChatMessage(role="system", content=""),
+        ChatMessage(role="user", content="hi"),
+    ]
+
+    assert "cache_control" not in json.dumps(await _sent("openai/gpt-x", messages))
+    claude = (await _sent("anthropic/claude-x", messages))["messages"]
+    assert "cache_control" not in json.dumps(claude[0])
+
+
+@pytest.mark.asyncio
+async def test_a_tool_with_choices_at_the_top_is_sent_without_them():
+    # Claude's API and OpenAI's answer 400 to a request with one.
+    [edit] = [
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.parameters,
+        }
+        for tool in coding_tools(multi_edit=True)
+        if tool.name == "edit_file"
+    ]
+    assert "anyOf" in edit["parameters"]
+
+    body = await _sent(
+        "anthropic/claude-x", [ChatMessage(role="user", content="hi")], tools=[edit]
+    )
+
+    sent = body["tools"][0]["function"]["parameters"]
+    assert "anyOf" not in sent
+    assert sent["properties"] == edit["parameters"]["properties"]
+    assert sent["required"] == ["file_path"]
+    assert "anyOf" in edit["parameters"], "Flow still checks against the whole of it"
+
+
+@pytest.mark.asyncio
+async def test_an_idle_connection_is_kept_between_two_messages():
+    client = OpenRouterClient(api_key="key", model="vendor/m")
+    try:
+        pool = client._client._transport._pool
+        assert pool._keepalive_expiry == 120.0
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "built"), [("openrouter", 1), ("ollama", 0)])
+async def test_the_token_table_is_built_at_the_start_for_a_cloud_model_only(
+    tmp_path, monkeypatch, kind, built
+):
+    # 0.45 s, which the first message of a cloud model used to wait for.
+    settings = SettingsService(SettingsStore(tmp_path / "s.db"), MemorySecretStore())
+    profile = settings.create_provider(
+        ProviderProfileCreate(id="chosen", name="Chosen", kind=kind, model="vendor/m")
+    )
+    chosen = settings.get_settings()
+    chosen.selected_provider_id = profile.id
+    settings.save_settings(chosen)
+    asked: list[str] = []
+    monkeypatch.setattr("app.agent.tokens.encoding", lambda: asked.append("table"))
+
+    # As the tests and a separately run Ollama have it: Flow manages no model.
+    await ProviderRuntimeService(settings, manage_local_models=False).preload_selected()
+
+    assert len(asked) == built

@@ -140,8 +140,10 @@ _SANDBOXES: dict[str, dict[str, Any]] = {
     "no_exec": {"can_execute": False},
 }
 _FLAGS: dict[str, HarnessFlags | None] = {
-    "default": None,
-    "multi_edit": HarnessFlags(multi_edit=True),
+    # What was the default when the fixtures were recorded.
+    "default": HarnessFlags(multi_edit=False),
+    # The app's way of asking for what ships: no flags at all.
+    "multi_edit": None,
     "bare": BARE_LOOP,
 }
 #: Every reading mode apply_reading_mode acts on, and one it leaves alone.

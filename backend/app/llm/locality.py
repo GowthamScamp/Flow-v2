@@ -6,13 +6,14 @@ runs models in its maker's cloud, through the same local address.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 
 from ..settings.models import ProviderKind, ProviderProfile
-from .ollama_runtime import is_loopback
 
 _log = logging.getLogger(__name__)
 
@@ -22,11 +23,35 @@ _ASK_TIMEOUT_S = 5.0
 _MAX_ANSWER_BYTES = 8 * 1024 * 1024
 
 
+def is_loopback(base_url: str) -> bool:
+    host = (urlsplit(base_url).hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _named_for_the_cloud(model: str) -> bool:
     """Ollama's own names for its cloud models: ``glm-5:cloud``, ``x:480b-cloud``."""
 
     tag = model.rsplit(":", 1)[-1].strip().lower()
     return tag == "cloud" or tag.endswith("-cloud")
+
+
+def set_up_on_this_device(profile: ProviderProfile) -> bool:
+    """Whether a profile, as written, names a model in this computer's memory.
+
+    For sizing a request, which happens before anything is asked of the server.
+    What may be *sent* to a model is ``runs_on_this_device``'s to say.
+    """
+
+    return (
+        profile.kind is ProviderKind.OLLAMA
+        and is_loopback(profile.base_url or "")
+        and not _named_for_the_cloud(profile.model)
+    )
 
 
 async def runs_on_this_device(profile: ProviderProfile | None) -> bool:
@@ -39,10 +64,8 @@ async def runs_on_this_device(profile: ProviderProfile | None) -> bool:
 
     if (
         profile is None
-        or profile.kind is not ProviderKind.OLLAMA
         or not profile.model.strip()
-        or not is_loopback(profile.base_url or "")
-        or _named_for_the_cloud(profile.model)
+        or not set_up_on_this_device(profile)
     ):
         return False
     try:
@@ -74,4 +97,4 @@ async def runs_on_this_device(profile: ProviderProfile | None) -> bool:
     )
 
 
-__all__ = ["runs_on_this_device"]
+__all__ = ["is_loopback", "runs_on_this_device", "set_up_on_this_device"]

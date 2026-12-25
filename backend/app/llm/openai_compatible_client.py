@@ -43,6 +43,7 @@ from .http_utils import (
     to_openai_messages,
     to_openai_tools,
     token_count,
+    without_top_level_choices,
 )
 from .model_controls import prepare_request, thinking_for
 from .model_metadata import (
@@ -70,6 +71,13 @@ _MAX_STREAM_BYTES = 16_000_000
 # whole cumulative stream budget in a list and double it again when joined.
 _MAX_STREAM_EVENT_BYTES = 2_000_000
 _MAX_STREAM_EVENTS = 100_000
+
+
+#: An idle connection is kept for two minutes. httpx drops it after five seconds,
+#: so nearly every message began by connecting to the provider again.
+_LIMITS = httpx.Limits(
+    max_connections=100, max_keepalive_connections=20, keepalive_expiry=120.0
+)
 
 
 class OpenAICompatibleClient:
@@ -118,6 +126,7 @@ class OpenAICompatibleClient:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+            limits=_LIMITS,
             follow_redirects=False,
         )
 
@@ -337,7 +346,7 @@ class OpenAICompatibleClient:
             "max_tokens": request.max_tokens or self._default_max_tokens,
         }
         if request.tools:
-            payload["tools"] = to_openai_tools(request.tools)
+            payload["tools"] = to_openai_tools(without_top_level_choices(request.tools))
         if request.stop:
             payload["stop"] = request.stop
         if request.tool_choice is not None:

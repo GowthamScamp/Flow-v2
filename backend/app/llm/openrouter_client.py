@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from itertools import takewhile
 from typing import Any, Literal
 
 import httpx
@@ -18,6 +20,30 @@ from .controls import ReasoningOptions
 from .errors import ProviderConnectionError
 from .http_utils import ProviderErrorDetails
 from .openai_compatible_client import OpenAICompatibleClient
+
+
+def _mark_for_cache(messages: list[dict[str, Any]]) -> None:
+    """Ask Claude's cache to keep what the next request starts with too.
+
+    Two marks: the end of the instructions, which carries the tools before them,
+    and the newest message the user sent, which carries the conversation. They go
+    on text blocks, the only place OpenRouter documents for them.
+    """
+
+    instructions = list(takewhile(lambda item: item["role"] == "system", messages))
+    said = [item for item in messages if item["role"] == "user"]
+    for message in (*instructions[-1:], *said[-1:]):
+        content = message["content"]
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        for index in range(len(content) - 1, -1, -1):
+            if content[index].get("text"):
+                content[index] = {
+                    **content[index],
+                    "cache_control": {"type": "ephemeral"},
+                }
+                message["content"] = content
+                break
 
 
 class OpenRouterClient(OpenAICompatibleClient):
@@ -39,7 +65,14 @@ class OpenRouterClient(OpenAICompatibleClient):
         base_backoff: float = 0.5,
         timeout: float = 90.0,
         client: httpx.AsyncClient | None = None,
+        task_id: str | None = None,
     ) -> None:
+        #: Which of the user's tasks this is, as a hash: it says nothing about it.
+        self._task_key = (
+            hashlib.sha256(f"flow-task:{task_id}".encode()).hexdigest()[:32]
+            if task_id
+            else None
+        )
         super().__init__(
             api_key=api_key,
             model=model,
@@ -142,6 +175,13 @@ class OpenRouterClient(OpenAICompatibleClient):
             "allow_fallbacks": True,
             "require_parameters": bool(request.tools),
         }
+        # A task's messages all go to the provider that served its first, whose
+        # cache holds what was already read (OpenRouter's sticky routing).
+        if self._task_key is not None:
+            payload["session_id"] = self._task_key
+        # Most providers cache by themselves; Claude only where it is asked to.
+        if self._model.lower().removeprefix("~").startswith("anthropic/"):
+            _mark_for_cache(payload["messages"])
 
     def _error_code(
         self, details: ProviderErrorDetails, status_code: int | None

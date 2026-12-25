@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import ipaddress
 import logging
 import os
 import re
@@ -39,7 +38,8 @@ from ..process_tree import end_with_flow, terminate_process_tree
 from ..sandbox.process import scrubbed_environment
 from ..settings.models import AppSettings, ProviderKind, ProviderProfile, StrictModel
 from .errors import ProviderConnectionError
-from .factory import keep_alive_for
+from .factory import context_limit_for, keep_alive_for
+from .locality import is_loopback
 from .ollama_client import ollama_error_code
 
 _log = logging.getLogger(__name__)
@@ -105,21 +105,11 @@ class LocalOptions:
 
 def local_options(profile: ProviderProfile, settings: AppSettings) -> LocalOptions:
     return LocalOptions(
-        num_ctx=min(profile.context_window, settings.agent.context_window),
+        num_ctx=min(profile.context_window, context_limit_for(profile, settings)),
         keep_alive=keep_alive_for(settings),
         start_server=settings.local_models.start_ollama,
         integrated_gpu=settings.local_models.use_integrated_gpu,
     )
-
-
-def is_loopback(base_url: str) -> bool:
-    host = (urlsplit(base_url).hostname or "").lower()
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def find_ollama() -> str | None:
@@ -612,7 +602,6 @@ __all__ = [
     "RuntimeLogTail",
     "RuntimeState",
     "find_ollama",
-    "is_loopback",
     "local_options",
     "same_model_name",
 ]

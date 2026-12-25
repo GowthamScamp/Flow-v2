@@ -38,11 +38,69 @@ def test_every_caller_sends_the_same_context_and_keep_alive():
     # The conversation budget, not the model's 262k maximum.
     assert options.num_ctx == settings.agent.context_window == 32_768
     assert options.keep_alive == -1
-    assert client_options(settings) == {
+    assert client_options(settings, PROFILE) == {
         "context_limit": 32_768,
         "keep_alive": -1,
         "think_by_default": False,
     }
+
+
+def _cloud(**update: object) -> ProviderProfile:
+    return PROFILE.model_copy(update=update)
+
+
+@pytest.mark.parametrize(
+    ("general", "local", "window", "expected"),
+    [
+        # Raised for a cloud model's sake, the one limit made a 2B model on this
+        # computer reserve 6.4 GB (2026-12-25).
+        (123_333, 32_768, 262_144, 32_768),
+        (123_333, 65_536, 262_144, 65_536),
+        # The lowest wins, whichever it is.
+        (16_384, 32_768, 262_144, 16_384),
+        (123_333, 32_768, 8_192, 8_192),
+    ],
+)
+def test_a_model_on_this_computer_has_a_limit_of_its_own(
+    general, local, window, expected
+):
+    settings = AppSettings()
+    settings.agent.context_window = general
+    settings.local_models.context_window = local
+    profile = PROFILE.model_copy(update={"context_window": window})
+
+    # The preload and every request agree, or Ollama loads the model again.
+    assert local_options(profile, settings).num_ctx == expected
+    client = build_provider_client(profile, **client_options(settings, profile))
+    assert client._context_window == expected
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        _cloud(model="glm-5:cloud"),
+        _cloud(model="gpt-oss:120b-cloud"),
+        ProviderProfile(
+            id="cloud",
+            name="OpenRouter",
+            kind="openrouter",
+            model="anthropic/claude",
+            context_window=262_144,
+        ),
+    ],
+)
+def test_a_cloud_model_keeps_the_general_limit(profile):
+    settings = AppSettings()
+    settings.agent.context_window = 123_333
+
+    assert client_options(settings, profile)["context_limit"] == 123_333
+
+
+def test_settings_saved_before_the_limit_existed_get_the_default():
+    saved = AppSettings().model_dump(mode="json")
+    del saved["local_models"]["context_window"]
+
+    assert AppSettings.model_validate(saved).local_models.context_window == 32_768
 
 
 @pytest.mark.parametrize(
@@ -61,7 +119,7 @@ async def test_a_conversation_request_carries_the_shared_options():
     fake = FakeOllama()
     async with fake.client() as http:
         client = build_provider_client(
-            PROFILE, http_client=http, **client_options(AppSettings())
+            PROFILE, http_client=http, **client_options(AppSettings(), PROFILE)
         )
         async for _ in client.stream(_request()):
             pass

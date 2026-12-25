@@ -156,6 +156,7 @@ export function Workbench({
   );
   const confirm = useConfirm();
   const connect = useSession((state) => state.connect);
+  const reopenWith = useSession((state) => state.reopenWith);
   const setTransportEnabled = useSession((state) => state.setTransportEnabled);
   const mode = useSession((state) => state.mode);
   /** "task" in Work, "session" in Code, for what the user sees. */
@@ -218,6 +219,10 @@ export function Workbench({
     requestedSessionId
       ? (bootstrap.sessions.find((item) => item.id === requestedSessionId) ?? null)
       : null,
+  );
+  /** How the agent may act, just chosen for a task and not yet taken on by it. */
+  const [choosing, setChoosing] = useState<{ sessionId: string; mode: PermissionMode } | null>(
+    null,
   );
   const previousRuntimeSignal = useRef(runtimeSignal);
   /**
@@ -641,7 +646,7 @@ export function Workbench({
       permission_mode === "full" &&
       !(await confirm({
         title: `Turn on Full auto for this ${noun.one}?`,
-        body: "The agent stops asking before edits and most commands. The built-in block list and any command allowlist stay active.",
+        body: "The agent stops asking before edits and most commands. It still asks about secrets, the network, anything outside the project and changes to Windows, but it cannot see into a script it writes and runs. Only Docker truly isolates commands.",
         confirmLabel: "Turn on Full auto",
         tone: "danger",
       }))
@@ -653,13 +658,14 @@ export function Workbench({
       useConversationModel.getState().update({ pendingPermission: permission_mode });
       return true;
     }
+    // Shown at once, over a chat that stays as it is.
+    const choice = { sessionId, mode: permission_mode };
+    setChoosing(choice);
     try {
-      const updated = await backend.updateSession(sessionId, { permission_mode });
-      // Another one was opened while it was saved: that one stays on screen.
-      if (useSession.getState().sessionId !== sessionId) return true;
-      setBinding(updated);
       // The mode is fixed when the conversation connects.
-      connect(requestedMode, sessionId);
+      const updated = await reopenWith(() => backend.updateSession(sessionId, { permission_mode }));
+      // Another one was opened while it was saved: that one stays on screen.
+      if (useSession.getState().sessionId === sessionId) setBinding(updated);
       return true;
     } catch (cause) {
       toast({
@@ -668,6 +674,9 @@ export function Workbench({
         message: cause instanceof Error ? cause.message : String(cause),
       });
       return false;
+    } finally {
+      // A newer choice is shown until it is settled itself.
+      setChoosing((current) => (current === choice ? null : current));
     }
   }
 
@@ -816,6 +825,7 @@ export function Workbench({
     mode === "coding" ? (
       <PermissionPicker
         permission={
+          (choosing?.sessionId === sessionId ? choosing?.mode : undefined) ??
           binding?.permission?.mode ??
           pendingPermission ??
           workspace?.permission_mode ??

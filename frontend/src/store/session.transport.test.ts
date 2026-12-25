@@ -1344,7 +1344,10 @@ describe("a connection lost between Send and the server's first word", () => {
 
     expect(box()).toBe("Second");
     expect(shown()).toEqual([...everything, "user: Hello?", "user: Third"]);
-    expect(useToasts.getState().toasts).toHaveLength(1);
+    // Not counted: an earlier test's search, on the real clock, may end here.
+    expect(useToasts.getState().toasts).toContainEqual(
+      expect.objectContaining({ title: "A message was not sent" }),
+    );
     expect(S().busy).toBe(true);
   });
 

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import os
 import shutil
+import sqlite3
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,6 +19,7 @@ from app import services
 from app.agent.events import ChatMessage, ToolCall
 from app.harness.core import RAN_HINT
 from app.main import app
+from app.memory import db as db_module
 from app.memory.db import SessionStore
 from app.settings import MemorySecretStore
 from app.tools.output import ToolOutputStore
@@ -202,6 +204,73 @@ async def test_only_the_newest_runs_keep_their_frames(tmp_path: Path) -> None:
     assert await store.run_events("two") and await store.run_events("three")
     assert await store.run_events("elsewhere")
     assert await store.get_run("one") is not None, "the run itself is still listed"
+
+
+@pytest.mark.asyncio
+async def test_a_running_answer_is_written_on_one_open_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Opening the database for each piece of an answer took 7 ms, the write 0.5.
+    store = SessionStore(tmp_path / "s.db")
+    session = await store.create_session("chat")
+    await store.create_run(session, "going", "turn-going", {})
+    opened: list[Path] = []
+    real = db_module._open
+    monkeypatch.setattr(
+        db_module, "_open", lambda path: opened.append(path) or real(path)
+    )
+
+    for sequence in range(20):
+        await store.append_run_event("going", sequence, "message_delta", {}, 1.0)
+
+    assert len(opened) == 1
+    kept = store._events._conn
+    assert kept is not None
+    # As safe as before: each write reaches the disk (2 is FULL).
+    assert kept.execute("PRAGMA synchronous").fetchone()[0] == 2
+    assert kept.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+    await store.finish_run("going", status="completed", outcome="success")
+    await store.append_run_event("going", 20, "run_completed", {}, 1.0)
+
+    assert store._events._conn is None, "nothing is left open once the run is over"
+    assert not (tmp_path / "s.db-wal").exists()
+    assert len(await store.run_events("going")) == 21
+
+
+@pytest.mark.asyncio
+async def test_a_private_run_leaves_nothing_in_the_write_ahead_log(
+    tmp_path: Path,
+) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session = await store.create_session("chat")
+    await store.create_run(session, "private", "turn", {}, retain_history=False)
+    await store.append_run_event(
+        "private", 1, "message_delta", {"delta": "a private sentence"}, 1.0
+    )
+
+    await store.finish_run("private", status="completed", outcome="success")
+
+    assert not (tmp_path / "s.db-wal").exists()
+    assert await store.run_events("private") == []
+    # Nor in the file itself, where a deleted row's words stayed until reused.
+    assert b"a private sentence" not in (tmp_path / "s.db").read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_an_event_that_could_not_be_written_does_not_stop_the_next(
+    tmp_path: Path,
+) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session = await store.create_session("chat")
+    await store.create_run(session, "going", "turn-going", {})
+
+    with pytest.raises(sqlite3.Error):
+        await store.append_run_event("no such run", 1, "message_delta", {}, 1.0)
+    await store.append_run_event("going", 1, "message_delta", {}, 1.0)
+    await store.finish_run("going", status="completed", outcome="success")
+
+    assert len(await store.run_events("going")) == 1
 
 
 @pytest.mark.asyncio

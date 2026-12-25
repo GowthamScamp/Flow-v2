@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import logging
@@ -126,23 +127,25 @@ class ProviderRuntimeService:
         return self.ollama.log_tail(profile.base_url or "", limit=limit)
 
     async def preload_selected(self) -> None:
-        """At startup: load the selected local model, so the first message
-        does not wait for the weights to be read from disk."""
+        """At startup: make the selected model's first message wait for less.
 
-        if not self.manage_local_models:
-            return
+        A local model's weights are read from disk; for a cloud model, the table
+        Flow counts its tokens with is built (0.45 s, in the first message).
+        """
+
         settings = self._app_settings()
-        if (
-            settings is None
-            or not settings.local_models.load_on_start
-            or settings.selected_provider_id is None
-        ):
+        if settings is None or settings.selected_provider_id is None:
             return
         try:
             profile = self.settings.get_provider_profile(settings.selected_provider_id)
-            await self.ensure_model(profile, reason="startup")
-        except (ProviderError, SettingsStoreError, ValueError, LookupError):
-            _log.warning("Preloading the local model failed", exc_info=True)
+            if profile.kind is ProviderKind.OPENROUTER:
+                from ..agent.tokens import encoding
+
+                await asyncio.to_thread(encoding)
+            elif self.manage_local_models and settings.local_models.load_on_start:
+                await self.ensure_model(profile, reason="startup")
+        except (ProviderError, SettingsStoreError, ValueError, LookupError, OSError):
+            _log.warning("Preparing the selected model failed", exc_info=True)
 
     def build_client(self, provider_id: str) -> LLMClient:
         profile = self.settings.get_provider_profile(provider_id)
@@ -249,7 +252,7 @@ class ProviderRuntimeService:
                         profile,
                         secrets=self.settings.secrets,
                         max_retries=1,
-                        **client_options(settings),
+                        **client_options(settings, profile),
                     )
                     try:
                         probe = getattr(client, "probe_chat", None)

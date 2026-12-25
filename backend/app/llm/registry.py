@@ -30,6 +30,8 @@ class ProviderBuildContext:
     #: can think do so by default (ADR-036).
     keep_alive: int | str | None = None
     think_by_default: bool = False
+    #: OpenRouter only: the task the client is for, to keep it with one provider.
+    task_id: str | None = None
 
 
 ProviderBuilder = Callable[[ProviderBuildContext], LLMClient]
@@ -123,6 +125,7 @@ def _openrouter(context: ProviderBuildContext) -> LLMClient:
         supports_tools=profile.capabilities.tool_calling,
         max_retries=1 if context.max_retries is None else context.max_retries,
         client=context.http_client,
+        task_id=context.task_id,
     )
 
 

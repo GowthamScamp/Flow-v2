@@ -99,7 +99,11 @@ from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
 from .llm.controls import ReasoningOptions
 from .llm.errors import ProviderError
-from .llm.factory import build_provider_client, client_options
+from .llm.factory import (
+    build_provider_client,
+    client_options,
+    context_limit_for,
+)
 from .llm.http_utils import ProviderProtocolError
 from .llm.locality import runs_on_this_device
 from .llm.ollama_client import OllamaClient
@@ -174,7 +178,11 @@ from .run_registry import (
     write_now_session_run,
 )
 from .sandbox.base import Sandbox
-from .sandbox.select import active_sandbox_name, workspace_sandbox
+from .sandbox.select import (
+    active_sandbox_name,
+    known_sandbox_name,
+    workspace_sandbox,
+)
 from .search.base import SearchError, SearchProvider
 from .search.observed import HealthObserver, observe_search_health
 from .search.select import (
@@ -908,6 +916,12 @@ MAX_REPORTED_FILES = 40
 TITLE_WAIT_S = 60.0
 
 #: The window and the stored task could not be brought into step.
+#: The message was typed for rules this connection was not opened with.
+RULES_CHANGED = (
+    "How the agent may act here was changed meanwhile, so this was not sent. "
+    "Send it again."
+)
+
 NOT_IN_STEP = (
     "The last answer could not be read back from this computer, so this was not "
     "sent. Open the task again, then send it."
@@ -2439,7 +2453,12 @@ class _Connection:
                         started["content_parts"] = parts_json(content)
                     await self.send("prompt_started", started)
                     await self._title_untitled_session(text)
-                if self._vectors is not None:
+                # Only once older messages were shortened. Until then all of them
+                # are in what the model reads, and adding three again was up to
+                # 6,000 characters it had to read afresh each time (2026-12-25).
+                if self._vectors is not None and self._loop.context_summary is None:
+                    self._loop.set_recollections([])
+                elif self._vectors is not None:
                     try:
                         # Its first use downloads the embedding model.
                         recalled = await until_cancelled(
@@ -3735,8 +3754,13 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
     # branch below replaces this with whichever provider actually answered.
     search_name = active_search_name() if mode == "research" else "unused"
     selected_sandbox = None
-    # Asks Docker, which can take seconds to answer: not on the event loop.
-    sandbox_name = await asyncio.to_thread(active_sandbox_name)
+    # Asking Docker can take seconds. Only Code runs commands, so only Code waits;
+    # the rest shows what was last known.
+    sandbox_name = (
+        await asyncio.to_thread(active_sandbox_name)
+        if mode == "coding"
+        else known_sandbox_name()
+    )
     research_persistence: ResearchPersistence | None = None
     research_notes: NotesStore | None = None
     try:
@@ -3774,7 +3798,8 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                     max_retries=(
                         app_settings.agent.retry_count if app_settings else None
                     ),
-                    **client_options(app_settings),
+                    task_id=session_id,
+                    **client_options(app_settings, selected_profile),
                 )
                 provider_name = (
                     f"{selected_profile.kind.value}:{selected_profile.model}"
@@ -3872,6 +3897,8 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
         effective_temperature = None
         if session_row is not None and session_row.provider_profile_id:
             assert selected_profile is not None
+            if app_settings is not None:
+                effective_context = context_limit_for(selected_profile, app_settings)
             effective_context = min(effective_context, selected_profile.context_window)
             effective_output = min(
                 effective_output
@@ -3943,13 +3970,19 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                     compaction_profile,
                     secrets=settings_service.secrets,
                     max_retries=1,
-                    **client_options(app_settings),
+                    **client_options(app_settings, compaction_profile),
                 )
         loop.configure_context(
             selected_profile.kind.value if selected_profile else "unknown",
             compaction_llm=compaction_client,
             restored_summary=session_row.context_summary if session_row else None,
-            compaction_context_window=compaction_profile.context_window
+            # What its client was built with, not the most the model could take.
+            compaction_context_window=min(
+                compaction_profile.context_window,
+                context_limit_for(compaction_profile, app_settings)
+                if app_settings
+                else compaction_profile.context_window,
+            )
             if compaction_profile
             else 32_768,
         )
@@ -4171,7 +4204,7 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                         max_retries=(
                             app_settings.agent.retry_count if app_settings else None
                         ),
-                        **client_options(app_settings),
+                        **client_options(app_settings, worker_profile),
                     )
                     worker_model = _call_model(
                         worker_profile, settings_service, app_settings, demo=demo
@@ -4532,6 +4565,14 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                             ).prompt_parts(
                                 text, list(message.attachments), session_id=session_id
                             )
+                        if await _rules_changed(store, session_row):
+                            # What the agent may do was fixed as this window connected.
+                            # The new rules hold from the next connection, which it
+                            # makes by itself; nothing runs under the old ones. Asked
+                            # as late as it can be: another window may change them now.
+                            await conn.refuse("session_sync_pending", RULES_CHANGED)
+                            await ws.close(code=1012)
+                            break
                         if message.branch_from is not None:
                             await conn.begin_branch(message.branch_from)
                     except (BranchError, AttachmentError) as exc:
@@ -4624,6 +4665,11 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
                         if conn.busy or active_session_task(session_id) is not None:
                             await conn.send_busy()
                             continue
+                        if await _rules_changed(store, session_row):
+                            # As for a prompt: a run goes on under the rules that hold.
+                            await conn.refuse("session_sync_pending", RULES_CHANGED)
+                            await ws.close(code=1012)
+                            break
                         run_id = conn.reserve_run_identity()
                         resume_target = message.run_id
                         task = asyncio.create_task(
@@ -4914,6 +4960,17 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
             conn.detach()
         else:
             await conn.close()
+
+
+async def _rules_changed(store: SessionStore, opened: SessionRow | None) -> bool:
+    """Whether the task's permissions differ from those it was opened with."""
+
+    if opened is None:
+        return False
+    stored = await store.get_session(opened.id)
+    return stored is not None and (
+        stored.permission_snapshot != opened.permission_snapshot
+    )
 
 
 async def _guarded_run(

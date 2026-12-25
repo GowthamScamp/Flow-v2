@@ -10,6 +10,7 @@ from ..settings.models import AppSettings, ProviderProfile
 from ..settings.secrets import SecretStore
 from .base import LLMClient
 from .errors import ProviderConfigurationError
+from .locality import set_up_on_this_device
 from .registry import ProviderBuildContext, provider_registry
 
 
@@ -24,6 +25,7 @@ def build_provider_client(
     context_limit: int | None = None,
     keep_alive: int | str | None = None,
     think_by_default: bool = False,
+    task_id: str | None = None,
 ) -> LLMClient:
     """Return the selected real adapter or raise a stable configuration error.
 
@@ -66,6 +68,7 @@ def build_provider_client(
             max_retries=max_retries,
             keep_alive=keep_alive,
             think_by_default=think_by_default,
+            task_id=task_id,
         )
     )
 
@@ -77,6 +80,20 @@ def keep_alive_for(settings: AppSettings) -> int | str:
     return -1 if keep in {"until_close", "until_unloaded"} else keep
 
 
+def context_limit_for(profile: ProviderProfile, settings: AppSettings) -> int:
+    """The most context a request to this model may hold.
+
+    One limit used to serve every model. Raised for a cloud model's sake, it
+    also made Ollama reserve that window in this computer's own memory: 6.4 GB
+    for a 2B model at 123k, on a computer with 0.4 GB left (2026-12-25).
+    """
+
+    limit = settings.agent.context_window
+    if set_up_on_this_device(profile):
+        return min(limit, settings.local_models.context_window)
+    return limit
+
+
 class ClientOptions(TypedDict, total=False):
     """The options every caller of a model must share (ADR-036)."""
 
@@ -85,9 +102,11 @@ class ClientOptions(TypedDict, total=False):
     think_by_default: bool
 
 
-def client_options(settings: AppSettings | None) -> ClientOptions:
+def client_options(
+    settings: AppSettings | None, profile: ProviderProfile
+) -> ClientOptions:
     """What the conversation, its compaction model, research workers, the
-    connection test and the preload all send.
+    connection test and the preload all send to ``profile``'s model.
 
     Ollama reloads a model for a request whose ``num_ctx`` differs from the
     loaded one, so a single caller sending its own -- the connection test used
@@ -98,7 +117,7 @@ def client_options(settings: AppSettings | None) -> ClientOptions:
     if settings is None:
         return {}
     return {
-        "context_limit": settings.agent.context_window,
+        "context_limit": context_limit_for(profile, settings),
         "keep_alive": keep_alive_for(settings),
         "think_by_default": settings.local_models.think_by_default,
     }
@@ -108,5 +127,6 @@ __all__ = [
     "ClientOptions",
     "build_provider_client",
     "client_options",
+    "context_limit_for",
     "keep_alive_for",
 ]

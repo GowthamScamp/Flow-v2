@@ -50,8 +50,8 @@ export function LimitSection({ draft, setDraft }: DraftProps) {
         onChange={(context_window) => patch({ context_window })}
       />
       <p className="settings-hint">
-        A ceiling for every model: one with a smaller window uses its own. For a local model, a
-        larger window needs more memory.
+        A ceiling for every model: one with a smaller window uses its own. Models on this computer
+        also keep to a limit of their own, under Local model (Ollama).
       </p>
       <NumberRow
         label="Maximum output tokens"

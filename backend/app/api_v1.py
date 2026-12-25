@@ -1895,17 +1895,20 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
         "permission_mode",
         "tool_permissions",
     }
-    if request.model_fields_set.intersection(runtime_fields) and session_run_active(
-        session_id
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "session_busy",
-                "message": f"Stop this {item_noun(current.mode)} first, then change "
-                "its model, folder or permissions.",
-            },
-        )
+    fixed_during_a_run = bool(request.model_fields_set.intersection(runtime_fields))
+
+    def refuse_during_a_run() -> None:
+        if fixed_during_a_run and session_run_active(session_id):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "session_busy",
+                    "message": f"Stop this {item_noun(current.mode)} first, then "
+                    "change its model, folder or permissions.",
+                },
+            )
+
+    refuse_during_a_run()
     try:
         service = get_settings_service()
         updates: dict[str, Any] = {}
@@ -2021,10 +2024,14 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
         updates["requires_rebind"] = bool(
             current.mode in {"coding", "research"} and not provider_id
         )
+        # One may have started while the new rules were read.
+        refuse_during_a_run()
         await store.update_session(session_id, **updates)
         row = await store.get_session(session_id)
         assert row is not None
         return _session_wire(row)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _http_error(exc) from exc
 

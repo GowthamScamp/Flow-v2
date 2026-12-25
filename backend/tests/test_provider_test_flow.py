@@ -108,12 +108,16 @@ async def test_the_probe_loads_the_model_the_way_a_conversation_does(
 
     monkeypatch.setattr("app.llm.provider_service.build_provider_client", build)
 
+    settings = service.get_settings()
+    settings.agent.context_window = 123_333
+    settings = service.save_settings(settings)
+
     result = await ProviderRuntimeService(service).test_provider(created.id)
 
     assert result.ok is True
     probe = built[-1]
-    settings = service.get_settings()
-    assert probe["context_limit"] == settings.agent.context_window
+    # A model on this computer keeps its own limit, below the general one.
+    assert probe["context_limit"] == settings.local_models.context_window == 32_768
     assert probe["keep_alive"] == -1
     assert probe["think_by_default"] is False
 

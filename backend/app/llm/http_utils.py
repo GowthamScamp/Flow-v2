@@ -65,6 +65,9 @@ def json_object(value: str) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+_CHOICES = frozenset({"anyOf", "oneOf", "allOf"})
+
+
 def to_openai_messages(
     messages: list[ChatMessage],
     *,
@@ -189,6 +192,26 @@ def _wire_message(message: ChatMessage, ollama: bool) -> dict[str, Any]:
         if ollama and message.name:
             item["tool_name"] = message.name
     return item
+
+
+def without_top_level_choices(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tools with no ``anyOf`` (or its like) at the top of their parameters.
+
+    Claude's API and OpenAI's answer 400 to the whole request over one, and
+    edit_file has one, so every message of a Code session would fail there. Flow
+    checks the arguments against the full schema when the call comes back.
+    """
+
+    kept: list[dict[str, Any]] = []
+    for tool in tools:
+        parameters = tool.get("parameters")
+        if isinstance(parameters, dict) and _CHOICES.intersection(parameters):
+            parameters = {
+                key: value for key, value in parameters.items() if key not in _CHOICES
+            }
+            tool = {**tool, "parameters": parameters}
+        kept.append(tool)
+    return kept
 
 
 def to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:

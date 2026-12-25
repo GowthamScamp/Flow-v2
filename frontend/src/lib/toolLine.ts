@@ -128,6 +128,9 @@ export function toolTarget(name: string, args: Record<string, unknown>): string 
   return count ? `${count} argument${count === 1 ? "" : "s"}` : "";
 }
 
+/** How edit_file (backend/app/tools/code/edit_file.py) says so in its result. */
+const USERS_VERSION = "The user changed this edit before approving it.";
+
 function lineCount(value: unknown): number {
   if (typeof value !== "string" || value === "") return 0;
   return value.replace(/\n$/, "").split("\n").length;
@@ -141,6 +144,20 @@ export function toolChange(card: ToolCard): string | null {
     return added ? `+${added}` : null;
   }
   if (card.name !== "edit_file") return null;
+  // The user kept part of it, or wrote something else: the arguments say what was
+  // asked for, and the step's result says what landed.
+  if (card.result?.includes(USERS_VERSION)) return null;
+  if (Array.isArray(card.args.edits)) {
+    let added = 0;
+    let removed = 0;
+    for (const edit of card.args.edits as readonly unknown[]) {
+      if (typeof edit !== "object" || edit === null) continue;
+      const { old_string, new_string } = edit as Record<string, unknown>;
+      added += lineCount(new_string);
+      removed += lineCount(old_string);
+    }
+    return `+${added} −${removed}`;
+  }
   const added = lineCount(card.args.new_string);
   const start = card.args.start_line;
   const end = card.args.end_line;

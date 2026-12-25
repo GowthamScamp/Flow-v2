@@ -26,6 +26,25 @@ describe("DiffReview", () => {
     expect(onChange).toHaveBeenLastCalledWith("a\nb\n");
   });
 
+  // One step can change several places of a file: each is decided for itself.
+  it.each([
+    [0, "one\n2\n3\n4\n5\n6\n7\n8\nNINE\n"],
+    [1, "ONE\n2\n3\n4\n5\n6\n7\n8\nnine\n"],
+  ])("applies the other change when change %i of two is rejected", (rejected, applied) => {
+    const onChange = vi.fn();
+    const original = "one\n2\n3\n4\n5\n6\n7\n8\nnine\n";
+    const proposed = "ONE\n2\n3\n4\n5\n6\n7\n8\nNINE\n";
+    render(<DiffReview original={original} proposed={proposed} onChange={onChange} />);
+    const rejects = document.querySelectorAll('.cm-chunkButtons [name="reject"]');
+    expect(rejects).toHaveLength(2);
+
+    act(() => void fireEvent.mouseDown(rejects[rejected]));
+
+    expect(onChange).toHaveBeenLastCalledWith(applied);
+    // What is on screen is what is sent.
+    expect(text(PROPOSED)).toBe(applied);
+  });
+
   it("keeps what was decided when the layout changes", () => {
     const onChange = vi.fn();
     render(<DiffReview original={"a\nb\n"} proposed={"a\nB\n"} onChange={onChange} />);

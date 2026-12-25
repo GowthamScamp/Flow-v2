@@ -1356,6 +1356,10 @@ class LocalModelSettings(StrictModel):
     use_integrated_gpu: bool = True
     #: Load the selected Ollama model into memory as Flow starts.
     load_on_start: bool = True
+    #: The most context a model on this computer is given, whatever
+    #: ``AgentLimits.context_window`` allows: Ollama reserves memory for all of
+    #: it as it loads the model, used or not.
+    context_window: int = Field(default=32_768, ge=1_024, le=10_000_000)
     #: How long a loaded model stays in memory. "until_close" keeps it while
     #: Flow runs and unloads it when Flow exits.
     keep_loaded: Literal["until_close", "until_unloaded", "30m", "5m"] = "until_close"

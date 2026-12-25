@@ -1,10 +1,11 @@
 import type { LocalModelSettings } from "../../api/types";
-import { SelectRow, ToggleRow, type DraftProps } from "./rows";
+import { NumberRow, SelectRow, ToggleRow, type DraftProps } from "./rows";
 
 const DEFAULTS: LocalModelSettings = {
   start_ollama: true,
   use_integrated_gpu: true,
   load_on_start: true,
+  context_window: 32_768,
   keep_loaded: "until_close",
   prepare_conversations: true,
   think_by_default: false,
@@ -43,6 +44,18 @@ export function LocalModelSection({ draft, setDraft }: DraftProps) {
         checked={local.load_on_start}
         onChange={(load_on_start) => patch({ load_on_start })}
       />
+      <NumberRow
+        label="Context window for models on this computer (tokens)"
+        value={local.context_window}
+        min={1024}
+        max={10_000_000}
+        onChange={(context_window) => patch({ context_window })}
+      />
+      <p className="settings-hint">
+        How much of a task the model can read at once. Ollama sets memory aside for all of it, used
+        or not, so a larger one takes more memory and can make every answer slower. 32,768 suits
+        most computers. Cloud models are not affected.
+      </p>
       <SelectRow
         label="Keep the model loaded"
         value={local.keep_loaded}

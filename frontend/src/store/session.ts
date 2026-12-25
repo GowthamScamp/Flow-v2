@@ -377,6 +377,16 @@ export interface SessionState {
   liveDocuments: DocumentCitation[];
 
   connect: (mode?: Mode, sessionId?: string | null) => void;
+  /**
+   * Save a change that the open task's connection was fixed with -- how the
+   * agent may act -- and connect again for it, with the chat left on screen.
+   *
+   * The old connection is closed before anything is saved, and a message sent
+   * meanwhile waits for the new one, so nothing can run under the old rules.
+   * Of several changes in a row the last one holds. Rejects with what `save`
+   * did; the task is then connected again as it was.
+   */
+  reopenWith: <T>(save: () => Promise<T>) => Promise<T>;
   dismissNotification: (index: number) => void;
   setTransportEnabled: (enabled: boolean) => void;
   /**
@@ -475,6 +485,9 @@ export interface SessionState {
 let socket: ChatSocket | null = null;
 let connectionGeneration = 0;
 let transportEnabled = false;
+/** A change of an open task's rules under way (reopenWith), for messages sent
+ * meanwhile: whether it was saved and the task is connected again. */
+let reopening: { sessionId: string; done: Promise<boolean> } | null = null;
 /**
  * Settles the connection attempt still waiting for `ready`, if any.
  *
@@ -494,6 +507,55 @@ const leftWorking = new Set<string>();
 let ruleAdded = false;
 let idSeq = 0;
 const nextId = () => `i${++idSeq}`;
+
+/**
+ * Prompts the server has not said anything about yet, kept here too: closing Flow
+ * in that moment lost the text, which was in no box and in no task. The next start
+ * looks for each and puts back what never arrived (findLost); none is ever sent
+ * again by itself.
+ */
+const UNHEARD_KEY = "flow:unheard-prompts";
+
+type UnheardPrompt = Pick<OutgoingPrompt, "text" | "attachments" | "queued" | "sentAt"> & {
+  sessionId: string;
+};
+
+function unheardPrompts(): UnheardPrompt[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(UNHEARD_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter(isUnheardPrompt) : [];
+  } catch {
+    return [];
+  }
+}
+
+function isUnheardPrompt(value: unknown): value is UnheardPrompt {
+  if (typeof value !== "object" || value === null) return false;
+  const { sessionId, text, attachments, sentAt } = value as Partial<UnheardPrompt>;
+  return (
+    typeof sessionId === "string" &&
+    typeof text === "string" &&
+    typeof sentAt === "number" &&
+    Array.isArray(attachments)
+  );
+}
+
+function keepUnheard(change: (kept: UnheardPrompt[]) => UnheardPrompt[]): void {
+  try {
+    const kept = change(unheardPrompts());
+    if (kept.length) localStorage.setItem(UNHEARD_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(UNHEARD_KEY);
+  } catch {
+    // Storage can be unavailable or full. The message is still in this window.
+  }
+}
+
+/** The server has it, or it is back in its box. */
+function forgetUnheard(sent: OutgoingPrompt): void {
+  keepUnheard((kept) =>
+    kept.filter((item) => item.sentAt !== sent.sentAt || item.text !== sent.text),
+  );
+}
 
 /** Where the last conversation id is kept so a reload can reattach to it. */
 const LAST_SESSION_KEY = "flow:last-session";
@@ -744,6 +806,8 @@ const LOST_PROMPT_WAIT_MS = 2_000;
 const LOST_PROMPT_LOOKS = 2;
 /** Looks that fail before it is put back unseen: rather there twice than gone. */
 const LOST_PROMPT_FAILURES = 10;
+/** How long connecting again for a change of rules may take unmentioned. */
+const REOPENING_SHOWN_MS = 1_500;
 /** How far apart two readings of the same clock may be, in seconds. */
 const CLOCK_SLACK_S = 0.05;
 
@@ -771,7 +835,7 @@ function parseArgs(raw: string | undefined): Record<string, unknown> {
   }
 }
 
-export const useSession = create<SessionState>((set, get) => {
+export const useSession = create<SessionState>((set, get, api) => {
   let textDeltaBuffer = "";
   let textDeltaFrame: number | null = null;
   let reasoningDeltaBuffer = "";
@@ -785,6 +849,7 @@ export const useSession = create<SessionState>((set, get) => {
   /** Lost prompts being looked for, by their bubble, and whether their task was
    * left: nothing on screen then says what became of them. */
   const lookedFor = new Map<string, boolean>();
+  let lookedForUnheard = false;
 
   function flushTextDeltas(): void {
     // Reasoning is flushed first so the two streams cannot be reordered: an
@@ -1057,7 +1122,31 @@ export const useSession = create<SessionState>((set, get) => {
       }
     } finally {
       lookedFor.delete(sent.itemId);
+      // Still waiting, the next connection looks again.
+      if (!waiting()) forgetUnheard(sent);
     }
+  }
+
+  /** What was sent as Flow closed, and may never have arrived. Once a start. */
+  function lookForUnheard(): void {
+    if (lookedForUnheard) return;
+    lookedForUnheard = true;
+    for (const { sessionId, ...sent } of unheardPrompts()) {
+      void findLost(sessionId, { ...sent, itemId: nextId(), replaced: [] }, true);
+    }
+  }
+
+  /** Kept from the moment a prompt goes out until the server says it began. */
+  function noteUnheard(state: SessionState, before: SessionState): void {
+    const { outgoing, sessionId } = state;
+    const last = before.outgoing;
+    if (outgoing?.itemId === last?.itemId) return;
+    // One that is still being looked for is forgotten when that ends.
+    if (last && !lookedFor.has(last.itemId)) forgetUnheard(last);
+    // Asked again, nothing was typed.
+    if (!outgoing || !sessionId || outgoing.regenerated) return;
+    const { text, attachments, queued, sentAt } = outgoing;
+    keepUnheard((kept) => [...kept, { sessionId, text, attachments, queued, sentAt }]);
   }
 
   /**
@@ -1240,12 +1329,18 @@ export const useSession = create<SessionState>((set, get) => {
     sessionId: string | null,
     initialPrompt?: string,
     initialAttachments: AttachmentInfo[] = [],
+    /** The same task again, and all of it is on screen (reopenWith). */
+    shown = false,
   ): Promise<boolean> {
     const generation = ++connectionGeneration;
     settleAbandonedOpen();
     socket?.close();
     socket = null;
-    set({ connected: false, reconnectAttempt: 0, connectionHalted: false });
+    set({
+      ...(shown ? {} : { connected: false }),
+      reconnectAttempt: 0,
+      connectionHalted: false,
+    });
     let resolvedSession = sessionId;
     let createdNow = false;
     let mode = requestedMode;
@@ -1303,9 +1398,13 @@ export const useSession = create<SessionState>((set, get) => {
       rememberSession(resolvedSession);
       // A conversation created a moment ago has no artifacts: asking would be
       // one more round trip between Enter and the first token.
-      const artifacts = createdNow ? [] : await backend.artifacts(resolvedSession).catch(() => []);
-      if (generation !== connectionGeneration) return false;
-      set({ sessionId: resolvedSession, artifacts });
+      if (!shown) {
+        const artifacts = createdNow
+          ? []
+          : await backend.artifacts(resolvedSession).catch(() => []);
+        if (generation !== connectionGeneration) return false;
+        set({ sessionId: resolvedSession, artifacts });
+      }
     } catch (error) {
       if (generation !== connectionGeneration) return false;
       set((state) => ({
@@ -1351,7 +1450,12 @@ export const useSession = create<SessionState>((set, get) => {
           if (generation !== connectionGeneration) return;
           let event = received;
           if (event.type === "ready") {
-            if (get().outgoing && get().timeline.length) {
+            if (shown && !wasReady && get().timeline.length) {
+              // Nothing ran since: redrawn from what is stored, the same chat
+              // would only jump.
+              event = { ...event, history: [] };
+              void adoptStoredPrompts();
+            } else if (get().outgoing && get().timeline.length) {
               // What was sent last is on screen and may not be stored: it stays
               // there until it is known what became of it.
               event = { ...event, history: [] };
@@ -1474,6 +1578,28 @@ export const useSession = create<SessionState>((set, get) => {
     return opened;
   }
 
+  api.subscribe(noteUnheard);
+
+  /** How many times `reopenWith` was asked: the newest one connects. */
+  let reopenings = 0;
+
+  /**
+   * Connect the task on screen again without blanking it. Shown as connected
+   * while that is quick, because messages wait for it (sendPrompt); after
+   * REOPENING_SHOWN_MS the window says that it is connecting.
+   */
+  async function reopenShown(sessionId: string): Promise<boolean> {
+    const opening = openSocket(get().mode, get().demo, sessionId, undefined, [], true);
+    const generation = connectionGeneration;
+    const slow = window.setTimeout(() => {
+      if (generation === connectionGeneration) set({ connected: false });
+    }, REOPENING_SHOWN_MS);
+    const opened = await opening;
+    window.clearTimeout(slow);
+    if (!opened && generation === connectionGeneration) set({ connected: false });
+    return opened;
+  }
+
   return {
     mode: "coding",
     transportEnabled: false,
@@ -1531,7 +1657,45 @@ export const useSession = create<SessionState>((set, get) => {
       else showSavedIfNotConnecting(requestedSessionId);
     },
 
+    reopenWith: async (save) => {
+      const { sessionId, busy } = get();
+      // Nothing is connected yet; or a run goes on, and the server says no.
+      if (!sessionId || busy) return save();
+      const turn = ++reopenings;
+      const earlier = reopening?.sessionId === sessionId ? reopening.done : null;
+      const isShown = () => get().sessionId === sessionId;
+      let settle: (connected: boolean) => void = () => undefined;
+      const mine = {
+        sessionId,
+        done: new Promise<boolean>((resolve) => {
+          settle = resolve;
+        }),
+      };
+      reopening = mine;
+      // First of all: from here on nothing can reach the agent under the old
+      // rules, nor use what was allowed for the rest of a turn.
+      retireConnection();
+      set({ approval: null, autoApproveWrites: false, autoApproveWeb: false });
+      let saved = false;
+      try {
+        // In the order they were chosen, whatever each save takes.
+        await earlier;
+        const result = await save();
+        saved = true;
+        return result;
+      } finally {
+        let connected = false;
+        // A newer change connects when it is saved; another task has its own.
+        if (turn === reopenings && isShown() && transportEnabled) {
+          connected = await reopenShown(sessionId).catch(() => false);
+        }
+        if (reopening === mine) reopening = null;
+        settle(saved && connected);
+      }
+    },
+
     setTransportEnabled: (enabled) => {
+      lookForUnheard();
       transportEnabled = enabled;
       if (!enabled) {
         retireConnection();
@@ -1623,6 +1787,19 @@ export const useSession = create<SessionState>((set, get) => {
     sendPrompt: async (text, options = {}) => {
       const trimmed = text.trim();
       if (!trimmed || get().busy || get().submitting) return false;
+      if (reopening && reopening.sessionId === get().sessionId) {
+        // How the agent may act is being changed. Under the old rules this must
+        // not run, so it waits for the connection that has the new ones; if
+        // they could not be saved, it stays in the box.
+        const { sessionId } = reopening;
+        const isShown = () => get().sessionId === sessionId;
+        set({ submitting: true });
+        let ready = false;
+        while (reopening?.sessionId === sessionId && isShown()) ready = await reopening.done;
+        if (!isShown()) return false;
+        set({ submitting: false });
+        if (!ready || get().busy) return false;
+      }
       const attachments = options.attachments ?? [];
       const branchFrom = options.branchFrom;
       if (get().connected) {

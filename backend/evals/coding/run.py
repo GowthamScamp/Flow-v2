@@ -49,8 +49,9 @@ SINGLE_SWITCHES: dict[str, dict[str, bool]] = {
     "no-verify": {"verification": False},
     "with-map": {"repo_map": True},
     "no-revisits": {"revisits": False},
-    # edit_file's edits[] (3.0, Pi's edit tool), before it becomes the default.
-    "edits": {"multi_edit": True},
+    # edit_file without its edits[], as it shipped until 2026-12-25. Runs saved
+    # before then call the opposite "edits", and their "harness" had no edits[].
+    "single-edit": {"multi_edit": False},
     "no-repeat-guard": {"repeat_guard": False},
     "no-recovery": {"recovery": False},
     "no-edit-matching": {"edit_matching": False},

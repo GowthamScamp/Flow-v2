@@ -405,6 +405,8 @@ export interface LocalModelSettings {
   use_integrated_gpu: boolean;
   /** Load the selected Ollama model as Flow starts. */
   load_on_start: boolean;
+  /** The most context a model on this computer is given. */
+  context_window: number;
   /** How long a loaded model stays in memory. */
   keep_loaded: "until_close" | "until_unloaded" | "30m" | "5m";
   /** Read an open conversation into the model's cache before the next message. */
