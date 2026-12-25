@@ -185,6 +185,35 @@ async def test_a_slow_snapshot_does_not_delay_saving_the_answer(tmp_path) -> Non
     assert run.cancelled()
 
 
+class _QuickGit(_SlowGit):
+    async def snapshot(self, workspace: str | Path, label: str) -> str:
+        del workspace
+        return label[0] * 40
+
+    async def changes(
+        self, workspace: str | Path, before: str, after: str
+    ) -> list[FileChange]:
+        del workspace, before, after
+        return [FileChange("a.py", 1, 0)]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_changed_files_can_be_rolled_back_at_once(tmp_path) -> None:
+    # The Changes tab offers it for the turns it knows, and learned of this one
+    # only when the session was next opened.
+    loop = _loop(_Model(_calls("touch"), _says("All done.")), _Touch())
+    connection, socket, store, session_id = await _connection(tmp_path, loop, "coding")
+    connection.configure_checkpoints(_QuickGit(tmp_path))
+    await asyncio.wait_for(_start(connection, "change it"), WAIT_S)
+
+    (told,) = socket.told("artifact_upserted")
+    (report,) = socket.told("turn_report")
+    (kept,) = await store.artifacts(session_id)
+    assert told["id"] == kept.id == f"turn-{report['run_id']}"
+    assert (told["kind"], told["metadata"]) == ("turn_checkpoint", kept.metadata)
+    assert told["metadata"]["after_commit"] == "a" * 40
+
+
 class _Stuck(_Touch):
     """A step that needs longer to stop than Flow waits when it closes."""
 

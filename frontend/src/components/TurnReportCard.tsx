@@ -30,8 +30,8 @@ export function TurnReportCard({ item }: { item: TurnReportItem }) {
   const [working, setWorking] = useState(false);
   const [status, setStatus] = useState("");
   const [undone, setUndone] = useState(false);
-  // The Changes tab rolls the same turn back, and undoes it, so its record comes
-  // first. A turn that has just ended is not in the list yet.
+  // The Changes tab rolls the same turn back, and undoes it, so its record, which
+  // comes with this report, goes before what was done here.
   const record = useSession((state) =>
     state.artifacts.find((artifact) => artifact.id === `turn-${item.runId}`),
   );

@@ -1581,7 +1581,7 @@ class _Connection:
             after = await self._checkpoints.snapshot(root, f"after run {run_id}")
             row = await self._store.artifact(f"turn-{run_id}")
             if row is not None:
-                await self._store.upsert_artifact(
+                row = await self._store.upsert_artifact(
                     row.id,
                     self._session_id,
                     run_id=row.run_id,
@@ -1595,6 +1595,19 @@ class _Connection:
                     },
                 )
             changes = await self._checkpoints.changes(root, commit, after)
+            if changes and row is not None:
+                # The Changes tab offers to roll the turn back only once it has
+                # this, which used to be when the session was next opened.
+                await self.send(
+                    "artifact_upserted",
+                    {
+                        "id": row.id,
+                        "kind": row.kind,
+                        "title": row.title,
+                        "content": "",
+                        "metadata": row.metadata,
+                    },
+                )
             if changes:
                 await self.send(
                     "turn_report",

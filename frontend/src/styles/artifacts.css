@@ -799,6 +799,7 @@
 
 .checkpoint-turn-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--flow-space-2);
   padding: var(--flow-space-2) var(--flow-space-3) 4px;
@@ -1681,7 +1682,7 @@
   }
 
   /* The code workspace stacks itself (CodeWorkspace switches its panel group
-     to vertical below this same width); a rule here cannot, because the panel
+     to vertical at a width of its own); a rule here cannot, because the panel
      group sets its direction inline. */
 
   .checkpoint-workspace {
@@ -1690,6 +1691,8 @@
 
   .checkpoint-list {
     width: 100%;
+    /* Large text makes the panel narrower than 11rem. */
+    min-width: 0;
     max-width: none;
     max-height: 35%;
     border-right: 0;

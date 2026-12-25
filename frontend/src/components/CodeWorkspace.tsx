@@ -174,12 +174,13 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   const [draft, setDraft] = useState("");
   const [reveal, setReveal] = useState<(RevealLine & { path: string }) | null>(null);
   const confirm = useConfirm();
-  // Side by side, the explorer got a quarter of a panel that is ~27rem wide by
-  // default, and every file name truncated to its first letter. The stylesheet
-  // already stacks this view below 34rem, but the panel group sets its
-  // direction inline, which no container query can override.
+  // A row has three buttons beside its name, so an explorer needs some 14rem
+  // for names to be read. Side by side only where that leaves the editor room:
+  // from 34rem, as the other views do, it cut every name to three letters on a
+  // 1920px screen. Decided here, because the panel group sets its direction
+  // inline, which no container query can override.
   const frameRef = useRef<HTMLDivElement>(null);
-  const stacked = useNarrowerThan(frameRef, 34);
+  const stacked = useNarrowerThan(frameRef, 46);
   const focusSearch = useFocusOnMount<HTMLInputElement>();
   /** The workspace on screen, for answers that arrive after it changed. */
   const workspaceRef = useRef(workspaceId);
@@ -454,9 +455,9 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         <Panel
           id="code-explorer"
           order={1}
-          defaultSize={stacked ? 40 : 24}
-          minSize={stacked ? 20 : 17}
-          maxSize={stacked ? 70 : 38}
+          defaultSize={stacked ? 40 : 32}
+          minSize={stacked ? 20 : 24}
+          maxSize={stacked ? 70 : 45}
         >
           <aside className="file-explorer">
             <header className="explorer-header">
@@ -716,7 +717,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         <Panel
           id="code-editor"
           order={2}
-          defaultSize={stacked ? 60 : 76}
+          defaultSize={stacked ? 60 : 68}
           minSize={stacked ? 30 : 45}
         >
           <section className="editor-area">

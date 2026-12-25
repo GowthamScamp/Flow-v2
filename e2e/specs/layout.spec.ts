@@ -7,7 +7,16 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
-import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+import {
+  api,
+  ensureSeeded,
+  openApp,
+  openPanelTab,
+  restoreSettings,
+  sendPrompt,
+  waitForRunToFinish,
+} from "../support/app";
+import { cutOff } from "../support/layout";
 
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
@@ -188,4 +197,71 @@ test("the answer column has the chat box's edges and sits centred, at every wind
   } finally {
     await app.context.close();
   }
+});
+
+test("file names in Code can be read at every window size", async ({ browser }) => {
+  const app = await openApp(browser, { width: 1280, height: 900 }, "light");
+  const page = app.page;
+  try {
+    await page.goto("/coding/new");
+    await sendPrompt(page, "What is in this project?");
+    await waitForRunToFinish(page);
+    await openPanelTab(page, "Files");
+    const names = page.locator(".file-tree .tree-row > button:first-child span");
+    await expect(names.filter({ hasText: "test_hello.py" })).toBeVisible();
+
+    for (const width of [1110, 1280, 1536, 1920, 2560, 3440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect
+        .poll(
+          () =>
+            names.evaluateAll((found) =>
+              found
+                .filter((name) => name.scrollWidth > name.clientWidth + 1)
+                .map((name) => `${name.textContent}: ${name.clientWidth} of ${name.scrollWidth}px`),
+            ),
+          { message: `${width}px` },
+        )
+        .toEqual([]);
+      if (process.env.LAYOUT_SHOTS)
+        await page.screenshot({ path: path.join(process.env.LAYOUT_SHOTS, `files-${width}.png`) });
+    }
+    expect(app.problems).toEqual([]);
+  } finally {
+    await app.context.close();
+  }
+});
+
+test("at twice the text size Code is still whole, and a turn can be rolled back at once", async ({
+  browser,
+  request,
+}) => {
+  const settings = await api<{ appearance: object }>(request, "GET", "/settings");
+  const sized = (font_scale: number) => ({
+    ...settings,
+    appearance: { ...settings.appearance, font_scale },
+  });
+  await api(request, "PUT", "/settings", sized(2));
+  const app = await openApp(browser, { width: 1280, height: 800 }, "light");
+  const page = app.page;
+  try {
+    await page.goto("/coding/new");
+    await sendPrompt(page, "Explore this project, then edit the greeting to include the name.");
+    const approval = page.getByRole("dialog");
+    await approval.getByRole("button", { name: "Approve", exact: true }).click();
+    await waitForRunToFinish(page);
+    for (const tab of ["Files", "Steps", "Changes"]) {
+      await openPanelTab(page, tab);
+      await expect.poll(() => cutOff(page), { message: tab }).toEqual([]);
+      if (process.env.LAYOUT_SHOTS)
+        await page.screenshot({ path: path.join(process.env.LAYOUT_SHOTS, `large-${tab}.png`) });
+    }
+    await expect(page.getByRole("button", { name: "Roll back turn" }).first()).toBeVisible();
+    expect(app.problems).toEqual([]);
+  } finally {
+    await app.context.close();
+    await restoreSettings(request, settings);
+  }
+  const after = await api<typeof settings>(request, "GET", "/settings");
+  expect(after.appearance).toEqual(settings.appearance);
 });

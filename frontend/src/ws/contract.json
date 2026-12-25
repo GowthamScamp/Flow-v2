@@ -1000,6 +1000,20 @@
   {
     "type": "artifact_upserted",
     "payload": {
+      "id": "turn-id-1",
+      "kind": "turn_checkpoint",
+      "title": "change",
+      "content": "",
+      "metadata": {
+        "commit": "cccccccccccccccccccccccccccccccccccccccc",
+        "workspace": "/flow/project",
+        "after_commit": "cccccccccccccccccccccccccccccccccccccccc"
+      }
+    }
+  },
+  {
+    "type": "artifact_upserted",
+    "payload": {
       "id": "id-1",
       "kind": "report",
       "title": "Who painted the Mona Lisa, and where is it?",
