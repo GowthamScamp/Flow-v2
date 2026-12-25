@@ -8,7 +8,7 @@ const LICENSE = fileURLToPath(new URL("../LICENSE.txt", import.meta.url));
 
 /**
  * `import text from "virtual:flow-license"` gives the repository's LICENSE.txt
- * as a string (Settings -> About, ADR-055).
+ * as a string (Settings -> About).
  *
  * The file sits one folder above this project. Allowing that folder in
  * `server.fs.allow` would let the dev server hand out everything in it --

@@ -4,6 +4,10 @@ Run `scripts/setup.ps1` on Windows or `scripts/setup.sh` on Linux to install the
 pinned development environments. Use Python 3.12+ and Node 22.13+ (22.x) or 24+. Work on a branch of your own
 and open a pull request; only the maintainer tags releases.
 
+Flow is open source under the [MIT License](LICENSE.txt). By sending a change you agree that it is your own work, or
+work you may pass on, and that it is shared under the same license. Report security problems privately, as
+[SECURITY.md](SECURITY.md) says, not in an issue.
+
 ## Quality checks
 
 Install the local hooks after setup:

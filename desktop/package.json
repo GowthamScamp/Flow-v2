@@ -2,7 +2,7 @@
   "name": "flow",
   "productName": "Flow",
   "version": "3.0.0-beta.1",
-  "license": "SEE LICENSE IN LICENSE.txt",
+  "license": "MIT",
   "author": "Gowtham",
   "description": "Flow local-first AI coding and research workspace.",
   "private": true,

@@ -16,7 +16,7 @@ Helpers with no UI of their own.
 | `researchCapability.ts`                   | How research search will behave, for the surfaces that show it       |
 | `permissionModes.ts`                      | The ways a coding agent may act                                      |
 | `sandboxTier.ts`                          | What a sandbox means for how far a command can reach                 |
-| `legal.ts`                                | The licence agreement and version, for Settings, About               |
+| `legal.ts`                                | The licence (MIT) and version, for Settings, About                   |
 | `time.ts`                                 | Dates and counts shown to people                                     |
 | `toolLine.ts`                             | How a tool call reads in one line                                    |
 | `canvas.ts`                               | Opens transcript text as an editable, versioned canvas               |

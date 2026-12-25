@@ -7,6 +7,7 @@ import { providerHint } from "../lib/providerHints";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { FlowLogo } from "./brand/FlowLogo";
 import { LicenseText } from "./LicenseText";
+import { stopKeyLabel } from "./settings/StopKeyRow";
 
 interface Props {
   bootstrap: Bootstrap;
@@ -39,6 +40,8 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   const [message, setMessageState] = useState<{ text: string; bad: boolean } | null>(null);
   const setMessage = (text: string, bad = false) => setMessageState(text ? { text, bad } : null);
   const pickFolder = window.flowDesktop?.selectWorkspace;
+  // The key is the desktop app's: in a browser only Stop is there.
+  const stopKey = window.flowDesktop ? stopKeyLabel(bootstrap.settings.desktop.stop_key) : null;
   const [working, setWorking] = useState(false);
   const workspacePathId = useId();
   const workspaceChoiceId = useId();
@@ -446,10 +449,17 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 {working ? "Opening…" : "Open workbench"}
               </button>
             </div>
+            <p className="onboarding-legal">
+              Flow can work with the files, apps and commands on this computer, only where you allow
+              it.{" "}
+              {stopKey
+                ? `${stopKey} stops everything it is doing, from any window; so does Stop, beside the message box.`
+                : "Stop, beside the message box, ends what it is doing."}
+            </p>
             <details className="onboarding-legal">
               <summary>
-                By opening Flow you accept its End User License Agreement. Read it here, or later in
-                Settings → About &amp; license.
+                Flow is open source under the MIT License. Read it here, or later in Settings →
+                About &amp; license.
               </summary>
               <LicenseText />
             </details>

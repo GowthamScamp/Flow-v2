@@ -22,7 +22,7 @@ held in its row and says why, so it cannot stop the other settings from saving.
 | `PrivacySection.tsx`                                                        | History and audit retention, and Memory                                 |
 | `DesktopSection.tsx`                                                        | Desktop behaviour, the data folder and diagnostics                      |
 | `AuditSection.tsx`                                                          | The audit log, one readable line per record                             |
-| `AboutSection.tsx`                                                          | Version, copyright, the licence agreement and third-party notices       |
+| `AboutSection.tsx`                                                          | Version, copyright, the licence (MIT) and third-party notices           |
 | `McpSection.tsx`, `McpAddServer.tsx`, `McpReview.tsx`, `ConnectorsList.tsx` | Apps & connectors: MCP servers, and the built-in Outlook and Teams      |
 | `SkillsList.tsx`                                                            | The installed skills, and why one could not be read                     |
 | `rows.tsx`                                                                  | The shared row controls: they hold back what cannot be saved            |

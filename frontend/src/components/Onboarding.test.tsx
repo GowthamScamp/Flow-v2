@@ -90,6 +90,7 @@ const bootstrap: Bootstrap = {
       start_ollama: true,
       use_integrated_gpu: true,
       load_on_start: true,
+      context_window: 32_768,
       keep_loaded: "until_close",
       prepare_conversations: true,
       think_by_default: false,
@@ -200,16 +201,48 @@ describe("Onboarding", () => {
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
-  it("says that opening Flow accepts its license, and shows the agreement on request (ADR-055)", async () => {
+  it("says it is open source, asks nobody to accept anything, and shows the license on request", async () => {
     render(<Onboarding bootstrap={bootstrap} onComplete={vi.fn()} />);
     await reachSafetyStep();
 
-    const summary = screen.getByText(/By opening Flow you accept its End User License Agreement/);
-    expect(screen.queryByRole("region", { name: "License agreement" })).not.toBeVisible();
+    const summary = screen.getByText(/Flow is open source under the MIT License/);
+    expect(screen.queryByText(/you accept|agreement/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: "License text" })).not.toBeVisible();
     fireEvent.click(summary);
-    expect(screen.getByRole("region", { name: "License agreement" })).toHaveTextContent(
-      "LIMITATION OF LIABILITY",
+    expect(screen.getByRole("region", { name: "License text" })).toHaveTextContent(
+      "Permission is hereby granted, free of charge",
     );
+  });
+
+  it("says that Flow can act on this computer, and how to stop it", async () => {
+    render(<Onboarding bootstrap={bootstrap} onComplete={vi.fn()} />);
+    await reachSafetyStep();
+
+    // In a browser there is no key that works from any window.
+    expect(screen.getByText(/only where you allow it/)).toHaveTextContent(
+      "Stop, beside the message box, ends what it is doing.",
+    );
+    expect(screen.queryByText(/Ctrl\+Alt/)).toBeNull();
+  });
+
+  it("names the stop key that is set, in the desktop app", async () => {
+    window.flowDesktop = {} as unknown as FlowDesktopBridge;
+    try {
+      const { settings } = bootstrap;
+      const desktop = { ...settings.desktop, stop_key: "Control+Alt+K" };
+      render(
+        <Onboarding
+          bootstrap={{ ...bootstrap, settings: { ...settings, desktop } }}
+          onComplete={vi.fn()}
+        />,
+      );
+      await reachSafetyStep();
+      expect(screen.getByText(/only where you allow it/)).toHaveTextContent(
+        "Ctrl+Alt+K stops everything it is doing, from any window",
+      );
+    } finally {
+      delete window.flowDesktop;
+    }
   });
 
   it("completes setup without requiring a provider health check", async () => {

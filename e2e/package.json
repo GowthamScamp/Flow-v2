@@ -1,6 +1,7 @@
 {
   "name": "flow-e2e",
   "version": "0.0.0",
+  "license": "MIT",
   "private": true,
   "description": "End-to-end tests and the screenshot audit for Flow, driven by Playwright against a scripted model.",
   "scripts": {

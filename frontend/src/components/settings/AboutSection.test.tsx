@@ -10,11 +10,11 @@ afterEach(() => {
   delete window.flowDesktop;
 });
 
-test("the bundled agreement is the repository's LICENSE.txt, word for word (ADR-055)", () => {
+test("the bundled license is the repository's LICENSE.txt, word for word", () => {
   const source = readFileSync(join(process.cwd(), "..", "LICENSE.txt"), "utf8");
   const normalise = (text: string) => text.replace(/\r\n/g, "\n");
   expect(normalise(LICENSE_TEXT)).toBe(normalise(source));
-  expect(LICENSE_TEXT).toContain("END USER LICENSE AGREEMENT");
+  expect(LICENSE_TEXT).toMatch(/^MIT License\n\nCopyright \(c\) 2026 Gowtham S\n/);
 });
 
 test("the version shown is the app's own", () => {
@@ -28,22 +28,24 @@ test("Settings lists About & license last", () => {
   expect(SETTINGS_SECTIONS.at(-1)).toMatchObject({ id: "about", label: "About & license" });
 });
 
-test("shows the version, the copyright and the whole agreement", () => {
+test("shows the version, the copyright, what the license allows and its whole text", () => {
   render(<AboutSection />);
   expect(screen.getByText(`Version ${APP_VERSION}`)).toBeVisible();
   expect(screen.getByText(COPYRIGHT)).toBeVisible();
-  const agreement = screen.getByRole("region", { name: "License agreement" });
-  expect(agreement).toHaveTextContent("GOVERNING LAW AND DISPUTES");
+  expect(screen.getByText(/open source under the MIT License: anyone may use/)).toBeVisible();
+  const license = screen.getByRole("region", { name: "License text" });
+  expect(license).toHaveTextContent("Permission is hereby granted, free of charge");
+  expect(license).toHaveTextContent("OR OTHER DEALINGS IN THE SOFTWARE.");
   // A long text the keyboard can scroll.
-  expect(agreement).toHaveAttribute("tabindex", "0");
+  expect(license).toHaveAttribute("tabindex", "0");
 });
 
-test("in the desktop app, the notices and the agreement open as files", async () => {
+test("in the desktop app, the notices and the license open as files", async () => {
   const openLegal = vi.fn().mockResolvedValue(true);
   window.flowDesktop = { openLegal } as unknown as FlowDesktopBridge;
   render(<AboutSection />);
   fireEvent.click(screen.getByRole("button", { name: "Open third-party notices" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open the agreement as a file" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open the license as a file" }));
   expect(openLegal).toHaveBeenNthCalledWith(1, "notices");
   expect(openLegal).toHaveBeenNthCalledWith(2, "license");
 });

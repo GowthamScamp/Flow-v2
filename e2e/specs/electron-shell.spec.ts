@@ -162,9 +162,7 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
     window.history.pushState(null, "", "/?settings=about");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  await expect(win.getByRole("region", { name: "License agreement" })).toContainText(
-    "END USER LICENSE AGREEMENT",
-  );
+  await expect(win.getByRole("region", { name: "License text" })).toContainText("MIT License");
   // Settings starts below the 36px strip (a centred window since ADR-074, with
   // a margin above it), so its close button never sits under the window's own
   // buttons.

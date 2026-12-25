@@ -128,7 +128,7 @@ if ([...entries.keys()].some((artifact, index) => artifact !== artifacts[index])
   throw new Error(`${manifestName} entries are not in deterministic artifact order`);
 }
 
-// The agreement ships beside the app, word for word (ADR-055). Line endings
+// The license ships beside the app, word for word: MIT asks for that. Line endings
 // may differ: Git checks the file out with LF, Windows tools may write CRLF.
 const unpacked = path.join(releaseDir, target === "win32" ? "win-unpacked" : "linux-unpacked");
 if (existsSync(unpacked)) {

@@ -79,7 +79,7 @@ export const SETTINGS_SECTIONS: readonly {
   {
     id: "about",
     label: "About & license",
-    description: "Version, license agreement and third-party notices",
+    description: "Version, license and third-party notices",
   },
 ];
 

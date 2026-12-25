@@ -3,7 +3,12 @@
 Flow is a local-first desktop workspace for coding, research, and general AI
 assistance. It combines a FastAPI agent runtime, React workbench, Electron
 desktop shell, transactional SQLite storage, and an optional memory with
-a document library, backed by embedded Qdrant.
+a document library, backed by embedded Qdrant. It is open source under the
+[MIT License](LICENSE.txt).
+
+> **Flow can act on your computer.** It can change files, run commands and use
+> apps, where you allow it. Read [Use Flow safely](docs/USE_FLOW_SAFELY.md)
+> first; **Ctrl+Alt+Shift+S** stops everything Flow is doing, from any window.
 
 > **A note on the name.** This project was previously called Orion, and
 > code-chat before that. Four identifiers deliberately still carry the
@@ -111,7 +116,8 @@ Every folder has a `README.md` saying what it holds and how to work on it.
 | [.github/workflows/](.github/workflows/README.md) | Continuous integration and release builds |
 
 At the root: [AUDIT.md](AUDIT.md) (the defect log), [CHANGELOG.md](CHANGELOG.md),
-[CONTRIBUTING.md](CONTRIBUTING.md), [UBUNTU.md](UBUNTU.md) (Linux builds),
+[CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) (how to report a
+security problem), [UBUNTU.md](UBUNTU.md) (Linux builds),
 [LICENSE.txt](LICENSE.txt) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ## Install and run locally
@@ -648,8 +654,7 @@ executable into `desktop/release/`. Along the way it:
   the build instead of a user's first research run;
 - downloads ripgrep 15.2.0, accepts it only if its SHA-256 matches the pinned
   value, and places it beside the backend (`desktop/scripts/bundle-ripgrep.mjs`);
-- shows the End User License Agreement (`LICENSE.txt`) in setup, which installs only once it
-  is accepted, and ships it beside the app with `THIRD_PARTY_NOTICES.txt`;
+- ships Flow's license (`LICENSE.txt`, MIT) beside the app; setup has no license to accept;
 - ships `THIRD_PARTY_NOTICES.txt`: the licences of every bundled package and of the
   runtime around them (Python, OpenSSL and the rest). After a dependency changes, rebuild
   the backend and run
@@ -926,14 +931,11 @@ credential store.
 
 ## License
 
-Flow is free to use, for personal, educational and commercial work, under its End User
-License Agreement in [LICENSE.txt](LICENSE.txt). It is proprietary software: copying it to
-others, changing it or reverse engineering it is not allowed, as the agreement says. Setup
-shows the agreement before installing, and the app shows it in Settings → About & license.
-
-Everything that comes from using Flow, good or bad, is the user's own: the author claims no
-credit for it and takes no responsibility for it, and users agree not to bring claims against
-the author over it, as far as the law allows (sections 8 – 10 and 13.4 of the agreement).
+Flow is open source under the [MIT License](LICENSE.txt), Copyright (c) 2026 Gowtham S.
+Anyone may use, copy, change, share and sell it, in open or closed projects, as long as the
+copyright line and the license text stay with it. It comes as it is, without any warranty.
+The app shows the text in Settings → About & license.
 
 Flow includes open-source components under their own licences, listed in
-[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and installed beside the app.
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and installed beside the app. Those
+licences stay as they are, so keep that file with any copy you pass on.

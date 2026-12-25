@@ -4,11 +4,11 @@ import { APP_VERSION, COPYRIGHT } from "../../lib/legal";
 import { FlowLogo } from "../brand/FlowLogo";
 import { LicenseText } from "../LicenseText";
 
-const FILE_NAME = { license: "agreement", notices: "third-party notices" } as const;
+const FILE_NAME = { license: "license", notices: "third-party notices" } as const;
 
 /**
- * Settings -> About & license (ADR-055): the version, the copyright, the End
- * User License Agreement in full, and where the third-party licences are.
+ * Settings -> About & license: the version, the copyright, the MIT License in
+ * full, and where the third-party licences are.
  * Nothing here is saved, so the settings footer stays hidden.
  */
 export function AboutSection() {
@@ -34,8 +34,8 @@ export function AboutSection() {
       </div>
 
       <p className="about-lede">
-        Flow is free to use, for personal, educational and commercial work, under the End User
-        License Agreement below. Using Flow means you accept it.
+        Flow is open source under the MIT License: anyone may use, change and share it. The full
+        text is below.
       </p>
 
       <LicenseText />
@@ -49,7 +49,7 @@ export function AboutSection() {
             </button>
             <button type="button" className="quiet-action" onClick={() => void open("license")}>
               <FileText aria-hidden size={14} />
-              Open the agreement as a file
+              Open the license as a file
             </button>
           </>
         ) : (

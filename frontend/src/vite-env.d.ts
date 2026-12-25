@@ -83,7 +83,7 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
-/** The repository's LICENSE.txt as text (licensePlugin.ts, ADR-055). */
+/** The repository's LICENSE.txt as text (licensePlugin.ts). */
 declare module "virtual:flow-license" {
   const text: string;
   export default text;
