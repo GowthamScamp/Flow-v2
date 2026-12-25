@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections import deque
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
@@ -23,6 +24,7 @@ from ...sandbox.protected import is_secret_path
 from ...sandbox.shell import host_shell
 from .shell_folders import place_in_workspace, program_of, where_each_runs
 from .shell_parse import ParsedCommand, SimpleCommand
+from .shell_reading import is_decided_elsewhere, spell_ranges
 from .workspace_files import SKIP_DIRS, _ignore_spec, expand_braces
 
 #: Folders and files looked at, nearest first, so a giant tree cannot stall a command.
@@ -31,12 +33,15 @@ _MAX_SECRET_BYTES = 1_000_000
 _WILD = re.compile(r"[*?\[{]")
 
 #: Programs that print the files they are given, or copy them to another name.
-_PRINTS = frozenset(
+PRINTS = frozenset(
     {
         "awk",
         "base64",
         "bat",
         "cat",
+        "certutil",
+        "column",
+        "comm",
         "copy",
         "copy-item",
         "cp",
@@ -45,25 +50,33 @@ _PRINTS = frozenset(
         "gc",
         "get-content",
         "head",
+        "hexdump",
         "jq",
         "less",
         "more",
+        "mv",
         "nl",
         "od",
+        "openssl",
         "paste",
+        "pr",
         "sed",
+        "split",
+        "rev",
         "sort",
         "strings",
+        "tee",
         "tac",
         "tail",
         "tar",
         "type",
+        "uniq",
         "xxd",
         "yq",
         "zip",
     }
 )
-_GREPS = frozenset({"grep", "egrep", "fgrep"})
+GREPS = frozenset({"grep", "egrep", "fgrep"})
 #: What git shows of a file named after a colon, or at the end of a range of lines.
 _GIT_SHOWS = frozenset(
     {"annotate", "archive", "blame", "cat-file", "diff", "log", "show"}
@@ -88,6 +101,36 @@ _RG_VALUES = _words(
     "--path-separator --field-match-separator --field-context-separator "
     "--dfa-size-limit --regex-size-limit --type-add --type-clear --pre --pre-glob"
 )
+#: Options of the programs that print, whose value is no path.
+_PRINT_VALUES = {
+    "awk": _words("-F -v -f --field-separator --assign --file"),
+    "cut": _words("-d -f -c -b --delimiter --fields --characters --bytes"),
+    "head": _words("-n -c --lines --bytes"),
+    "jq": _words("--arg --argjson --indent --tab -f --from-file"),
+    "od": _words("-A -j -N -t -w"),
+    "paste": _words("-d --delimiters"),
+    "sed": _words("-e -f --expression --file"),
+    "sort": _words("-k -t -S -T --key --field-separator --buffer-size"),
+    "tail": _words("-n -c -s --lines --bytes --sleep-interval --pid"),
+    "xxd": _words("-c -g -l -o -s"),
+}
+#: Their first word is what they do with a file, unless an option gave it.
+_SCRIPT_FIRST = {
+    "awk": {"-f", "--file"},
+    "jq": {"-f", "--from-file"},
+    "sed": {"-e", "-f", "--expression", "--file"},
+    "yq": {"--from-file"},
+}
+#: Formatters print the file they were given, unless told to do something else.
+_FORMATS_QUIETLY = _words("-c -l -w --check --list-different --write")
+#: These start the program named after them.
+_TOOL_RUNNERS = {
+    "bunx": 0,
+    "npx": 0,
+    "npm": 1,
+    "pnpm": 1,
+    "yarn": 0,
+}
 #: These print names or numbers, and no line of any file.
 _NAMES_ONLY = _words(
     "-l -c -q --files-with-matches --files-without-match --count --count-matches "
@@ -259,10 +302,71 @@ def _findstr(words: Sequence[str]) -> _Read | None:
     return _Read(rest, patterns=patterns)
 
 
+def files_named(program: str, words: Sequence[str]) -> list[str]:
+    """The words of a program that prints files which could be one of them: not its
+    options, their values, nor the script ``sed`` and ``awk`` take first."""
+
+    known = _PRINT_VALUES.get(program, frozenset())
+    options, rest = _options(words, known)
+    scripted = _SCRIPT_FIRST.get(program)
+    if scripted is not None and not scripted & {name for name, _ in options}:
+        rest = rest[1:]
+    return rest
+
+
+def changes_in_place(program: str, words: Sequence[str]) -> bool:
+    """``sed -i`` changes the files it is given and prints nothing of them."""
+
+    return program == "sed" and any(
+        word.startswith(("-i", "--in-place")) for word in words
+    )
+
+
+def _found_files(words: Sequence[str]) -> _Read | None:
+    """``find config -name '*.env' -exec cat {} +`` prints what it finds."""
+
+    runs = [at for at, word in enumerate(words) if word in {"-exec", "-execdir"}]
+    if not any(words[at + 1 : at + 2] and _prints(words[at + 1 :]) for at in runs):
+        return None
+    first = next((at for at, word in enumerate(words) if word[:1] in "-!("), len(words))
+    names = [
+        words[at + 1]
+        for at, word in enumerate(words[:-1])
+        if word in {"-name", "-iname"} and words[at - 1] not in {"!", "-not"}
+    ]
+    return _Read(list(words[:first]) or ["."], True, names)
+
+
+def _prints(words: Sequence[str]) -> bool:
+    name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
+    return name in PRINTS or name in GREPS or name in {"bash", "rg", "sh"}
+
+
+def _formatter(program: str, words: Sequence[str]) -> _Read | None:
+    """``npx prettier .env*`` prints the file, set out neatly."""
+
+    words = list(words)
+    if program in _TOOL_RUNNERS:
+        if words[:1] in (["exec"], ["dlx"], ["x"]):
+            words = words[1:]
+        while words and words[0].startswith("-"):
+            words.pop(0)
+        if not words:
+            return None
+        program, words = words[0].lower(), words[1:]
+    if program != "prettier" or _FORMATS_QUIETLY.intersection(words):
+        return None
+    return _Read([word for word in words if not word.startswith("-")], True)
+
+
 def _read(item: SimpleCommand, program: str, words: Sequence[str]) -> _Read | None:
     """What one command reads that it does not name outright."""
 
-    if program in _GREPS:
+    if program == "find":
+        return _found_files(words)
+    if program == "prettier" or program in _TOOL_RUNNERS:
+        return _formatter(program, words)
+    if program in GREPS:
         return _grep(words)
     if program == "rg":
         return _ripgrep(words, item.piped)
@@ -270,7 +374,12 @@ def _read(item: SimpleCommand, program: str, words: Sequence[str]) -> _Read | No
         return _findstr(words)
     if program in {"select-string", "sls"}:
         # Its switches take whole words; any of them may be the place it looks in.
-        return _Read([word for word in words if not word.startswith("-")])
+        places = [word for word in words if not word.startswith("-")]
+        if item.piped and not any(word.lower().startswith("-pa") for word in words):
+            # ``Get-ChildItem -Recurse | Select-String x`` looks in all it is given.
+            # Which of its words it looks for cannot be told, so any of them counts.
+            return _Read(["."], True, patterns=places)
+        return _Read(places)
     if program == "git" and words[:1] == ["grep"]:
         searched = _grep(["-r", *(word for word in words[1:] if word != "--no-index")])
         if searched is not None and "--no-index" not in words:
@@ -284,13 +393,15 @@ def _read(item: SimpleCommand, program: str, words: Sequence[str]) -> _Read | No
         if words[:1] in (["blame"], ["annotate"]):
             return _Read(places[1:])
         return None
-    if program not in _PRINTS:
+    if program not in PRINTS:
         return None
     # What is read in with "<" is printed as a file named is.
     places += [target for operator, target in item.redirects if operator == "<"]
     options, _ = _options(words, frozenset())
     deep = any(name == "-r" or name.startswith("--rec") for name, _ in options)
-    return _Read(places, program == "diff" and deep)
+    # An archive of a folder, written to the output, is everything in it.
+    whole = program == "tar" and ("-" in words or "-O" in words)
+    return _Read(places, whole or (program == "diff" and deep))
 
 
 def _secret_files(workspace: Path) -> list[str]:
@@ -465,18 +576,6 @@ def _reaches(read: _Read, secret: str, folder: str, workspace: Path) -> bool:
     return not (read.skips_ignored and _is_ignored(secret, workspace))
 
 
-def _over_files(parsed: ParsedCommand) -> dict[str, list[str]]:
-    """What each ``for`` loop goes through, by its variable, as a command names it."""
-
-    loops: dict[str, list[str]] = {}
-    for item in parsed.commands:
-        words = [word for word in item.words if word != "do"]
-        if words[:1] == ["for"] and words[2:3] == ["in"]:
-            for name in (f"${words[1]}", f"${{{words[1]}}}"):
-                loops.setdefault(name, []).extend(words[3:])
-    return loops
-
-
 def files_git_shows(item: SimpleCommand) -> list[str]:
     """What ``git show HEAD:secrets.json`` and ``git log -L 1,3:secrets.json`` name
     after a colon."""
@@ -487,6 +586,39 @@ def files_git_shows(item: SimpleCommand) -> list[str]:
     return [word.rpartition(":")[2] for word in words if ":" in word]
 
 
+#: A name in the short form Windows also knows a file by: ``ENV~1`` is .env, and
+#: ``CREDEN~1.JSO`` is credentials.json. A version (``left-pad@~1.2``) is not one.
+_SHORT_NAME = re.compile(
+    r"(?:^|[\\/:=])(?!(?:head|main|master|dev|develop)~\d+$)"
+    r"[^\\/:=~\s*?]{0,7}[^\\/:=~\s*?@^]~\d{1,6}(?:\.[^\\/:~\s.]{0,3})?(?=$|[\\/:])",
+    re.IGNORECASE,
+)
+
+
+def is_short_name(word: str) -> bool:
+    return _SHORT_NAME.search(word) is not None
+
+
+def spellings(word: str) -> list[str] | None:
+    """Every name a word may stand for, or None if there are too many to tell.
+
+    Bash drops a backslash it has no use for (``.en\\v``), and spells out what is in
+    braces (``.en{v..v}``). Windows opens ``.env::$DATA`` as .env. An option may take
+    the name after a sign: ``if=credentials.json``, ``@.netrc``.
+    """
+
+    ranged = spell_ranges(word)
+    if ranged is None:
+        return None
+    names: list[str] = []
+    for one in (*ranged, *(item.replace("\\", "") for item in ranged)):
+        for spelled in expand_braces(one):
+            names.append(spelled)
+            if not re.search(r"\s", spelled):
+                names += re.split(r"[:=,;@<>]", spelled)
+    return list(dict.fromkeys(name for name in names if name))
+
+
 def words_judged_as_paths(item: SimpleCommand) -> list[str]:
     """A command's arguments without what a search looks for: ``process.env`` in
     ``grep -rn process.env src`` is no file."""
@@ -495,7 +627,7 @@ def words_judged_as_paths(item: SimpleCommand) -> list[str]:
     skipped = 0
     if program == "git" and words[:1] == ["grep"]:
         skipped = 1
-    elif program not in _GREPS and program != "rg":
+    elif program not in GREPS and program != "rg":
         return item.words[1:]
     known = _RG_VALUES if program == "rg" else _GREP_VALUES
     options, rest = _options(words[skipped:], known)
@@ -511,17 +643,25 @@ def printed_secret(parsed: ParsedCommand, workspace: Path) -> str | None:
     """The first file that may hold secrets which a command would print, or None."""
 
     secrets: list[str] | None = None
-    loops = _over_files(parsed)
     for item, folders in where_each_runs(parsed, workspace):
         program, words = program_of(item)
         if not program:
             continue
-        words = [spelled for word in words for spelled in loops.get(word, [word])]
         read = _read(item, program, words)
-        if read is None or not (read.deep or any(map(_WILD.search, read.places))):
+        if read is None:
+            continue
+        if item.expands and any(map(is_decided_elsewhere, read.places)):
+            # Files that something else names could be any of those here.
+            read = replace(read, places=["."], deep=True, only=(), skips_hidden=False)
+        elif item.fed and not changes_in_place(program, words):
+            read = replace(read, places=["."], deep=True, only=(), skips_hidden=False)
+        read.places = [
+            name for place in read.places for name in spell_ranges(place) or ["*"]
+        ]
+        if not (read.deep or any(map(_WILD.search, read.places))):
             continue
         if secrets is None:
-            secrets = _secret_files(workspace)
+            secrets = secret_files(workspace)
         for secret in secrets:
             if any(
                 _reaches(read, secret, folder, workspace) for folder in folders
@@ -530,4 +670,44 @@ def printed_secret(parsed: ParsedCommand, workspace: Path) -> str | None:
     return None
 
 
-__all__ = ["files_git_shows", "printed_secret", "words_judged_as_paths"]
+#: How long a list of a workspace's secret files is good for. Making one means looking
+#: through the whole workspace, and one command may need it several times.
+_LIST_SECONDS = 15.0
+_MAX_LISTS = 20
+_lists: dict[str, tuple[float, list[str]]] = {}
+
+
+def secret_files(workspace: Path) -> list[str]:
+    """The files in a workspace that may hold secrets, those nearest the top first."""
+
+    key, now = str(workspace), time.monotonic()
+    listed = _lists.get(key)
+    if listed is None or now - listed[0] > _LIST_SECONDS:
+        if len(_lists) >= _MAX_LISTS:
+            _lists.clear()
+        listed = _lists[key] = (now, _secret_files(workspace))
+    return listed[1]
+
+
+def forget_secret_files(workspace: Path | str | None = None) -> None:
+    """Something may have made one: look through the workspace again next time."""
+
+    if workspace is None:
+        _lists.clear()
+    else:
+        _lists.pop(str(Path(workspace)), None)
+
+
+__all__ = [
+    "GREPS",
+    "PRINTS",
+    "changes_in_place",
+    "files_git_shows",
+    "files_named",
+    "forget_secret_files",
+    "is_short_name",
+    "printed_secret",
+    "secret_files",
+    "spellings",
+    "words_judged_as_paths",
+]

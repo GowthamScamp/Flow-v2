@@ -140,6 +140,7 @@ PRINTS_A_SECRET = [
     "findstr /s /i api_key *.env",
     "findstr /sin password *.*",
     "Select-String -Path .env* -Pattern x",
+    "Get-ChildItem -Recurse | Select-String API_KEY",
     # Bash reads .env for each of these too.
     r"cat .en\v",
 ]
@@ -247,6 +248,7 @@ def test_everyday_commands_still_run_without_a_question(
         "for f in src/*.py; do cat $f; done",
         "for f in *.json; do cat $f; done",
         "npm install && cd src && cat *",
+        "Get-ChildItem -Recurse | Select-String TODO",
     ],
 )
 def test_so_do_those_no_list_names(project: Path, command: str) -> None:

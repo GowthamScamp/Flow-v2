@@ -3,9 +3,11 @@
 This list is built in and is not a setting. Each entry exists because the app
 gets around a boundary that Flow enforces elsewhere:
 
-- terminals and code editors run commands outside the command policy;
-- File Explorer, the Run dialog and Start reach files outside the folders the
-  user granted;
+- terminals, script hosts and code editors run commands outside the command
+  policy;
+- File Explorer, other file managers, launchers, the Run dialog and Start reach
+  files outside the folders the user granted;
+- Windows Settings and the Store change the computer, and wallets hold money;
 - password managers, security tools and remote-control apps hold secrets or
   guard the machine;
 - the user's own browsers are signed in as the user, while Flow has a browser
@@ -83,8 +85,19 @@ APP_RULES: tuple[AppRule, ...] = (
          "pwsh", "powershell_ise", "wsl", "wslhost", "bash", "mintty",
          "alacritty", "wezterm-gui", "putty", "kitty", "conemu", "conemu64",
          "cmder", "hyper", "tabby", "warp", "termius", "mobaxterm*", "securecrt",
-         "xshell"),
-        ("Microsoft.WindowsTerminal",),
+         "xshell", "git-bash", "git-cmd", "ubuntu*", "debian", "kali", "opensuse*",
+         "wslg", "msrdcw", "nu", "xonsh", "fluentterminal*", "terminus", "rio",
+         "contour", "ghostty", "waveterm", "msys2*", "cygwin*", "mremoteng"),
+        ("Microsoft.WindowsTerminal", "CanonicalGroupLimited.Ubuntu",
+         "TheDebianProject.DebianGNULinux", "KaliLinux."),
+    ),
+    AppRule(
+        "refuse", "Script hosts",
+        "This program runs scripts, which can do anything outside Flow's command "
+        "rules, so Flow never controls it.",
+        # pythonw is what IDLE runs in.
+        ("wscript", "cscript", "mshta", "python", "pythonw", "python3*", "py", "pyw",
+         "idle", "node", "rundll32", "regsvr32", "autohotkey*", "autoit3*"),
     ),
     AppRule(
         "refuse", "Password managers",
@@ -133,6 +146,34 @@ APP_RULES: tuple[AppRule, ...] = (
         "ask", "Start and Search",
         "Start and Search can open any app or file, so Flow asks before each step.",
         ("searchhost", "searchapp", "startmenuexperiencehost"),
+    ),
+    AppRule(
+        "ask", "Launchers and file managers",
+        "This app can open any app or file, so Flow asks before each step.",
+        ("powertoys*", "microsoft.cmdpal*", "flow.launcher", "listary", "everything*",
+         "wox", "keypirinha*", "ueli", "raycast", "totalcmd*", "doublecmd",
+         "freecommander*", "xyplorer*", "dopus", "onecommander", "files",
+         "7zfm", "winrar", "peazip", "bandizip", "winscp", "filezilla",
+         "cyberduck"),
+        ("Microsoft.CommandPalette_", "49306atecsolution.FilesUWP_"),
+    ),
+    AppRule(
+        "ask", "Windows Settings and the Store",
+        "Windows Settings and the Store change this computer, so Flow asks before "
+        "each step.",
+        ("systemsettings", "winstore.app", "appinstaller", "wusa", "optionalfeatures",
+         "systempropertiesadvanced", "useraccountcontrolsettings"),
+        ("windows.immersivecontrolpanel_", "Microsoft.WindowsStore_",
+         "Microsoft.DesktopAppInstaller_"),
+    ),
+    AppRule(
+        "ask", "Wallets and money",
+        "This app holds money or accounts, so Flow asks before each step.",
+        ("exodus", "electrum*", "ledger live", "ledger wallet", "trezor suite",
+         "atomic wallet", "atomicwallet", "bitcoin-qt", "litecoin-qt",
+         "monero-wallet-gui", "wasabi*", "wassabee", "sparrow", "daedalus", "yoroi",
+         "guarda", "coinomi", "zelcore", "binance", "quicken", "qw", "quickbooks*",
+         "qbw*", "gnucash", "moneydance", "tallyprime", "tally"),
     ),
     AppRule(
         "ask", "Your browsers",

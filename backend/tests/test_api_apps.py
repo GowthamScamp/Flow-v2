@@ -784,9 +784,12 @@ def _signed_in_remote(monkeypatch, *, token: str = "tok-1") -> list[str]:
         await reader.read()
         writer.close()
 
+    # Held, or the loop may drop one half way and its connection with it.
+    answering: list[asyncio.Task[None]] = []
+
     def browser(url: str) -> bool:
         opened.append(url)
-        asyncio.get_running_loop().create_task(answer(url))
+        answering.append(asyncio.get_running_loop().create_task(answer(url)))
         return True
 
     monkeypatch.setattr(api_apps, "open_sign_in_page", browser)

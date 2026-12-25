@@ -39,7 +39,7 @@ _BEFORE_A_PROGRAM = frozenset(
         "{",
     }
 )
-_GOES = frozenset({"cd", "chdir", "push-location", "pushd", "set-location", "sl"})
+GOES = frozenset({"cd", "chdir", "push-location", "pushd", "set-location", "sl"})
 _GOES_BACK = frozenset({"pop-location", "popd"})
 
 
@@ -52,7 +52,9 @@ def program_of(item: SimpleCommand) -> tuple[str, list[str]]:
         words.pop(0)
     if not words:
         return "", []
-    name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
+    # PowerShell's ``{rm x}`` starts with the brace.
+    first = words[0].removeprefix("{") or words[0]
+    name = re.split(r"[\\/]", first)[-1].lower().removesuffix(".exe")
     return name, words[1:]
 
 
@@ -115,10 +117,10 @@ class _Folders:
         program, words = program_of(item)
         named = [word for word in words if not word.startswith("-")]
         if program in _GOES_BACK or (
-            program in _GOES and (item.expands or "-" in words)
+            program in GOES and (item.expands or "-" in words)
         ):
             there, sure = _all(here, self._been), True
-        elif program in _GOES and named:
+        elif program in GOES and named:
             there = _all(
                 place_in_workspace(named[-1], folder, self._workspace) or ""
                 for folder in here
@@ -164,4 +166,4 @@ def where_each_runs(
     return placed
 
 
-__all__ = ["place_in_workspace", "program_of", "where_each_runs"]
+__all__ = ["GOES", "place_in_workspace", "program_of", "where_each_runs"]

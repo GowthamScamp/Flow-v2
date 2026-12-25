@@ -24,16 +24,24 @@ In Work, even in apps, folders and tools you have shared, Flow asks you before i
 - submits a form, buys, pays or signs in;
 - deletes something;
 - installs something;
-- uses an app, a folder or a connected tool you have not shared.
+- uses an app, a folder or a connected tool you have not shared;
+- presses a button that says only Yes or OK, or one such as Replace, Don't save, Allow or Turn off;
+- presses Enter in a chat app, or in a box for a message;
+- does anything in Windows Settings, the Store, a file manager, a launcher or a wallet.
 
 Each card says what will happen and where. **Read it before you approve.** Once a task has read a web
-page, a window, mail or a connected app, Flow also asks before typing any text you did not write.
+page, a window, mail or a connected app, Flow also asks before typing any text you did not write, and before
+opening an address that would take something along to a site.
+
+If you take a while to answer, Flow looks at the window again first. When the button is no longer the one the
+card named, it does nothing and says so.
 
 ## What Flow never does
 
 - Type into a password field. On a sign-in page it offers **Take over**, and you type it yourself.
-- Use terminals, password managers, Windows Security, Task Manager, credential prompts, remote-control apps
-  or any window running as administrator.
+- Use terminals, programs that run scripts, password managers, Windows Security, Task Manager, credential
+  prompts, remote-control apps or any window running as administrator.
+- Press the Windows key, Alt+Tab or its own stop key.
 - Use the sign-ins in your own browsers.
 - Send a screenshot it took to a cloud model, unless you turned that on in Settings → Apps. This covers
   computer use, Flow's browser and connected apps, and models that Ollama runs in its own cloud. A picture
@@ -58,7 +66,10 @@ page, a window, mail or a connected app, Flow also asks before typing any text y
 - **Connected servers.** Add MCP servers only from people you trust. Flow shows a local server's command line
   before it runs, pins each tool, and pauses a tool that changes until you review it.
 - **Commands in Code.** On your own computer the approval mode decides what runs; only Docker isolates
-  commands. Use Ask or Edit on projects you do not know.
+  commands. Auto runs your project's own tests, and Full auto runs any program in the project: those are code,
+  with your rights, and the agent may have written them. In every mode Flow asks before a command reaches
+  outside the project, changes Windows, or shows a file of secrets, but it cannot see into a program. Use Ask
+  or Edit on projects you do not know.
 
 ## If something goes wrong
 

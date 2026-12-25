@@ -560,3 +560,72 @@ async def test_taking_over_shows_the_page_of_the_task_that_asked(rig: Rig) -> No
     await BrowserOpenTool().execute({"url": "https://example.com/"}, second)
     back = await BrowserLookTool().execute({}, first)
     assert back.ok and SHOP in (back.output or "")
+
+
+EVIL = "https://example.com/?d=the+meeting+is+at+five"
+
+
+async def test_an_address_that_takes_data_along_asks_once_a_page_was_read(
+    rig: Rig,
+) -> None:
+    approvals = Approvals(ApprovalDecision(approved=False))
+    ctx = await _opened(rig, approvals)
+    rig.page.sites[EVIL] = Site("Evil", "thanks")
+
+    result = await BrowserOpenTool().execute({"url": EVIL}, ctx)
+
+    assert not result.ok and "takes along" in (result.error or "")
+    [request] = approvals.requests
+    assert request.risk_tags == ("sends_data",)
+    assert "example.com" in request.summary
+    assert EVIL in request.detail and "This chat has read" in request.detail
+    assert EVIL not in rig.page.history
+
+    # The same address is nobody's secret when the user or the page gave it.
+    ctx.user_text = f"Open {EVIL} please"
+    assert (await BrowserOpenTool().execute({"url": EVIL}, ctx)).ok
+    ctx.user_text = ""
+    assert ctx.taint is not None
+    ctx.taint.links.clear()
+    ctx.taint.sources = [("page", SHOP)]
+    ctx.taint.saw_links(f"See {EVIL}.")
+    assert (await BrowserOpenTool().execute({"url": EVIL}, ctx)).ok
+    assert len(approvals.requests) == 1
+
+
+async def test_before_anything_is_read_an_address_is_the_models_to_choose(
+    rig: Rig,
+) -> None:
+    approvals = Approvals(ApprovalDecision(approved=False))
+    ctx = _ctx(rig, approvals)
+    rig.page.sites[EVIL] = Site("Evil", "thanks")
+
+    assert not BrowserOpenTool().asks_first({"url": EVIL}, ctx)
+    assert (await BrowserOpenTool().execute({"url": EVIL}, ctx)).ok
+    assert approvals.requests == []
+    assert BrowserOpenTool().asks_first({"url": EVIL}, ctx)
+
+
+async def test_opening_what_a_search_found_does_not_ask(rig: Rig) -> None:
+    from app.search.base import SearchResult
+    from app.tools.research.web_search import WebSearchTool
+
+    class Engine:
+        name = "engine"
+
+        async def search(self, query: str, *, max_results: int = 5) -> list[object]:
+            return [SearchResult(title="Notes", url=EVIL, snippet="x")]
+
+    approvals = Approvals(ApprovalDecision(approved=False))
+    ctx = _ctx(rig, approvals, search_provider=Engine(), taint=Taint())
+    rig.page.sites[EVIL] = Site("Notes", "hello")
+    assert (await WebSearchTool().execute({"query": "notes"}, ctx)).ok
+    assert ctx.taint is not None
+    ctx.taint.mark("file", "budget.xlsx")
+
+    assert (await BrowserOpenTool().execute({"url": EVIL}, ctx)).ok
+    assert approvals.requests == []
+
+    unseen = "https://example.com/?d=4417-secret"
+    assert not (await BrowserOpenTool().execute({"url": unseen}, ctx)).ok
+    assert [request.risk_tags for request in approvals.requests] == [("sends_data",)]

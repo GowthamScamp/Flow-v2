@@ -25,7 +25,7 @@ from typing import Literal
 
 from .blocklist import verdict_for
 from .grants import Grants
-from .risk import Action, Risk, classify
+from .risk import DEFAULT_STOP_KEY, Action, Risk, classify
 from .taint import Taint
 
 Verdict = Literal["allow", "ask", "deny"]
@@ -53,11 +53,12 @@ def decide(
     user_wrote_text: bool = False,
     mode: Verdict | None = None,
     flow_pids: frozenset[int] = frozenset(),
+    stop_key: str = DEFAULT_STOP_KEY,
 ) -> Decision:
     """See the module docstring. ``mode`` is the permission mode's decision
     for computer use: deny in Ask and Plan, ask otherwise."""
 
-    risk = classify(action, flow_pids)
+    risk = classify(action, flow_pids, stop_key)
     if risk.level == "never":
         return Decision("deny", risk, risk.reason, ("take_over",))
     if mode == "deny":

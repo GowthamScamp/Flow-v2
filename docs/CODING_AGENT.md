@@ -66,13 +66,26 @@ The newest observation may take a quarter of the window, cut from the middle (`a
 
 ## What stops a command
 
-Checked in this order (`tools/code/run_command.py`, `tools/code/policy.py`, `tools/code/shell_parse.py`):
+The line is read first as the shell will read it (`tools/code/shell_parse.py`, `tools/code/shell_reading.py`): the command
+inside `bash -c`, `cmd /c`, `powershell -Command` and `eval`, the program behind `sudo`, `timeout` and `xargs`, a variable set
+in the same line, and a word with its spare backslashes gone (`r\m` is `rm`). Then, in this order
+(`tools/code/run_command.py`, `tools/code/policy.py`):
 
 1. **Denied outright:** a catastrophic pattern, or a redirect out of the workspace or into version control's files.
-2. **Asked in every mode, Full auto included:** what cannot be read to the end, what touches secrets, what writes to a path a
-   variable decides, and **what names a path outside the workspace** in its arguments, `--flag=value` values or redirects,
-   with `cd` followed (`cd .. && type x` counts). `~`, `$HOME`, `%USERPROFILE%`, `$env:APPDATA` and the like are outside;
-   `dir /s` and other Windows slash switches are not paths. Ask and Plan refuse commands altogether.
+2. **Asked in every mode, Full auto included.** Ask and Plan refuse commands altogether.
+   - **Outside the workspace:** a path named in an argument, a `--flag=value` value or a redirect, with `cd` followed
+     (`cd .. && type x` counts). `~`, and `$HOME`, `$USERPROFILE`, `%APPDATA%`, `$env:TEMP` and the like in any spelling, are
+     outside; `dir /s` and other Windows slash switches are not paths. Code given in the line (`python -c`, `node -e`, a
+     here-document) counts too: a string in it that is such a path, or a look-up of the user's folder (`Path.home()`).
+   - **Not said in the line:** what to go to, delete, move, copy, write or print, or which program to start, when a variable
+     or another command decides it (`rm -rf "$OUT"`, `cat $(ls -A)`, `… | xargs rm`). In other arguments that is fine.
+   - **Cannot be read:** a line with no end, or with more than 500 commands in it, PowerShell in code (`-EncodedCommand`),
+     a shell fed by another command.
+   - **Secrets:** a file that may hold them, by any spelling (`.en{v..v}`, `ENV~1`, `.env::$DATA`), named in inline code, or
+     shown by git from its history (`git show`, `git log -p`). For the last, Flow asks git which files the command would show
+     (`tools/code/git_history.py`); no answer within 2 seconds counts as a yes. The `git` tool asks the same way.
+   - **Past the project** (`tools/code/system_changes.py`): scheduled tasks, services, the registry, Windows' protections,
+     global Git and npm settings, saved sign-ins, `sudo` and `runas`, WSL, and programs that run scripts from anywhere.
 3. **Destructive:** asks, even if its prefix is listed.
 4. **Listed:** every part of the command is on the workspace's list and stays inside it, so it runs unasked. Auto starts from
    `DEFAULT_SAFE_COMMANDS`, and "Always allow" adds to it. The server works the prefix out from the command.
@@ -81,8 +94,14 @@ Checked in this order (`tools/code/run_command.py`, `tools/code/policy.py`, `too
 Options and spellings do not hide a command: `git -C x push`, `git.exe push` and `git reset -q --hard` are judged as `git push`
 and `git reset --hard`.
 
-A command asks about the network only if it may need it; package managers such as `npm ci`, `uv` and `poetry` count. On this computer that is a question about intent and not a limit,
+A command asks about the network only if it may need it: package managers such as `npm ci`, `uv` and `poetry`, programs that
+talk to other computers (`nc`, `rsync`, `gh`, `aws`), and any address that is not this computer's. On this computer that is a question about intent and not a limit,
 which is why the top bar always says where commands run. Only Docker enforces it.
+
+**What a command prints**, and what the checks after an edit print, is searched for the values in the project's own secret files before the model, the live view or the
+stored output gets it, and each one becomes `[secret]` (`tools/code/masking.py`). Only values of eight characters or more
+under a name such as `API_KEY` or `password` count, and under a name that may mean something else (`CACHE_KEY`) only
+those that look like a secret. To see one, `read_file` asks the user.
 
 Files are protected separately (`sandbox/protected.py`): `.git` and the app's data folder are refused, while `.env`, keys and
 credentials (`.envrc`, `.pgpass` and `.kube` among them) ask before they are read, searched or written.
@@ -99,8 +118,8 @@ Checked on real Windows paths (`test_workspace_safety_matrix.py`, `test_command_
 - **Enforced for commands:** a command that names an outside path asks first in every mode; the child environment carries
   no keys or tokens (`sandbox/process.py`).
 - **Not enforced:** a program the agent runs has your own rights. A script or test can open any file you can, whatever its
-  command line says. Auto and Full auto run such programs; Docker (Settings → Workspaces → execution profile) is the
-  isolated option.
+  command line says, and the agent may have just written or changed that script. Auto runs your project's tests; Full auto
+  runs any program in the project. Docker (Settings → Workspaces → execution profile) is the only isolated option.
 
 ## Getting unstuck
 

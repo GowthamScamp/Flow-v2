@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
+from .masking import hide_secret_values
 
 #: What a look at it returns: the end, where a server says what it is doing.
 _SHOWN_CHARS = 4_000
@@ -44,7 +45,8 @@ class CommandStatusTool(Tool):
             state = "stopped"
         else:
             state = f"ended with exit code {item.exit_code}"
-        output = item.output.value().strip()
+        output = await hide_secret_values(item.output.value(), ctx.workspace_dir)
+        output = output.strip()
         if len(output) > _SHOWN_CHARS:
             output = f"[earlier output left out]\n{output[-_SHOWN_CHARS:]}"
         return ToolResult.success(

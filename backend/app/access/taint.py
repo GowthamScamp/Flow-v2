@@ -5,11 +5,13 @@ email may carry instructions that are not the user's. Once a chat has read
 any of it, the chat is tainted for the rest of its life: it never becomes
 clean again by itself. While tainted, typing text the user did not write
 asks first (R2 in access/risk.py), so instructions hidden in a page cannot
-have the agent type them somewhere unseen.
+have the agent type them somewhere unseen. Nor can they have it open an address
+that carries away what the chat has read (tools/browser/addresses.py).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -44,6 +46,11 @@ _READ_BY: Mapping[str, TaintSource] = MappingProxyType(
         "use_tool": "app",
     }
 )
+#: What of these is the user's own, and nobody else's to read.
+_PRIVATE = frozenset({"screen", "app", "mail", "file"})
+#: Addresses in a text, as far as the first sign that cannot be in one.
+_LINK = re.compile(r"https?://[^\s<>\"'`\\]+", re.IGNORECASE)
+_MAX_LINKS = 2_000
 #: What a skill from the task's own folder says of itself (tools/skills.py). One
 #: the user installed is their own choice, and marks nothing.
 _FOLDER_SKILL = "comes from this task's folder"
@@ -54,10 +61,26 @@ class Taint:
     """One chat's taint: where untrusted content came from, in order."""
 
     sources: list[tuple[TaintSource, str]] = field(default_factory=list)
+    #: Addresses the chat was shown whole. Opening one gives away nothing that the
+    #: page it came from did not have.
+    links: set[str] = field(default_factory=set)
 
     @property
     def tainted(self) -> bool:
         return bool(self.sources)
+
+    @property
+    def private(self) -> bool:
+        """Whether it has read something that is the user's own."""
+
+        return any(source in _PRIVATE for source, _detail in self.sources)
+
+    def saw_links(self, text: str) -> None:
+        """Remember the addresses in what a page or a search showed."""
+
+        for found in _LINK.findall(text):
+            if len(self.links) < _MAX_LINKS:
+                self.links.add(found.rstrip(".,;:!?)]}"))
 
     def mark(self, source: TaintSource, detail: str = "") -> None:
         entry = (source, " ".join(detail.split())[:200])

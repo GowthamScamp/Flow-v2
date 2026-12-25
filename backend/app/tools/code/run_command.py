@@ -8,13 +8,14 @@ by the sandbox and returned combined.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.base import ExecResult
 from ..background import MAX_RUNNING
 from ..base import Tool, ToolContext, ToolResult
-from .execution import execute_command
+from .execution import execute_command, judge_command
 from .gate import (
     gate_command,
     gate_listed_command,
@@ -27,10 +28,10 @@ from .policy import (
     command_capabilities,
     command_only_reads,
     command_requests_network,
-    evaluate_command,
     review_detail,
     suggest_allow_prefix,
 )
+from .secret_reads import forget_secret_files
 
 DEFAULT_TIMEOUT_S = 120
 
@@ -85,17 +86,19 @@ class RunCommandTool(Tool):
             return ToolResult.failure("no sandbox is configured for this run.")
 
         workspace = Path(ctx.workspace_dir) if ctx.workspace_dir else None
-        # Off the loop: a search is judged by the secret files that are there.
-        policy = await asyncio.to_thread(evaluate_command, command, workspace=workspace)
+        policy = await judge_command(command, workspace)
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(f"command refused by policy — {policy.reason}.")
+
+        async def on_list(prefixes: Sequence[str]) -> bool:
+            # Off the loop, like the rest of the judging: a line can be long.
+            return bool(prefixes) and await asyncio.to_thread(
+                command_allowlisted, command, prefixes, workspace=workspace
+            )
+
         # A destructive command still asks, whatever prefix it happens to match.
-        listed = (
-            policy.verdict == Verdict.ALLOW
-            and bool(ctx.allowed_commands)
-            and command_allowlisted(command, ctx.allowed_commands, workspace=workspace)
-        )
+        listed = policy.verdict == Verdict.ALLOW and await on_list(ctx.allowed_commands)
         if policy.always_ask:
             asked = await gate_unrecognized_command(
                 ctx,
@@ -111,9 +114,7 @@ class RunCommandTool(Tool):
             refused = gate_listed_command(ctx, "shell_commands")
             if refused is not None:
                 return refused
-        elif ctx.command_allowlist and not command_allowlisted(
-            command, ctx.command_allowlist, workspace=workspace
-        ):
+        elif ctx.command_allowlist and not await on_list(ctx.command_allowlist):
             # Full auto runs only what the user listed; anything else is asked
             # about, whatever the capability says.
             unlisted = await gate_unrecognized_command(
@@ -147,10 +148,12 @@ class RunCommandTool(Tool):
             if gate is not None:
                 return gate
             # "Always allow" just answered every question about this command.
-            allowed_now = bool(ctx.allowed_commands) and command_allowlisted(
-                command, ctx.allowed_commands, workspace=workspace
+            capabilities = (
+                ()
+                if await on_list(ctx.allowed_commands)
+                else await asyncio.to_thread(command_capabilities, command)
             )
-            for capability in () if allowed_now else command_capabilities(command):
+            for capability in capabilities:
                 capability_gate = await gate_command(
                     ctx,
                     needs_approval=False,
@@ -167,7 +170,7 @@ class RunCommandTool(Tool):
         # `--network none`. A trusted host cannot stop a program opening a socket, so
         # this is a question about intent, not a limit, and the sandbox tier says so.
         network = bool(args.get("network", False)) or (
-            not listed and command_requests_network(command)
+            not listed and await asyncio.to_thread(command_requests_network, command)
         )
         if network:
             network_gate = await gate_network(ctx, command=command)
@@ -185,10 +188,12 @@ async def _start_in_background(
     ctx: ToolContext, command: str, network: bool, workspace: Path | None
 ) -> ToolResult:
     assert ctx.sandbox is not None
-    if ctx.before_change is not None and not command_only_reads(
-        command, workspace=workspace
-    ):
+    only_reads = await asyncio.to_thread(
+        command_only_reads, command, workspace=workspace
+    )
+    if ctx.before_change is not None and not only_reads:
         await ctx.before_change(None)
+    forget_secret_files(workspace)
     started = ctx.background.start(ctx.sandbox, command, network=network)
     if started is None:
         return ToolResult.failure(

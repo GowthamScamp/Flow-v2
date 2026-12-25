@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
-from ...sandbox.protected import write_rule
+from ...sandbox.protected import is_secret_path, write_rule
 from ..base import Tool, ToolContext, ToolResult
 from .diff import (
     WriteConflictError,
@@ -19,6 +19,7 @@ from .diff import (
     unified_diff,
 )
 from .gate import gate_write
+from .secret_reads import forget_secret_files
 from .workspace_files import cannot_replace, not_utf8
 
 
@@ -117,6 +118,8 @@ class WriteFileTool(Tool):
             return ToolResult.failure(f"could not write file: {exc}")
 
         ctx.saw(path, new_hash)
+        if is_secret_path(path.as_posix()):
+            forget_secret_files(ctx.workspace_dir)
         verb = "Overwrote" if snapshot.exists else "Created"
         lines = content.count("\n") + (
             1 if content and not content.endswith("\n") else 0

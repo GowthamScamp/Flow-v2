@@ -42,7 +42,8 @@ model provider.
 - **Sticky taint.** Once a task has read a screen, a page, mail or an MCP result, it stays tainted for the
   rest of the task. Opening the task again, also after a restart, keeps it: the stored results of the web,
   browser, screen, Office, library, connected-app and folder-skill tools mark it, in every version of the
-  task. In a tainted task, typing text the user did not write asks first (ADR-065).
+  task. In a tainted task, typing text the user did not write asks first (ADR-065); a line break never counts
+  as the user's own words, because typed it is Enter.
 - **Consequential actions always ask in Work.** Sending, submitting, deleting, paying, installing and
   signing in through an app, Flow's browser or an MCP tool ask the user, with what will happen, whatever
   the permission preset, Full included. `computer_use`,
@@ -56,17 +57,25 @@ model provider.
 
 - **Off by default, Windows only.** It runs only when turned on in Settings → Apps, and only in apps the
   user shares (Look, or Look and act; for this task or always).
-- **Never list.** Flow itself, terminals and shells, password managers, Windows Security, the registry
-  editor, management consoles, Task Manager, credential and UAC prompts, remote-control apps and elevated
-  windows are refused. Explorer, Run dialogs, the user's own browsers and IDEs always ask.
+- **Never list.** Flow itself, terminals and shells, script hosts, password managers, Windows Security, the
+  registry editor, management consoles, Task Manager, credential and UAC prompts, remote-control apps and
+  elevated windows are refused. Explorer, Run dialogs, other file managers and launchers, Windows Settings,
+  the Store, wallets, the user's own browsers and IDEs always ask.
 - **Password fields are never typed into.** Text reaches a field only when the action names it; a key that
   enters text is refused, and a key with no named element is refused when the window has a password field
   and its focus is unknown (`203595c`, found by the Work eval).
 - **Keys count as clicks.** Enter or Space on Delete, Send and the like asks as a click does. Where Flow does
   not know the focus (after Tab) and the window's last look had such a control, it asks too. Alt+S and Delete
-  ask in a mail app.
+  ask in a mail app. Yes and OK count as such controls, because only the window says to what. The words are
+  known in English and nine other languages (`access/risk.py`); a button in another one is not recognised.
+- **Enter that sends.** In a chat app, and in any app or page in a box named for a message, a reply or a
+  comment, Enter and a typed line break ask.
+- **Keys Flow never presses:** any with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Ctrl+Alt+Del, and the
+  user's stop key.
 - **Every step is re-checked.** Each action re-identifies the window's app, asks the policy, and refuses a
-  stale look.
+  stale look. An answer may take minutes, so after one Flow finds the window again, looks at it, and goes on
+  only if it is the same app and document and the control is the same one with the same elements around it: every
+  row of a list has its Delete. For a key, nothing new that it could press may have come up.
 - **Runaway limits.** 150 actions per task, 2 a second, a stop when the window stops changing, one task on
   the screen at a time.
 - **A way out.** The global stop key (Ctrl+Alt+Shift+S by default; the one chosen in Settings is the one held,
@@ -90,6 +99,11 @@ model provider.
 - Signing in, buying, sending and submitting ask; password fields are refused and offered to the user
   (Take over). Enter or Space on a button, link, menu item or checkbox is judged as a click on it, and a key
   into an embedded frame asks, because Flow cannot see what has the focus there.
+- In a tainted task, opening an address that takes something along asks first (`tools/browser/addresses.py`):
+  an email address, a sentence, a long code or a lot of text, and once the task has read a file, an app or the
+  screen, any value that says more than which page it is and any part of the address over 20 characters. An
+  address the user wrote or the task was shown does not ask, nor does a search in a known search engine. Not
+  covered: a few characters in the path of an address, which look like any other link.
 - Downloads go only to a folder the user granted, and never over a file that is there: they arrive in Flow's
   own folder and move to a free name ("Budget (1).xlsx") when they are complete.
 
@@ -114,13 +128,23 @@ model provider.
 - Code's approval mode decides what runs: Ask only reads; Edit asks before each write and command; Auto
   runs tests, linters and read-only commands and asks about anything destructive, unknown or networked.
   Full auto, a workspace setting behind its own confirmation, runs everything but the built-in block list
-  (an allowlist can narrow it); reading secrets and network access still ask.
+  (an allowlist can narrow it). In every mode Flow asks before a command names a path outside the project,
+  changes Windows or settings outside the project, signs in or reads saved sign-ins, reads secrets, or reaches
+  the network ([CODING_AGENT.md](../CODING_AGENT.md#what-stops-a-command)).
   Only Docker isolates commands; on the user's own computer the rules decide what runs, not a sandbox.
+- **Commands are judged as the shell reads them,** so that what one does cannot be hidden in its spelling:
+  the inside of `bash -c`, `cmd /c`, `powershell -Command` and `eval`, `r\m`, a variable set in the same line,
+  and the user's folders under any variable name. What Flow cannot follow asks. Until 2026-12-25 Full auto ran
+  `rm -rf "$USERPROFILE/Documents"`, encoded PowerShell and `schtasks /create` without a question.
 - A command that would print a file of secrets without naming it (`cat .env*`, `grep -rn API_KEY .`,
   `rg --hidden --no-ignore token`) asks in every mode, Full auto too. A search asks only where it could find
   something: Flow looks for the search's own words in the secret files on this computer, and shows or sends
-  nothing of them. Not covered: a list of files piped on (`find … | xargs cat`,
-  `Get-ChildItem -Recurse | Select-String`), which Auto asks about as an unlisted command and Full auto runs.
+  nothing of them. Files that another command names (`find … | xargs cat`, `cat $(ls -A)`) ask too.
+- `git show`, `git log -p` and the like ask when what they show includes a file that may hold secrets, as git
+  itself says, also for one deleted long ago or in a commit no branch has.
+- The values in the project's own secret files are taken out of what commands, tests and git print. This does
+  not cover a value printed in another form (reversed, or in base64), one from an earlier version of a file, or
+  one in a file whose name does not say it holds secrets.
 - A redirect (or `tee`) into a lockfile, `.vscode/`, `.husky/`, `CLAUDE.md` and the like asks as writing the
   file does.
 - A rollback never deletes or overwrites a file its snapshot did not hold (ignored, over 50 MB, or locked at the
@@ -161,6 +185,9 @@ model provider.
 - **Prompt injection is reduced, not solved.** The layer stops consequential actions and limits typing in a
   tainted task, but a model can still be misled into a wrong answer, or into an allowed action the user
   then approves. Approval cards say what will happen; users should read them.
+- **A program is not seen into.** The rules judge a command line. A script, a test or a build has the user's
+  rights whatever its line says, and in Auto and Full auto the agent can write one and run it. Docker is the
+  only isolation.
 - **The eval is on a simulated desktop.** Real UI trees and apps may behave differently. The live test of
   the real driver (`backend/live_tests/test_live_cua.py`, its own Notepad only) is not written yet.
 - **Two of the three planted instructions have not reached the model.** With the Office tools offered,

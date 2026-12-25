@@ -109,6 +109,8 @@ class WebSearchTool(Tool):
         if ctx.taint is not None:
             # Work: titles and snippets are the pages' own words.
             ctx.taint.mark("page", f"search results for {query}")
+            # Opening one of them gives away nothing (tools/browser/addresses.py).
+            ctx.taint.saw_links("\n".join(result.url for result in results))
         return ToolResult.success("\n".join(lines) + outside)
 
 

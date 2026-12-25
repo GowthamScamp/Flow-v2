@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..sandbox.base import Sandbox
+from ..tools.code.masking import hide_secret_values
 from ..tools.code.project_python import project_python
 from .cancel import CancelToken, until_cancelled
 
@@ -274,9 +275,12 @@ async def run_checks(
     *,
     cancel: CancelToken | None = None,
     timeout_s: int = CHECK_TIMEOUT_S,
+    workspace: str | None = None,
 ) -> list[CheckResult]:
     """Run the checks in order. Stop ends the one running, and none are returned:
-    part of a set says nothing about the work."""
+    part of a set says nothing about the work.
+
+    ``workspace``: whose secret files' values are taken out of what they print."""
 
     results: list[CheckResult] = []
     for check in checks:
@@ -287,6 +291,8 @@ async def run_checks(
         if outcome is None:
             return []
         output = "\n".join(part for part in (outcome.stdout, outcome.stderr) if part)
+        # Before it is cut: half a value would not be known for one.
+        output = await hide_secret_values(output, workspace)
         results.append(
             CheckResult(
                 check=check,

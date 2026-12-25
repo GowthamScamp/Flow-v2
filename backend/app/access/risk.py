@@ -22,6 +22,7 @@ careful, and nothing here makes an action less risky than its kind.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -55,13 +56,60 @@ FOREGROUND = "foreground"
 TYPES_TEXT = "types_text"
 
 #: Words on a button or menu item that mean the click does something that
-#: cannot simply be undone, or that leaves the machine.
+#: cannot simply be undone, or that leaves the machine. In English, and the same few
+#: in the languages Windows and websites are most used in here.
 _CONSEQUENTIAL_WORDS = re.compile(
-    r"\b(send|submit|delete|remove|erase|discard|pay|buy|purchase|order|checkout|"
-    r"check out|transfer|install|uninstall|sign in|log in|login|sign up|publish|"
-    r"post|share|confirm|accept|approve|format|empty recycle bin|reply all|"
-    r"forward)\b",
+    r"\b(?:"
+    r"send|submit|delete|remove|erase|discard|wipe|pay|buy|purchase|order|donate"
+    r"|check[ -]?out|transfer|withdraw|deposit|install|uninstall|format|deploy"
+    r"|sign[ -]?(?:in|up|out)|log[ -]?(?:in|on|out)|register|publish|post|repost"
+    r"|share|confirm|accept|agree|approve|allow|authori[sz]e|grant|trust|enable"
+    r"|(?:un)?subscribe|reply all|forward|merge|call|run|(?:open|run|install) anyway"
+    r"|replace|overwrite|do(?:n'?t| not) save|reset|turn (?:off|on)|disable"
+    r"|deactivate|block|unblock|shut ?down|restart|book now|reserve"
+    r"|empty (?:the )?(?:recycle bin|trash|bin|folder|deleted items|junk|spam)"
+    r"|clear (?:all|data|history)|leave (?:meeting|call|group|chat|server|team)"
+    # German
+    r"|(?:ab|ver)?senden|abschicken|löschen|entfernen|verwerfen|kaufen|(?:be)?zahlen"
+    r"|bestellen|überweisen|(?:de)?installieren|anmelden|einloggen|registrieren"
+    r"|veröffentlichen|teilen|bestätigen|akzeptieren|annehmen|zustimmen|genehmigen"
+    r"|erlauben|zulassen|abonnieren|ersetzen|überschreiben|nicht speichern"
+    r"|zurücksetzen|deaktivieren|ausschalten|weiterleiten|allen antworten"
+    # French
+    r"|envoyer|supprimer|effacer|acheter|payer|commander|transférer|(?:dés)?installer"
+    r"|(?:se )?connecter|s'inscrire|publier|partager|confirmer|accepter|approuver"
+    r"|autoriser|s'abonner|remplacer|ne pas enregistrer|réinitialiser|désactiver"
+    r"|valider|soumettre|répondre à tous|vider"
+    # Spanish and Portuguese
+    r"|enviar|eliminar|borrar|excluir|apagar|quitar|remover|descartar|comprar|pagar"
+    r"|(?:hacer|realizar) (?:el )?pedido|finalizar (?:compra|pedido)|transferir"
+    r"|(?:des)?instalar|iniciar sesión|iniciar sessão|fazer login|entrar|registrarse"
+    r"|publicar|compartir|compartilhar|partilhar|confirmar|aceptar|aceitar|aprobar"
+    r"|aprovar|autorizar|permitir|suscribirse|assinar|reemplazar|substituir"
+    r"|no guardar|não (?:guardar|salvar)|restablecer|redefinir|desactivar|desativar"
+    r"|reenviar|encaminhar|responder a todos|vaciar|esvaziar"
+    # Italian
+    r"|invia|elimina|cancella|rimuovi|scarta|acquista|compra|paga|ordina|trasferisci"
+    r"|(?:dis)?installa|accedi|registrati|pubblica|condividi|conferma|accetta|approva"
+    r"|autorizza|consenti|iscriviti|abbonati|sostituisci|non salvare|reimposta"
+    r"|ripristina|disattiva|inoltra|rispondi a tutti|svuota"
+    # Dutch and Polish
+    r"|verzenden|versturen|verwijderen|kopen|betalen|bestellen|installeren|inloggen"
+    r"|aanmelden|publiceren|delen|bevestigen|accepteren|toestaan|vervangen"
+    r"|niet opslaan|doorsturen|wyślij|usuń|kup|zapłać|zamów|zainstaluj|zaloguj"
+    r"|opublikuj|udostępnij|potwierdź|akceptuj|zezwól|zastąp|nie zapisuj"
+    r")\b"
+    # Hindi and Tamil, whose signs are no word boundary to a pattern.
+    r"|भेजें|हटाए|मिटाए|खरीदें|भुगतान|साइन इन|लॉग इन|साझा कर|शेयर कर|पुष्टि|स्वीकार"
+    r"|अनुमति|इंस्टॉल|सबमिट|पोस्ट कर|सदस्यता|अनुप्रेषित"
+    r"|அனுப்பு|நீக்கு|வாங்கு|செலுத்து|உள்நுழை|பகிர்|உறுதி|ஏற்கிறேன்|ஏற்றுக்கொள்|அனுமதி"
+    r"|நிறுவு|மாற்றியமை|சமர்ப்பி|இடுகையிடு|குழுசேர்",
     re.IGNORECASE,
+)
+#: A plain yes says nothing of what it agrees to: the question is in the window, which
+#: may ask whether to delete something. Only at the start: "Is this OK?" is no answer.
+_YES = re.compile(
+    r"(?:yes|ok|okay|ja|oui|sí|sì|sim|tak)(?:\b|$)|हाँ|हां|ठीक है|ஆம்|சரி", re.IGNORECASE
 )
 
 #: Apps where Enter sends what was typed.
@@ -78,33 +126,103 @@ _MESSAGING_APPS = (
     "thunderbird",
     "skype",
     "zoom",
+    "beeper",
+    "chatgpt",
+    "ciscocollabhost",
+    "claude",
+    "copilot",
+    "dingtalk",
+    "discordcanary",
+    "discordptb",
+    "element*",
+    "feishu",
+    "ferdium",
+    "franz",
+    "google chat",
+    "guilded",
+    "instagram",
+    "kakaotalk",
+    "keybase",
+    "lark",
+    "line",
+    "mattermost*",
+    "messenger",
+    "phoneexperiencehost",
+    "qq",
+    "rambox",
+    "rocket.chat",
+    "session",
+    "signal-desktop",
+    "teamspeak*",
+    "threema",
+    "trillian",
+    "viber",
+    "webex*",
+    "wechat*",
+    "weixin",
+    "wire",
+    "zalo",
+    "zulip",
 )
 _MESSAGING_AUMIDS = (
     "MSTeams_",
     "Microsoft.OutlookForWindows_",
     "5319275A.WhatsAppDesktop_",
+    "Facebook.",
+    "Microsoft.SkypeApp_",
+    "Microsoft.YourPhone_",
+)
+#: What a box is called in which Enter sends, in any other app or on a page.
+_WRITES_TO_SOMEONE = re.compile(
+    r"\b(?:message|repl(?:y|ies)|chat|comment|send a|write (?:a|to)|tweet|dm"
+    r"|nachricht|antwort(?:en)?|kommentar|répondre|commentaire|mensaje"
+    r"|responder|comentario|mensagem|comentário|messaggio|rispondi|commento|bericht"
+    r"|wiadomość)\b|संदेश|जवाब|செய்தி|பதில்",
+    re.IGNORECASE,
 )
 #: Mail apps, whose shortcuts send and delete with no button to judge.
 _MAIL_APPS = ("outlook", "olk", "thunderbird")
 _MAIL_AUMIDS = ("Microsoft.OutlookForWindows_",)
 
-#: Key chords Flow never presses: they open a way around every other rule
-#: (Run, the security screen, Task Manager, the power menu).
-_SYSTEM_CHORDS = frozenset(
-    {
-        frozenset({"win", "r"}),
-        frozenset({"win", "x"}),
-        frozenset({"win", "l"}),
-        frozenset({"ctrl", "alt", "delete"}),
-        frozenset({"ctrl", "shift", "esc"}),
-    }
+#: Key chords Flow never presses, alone or with more keys: they open a way around
+#: every other rule. Any with the Windows key (Run, Start, Settings, the power menu),
+#: the security screen, Start and Task Manager by other keys, and the ones that go to
+#: another window, which nobody allowed Flow to use.
+_SYSTEM_CHORDS = (
+    frozenset({"win"}),
+    frozenset({"ctrl", "alt", "delete"}),
+    frozenset({"ctrl", "esc"}),
+    frozenset({"alt", "tab"}),
+    frozenset({"alt", "esc"}),
 )
+#: Flow's stop key unless the user chose another (settings/models.py). It is the
+#: user's: pressed by the agent, it would stop whatever else Flow is doing.
+DEFAULT_STOP_KEY = "Control+Alt+Shift+S"
 _KEY_ALIASES = {
     "control": "ctrl",
+    "ctl": "ctrl",
+    "commandorcontrol": "ctrl",
+    "lctrl": "ctrl",
+    "rctrl": "ctrl",
+    "lcontrol": "ctrl",
+    "rcontrol": "ctrl",
+    "lalt": "alt",
+    "ralt": "alt",
+    "lshift": "shift",
+    "rshift": "shift",
     "windows": "win",
     "super": "win",
     "meta": "win",
     "cmd": "win",
+    "command": "win",
+    "winkey": "win",
+    "winleft": "win",
+    "winright": "win",
+    "leftwin": "win",
+    "rightwin": "win",
+    "start": "win",
+    "⌘": "win",
+    "⊞": "win",
     "del": "delete",
     "escape": "esc",
     "return": "enter",
@@ -170,10 +288,27 @@ def typed_text(text: str, title: str = "Text to type") -> str:
     return "\n".join((f"{title}:", *(f"    {line}" for line in text.splitlines())))
 
 
+def _says_something_final(name: str) -> bool:
+    text = unicodedata.normalize("NFC", name).replace("\u2019", "'").strip()
+    return bool(_CONSEQUENTIAL_WORDS.search(text) or _YES.match(text))
+
+
 def is_consequential_control(role: str, name: str) -> bool:
     """Whether pressing this does something that cannot simply be undone."""
 
-    return bool(_PRESSED_ROLES.search(role) and _CONSEQUENTIAL_WORDS.search(name))
+    return bool(_PRESSED_ROLES.search(role)) and _says_something_final(name)
+
+
+def has_line_break(text: str) -> bool:
+    """Whether typing this presses Enter somewhere in it."""
+
+    return len(f"{text}.".splitlines()) > 1
+
+
+def writes_to_someone(name: str) -> bool:
+    """Whether a box of this name holds a message, which Enter would send."""
+
+    return bool(_WRITES_TO_SOMEONE.search(unicodedata.normalize("NFC", name)))
 
 
 def is_messaging(app: AppIdentity | None) -> bool:
@@ -191,8 +326,25 @@ def _raise(current: Risk, level: RiskClass, tag: str, reason: str) -> Risk:
     )
 
 
-def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
-    """The class of one action, and the tags that say why."""
+def _is_system_chord(keys: str, stop_key: str) -> bool:
+    chord = key_chord(keys)
+    return any(
+        system <= chord
+        for system in (
+            *_SYSTEM_CHORDS,
+            key_chord(DEFAULT_STOP_KEY),
+            key_chord(stop_key),
+        )
+    )
+
+
+def classify(
+    action: Action,
+    flow_pids: frozenset[int] = frozenset(),
+    stop_key: str = DEFAULT_STOP_KEY,
+) -> Risk:
+    """The class of one action, and the tags that say why. ``stop_key`` is the one the
+    user has set."""
 
     if action.kind in ("list_apps", "look"):
         risk = Risk("look")
@@ -214,7 +366,7 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             PASSWORD_FIELD,
             "Flow never types into a password field. Take over to sign in yourself.",
         )
-    if action.keys and key_chord(action.keys) in _SYSTEM_CHORDS:
+    if action.keys and _is_system_chord(action.keys, stop_key):
         return _raise(
             risk,
             "never",
@@ -236,7 +388,7 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             and _PRESSED_ROLES.search(target.role) is not None
         )
     )
-    if target is not None and presses and _CONSEQUENTIAL_WORDS.search(target.name):
+    if target is not None and presses and _says_something_final(target.name):
         risk = _raise(
             risk,
             "consequential",
@@ -246,18 +398,29 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             else "Flow cannot tell what this key would press, and this window "
             f'{target.guessed} "{target.name.strip()[:80]}".',
         )
-    if is_messaging(action.app) and (
-        (action.keys is not None and "enter" in key_chord(action.keys))
+    if (action.keys is not None and "enter" in key_chord(action.keys)) or (
         # Anywhere in the text: each line break is an Enter, so everything before
         # the first one is sent.
-        or (action.text is not None and re.search(r"[\r\n]", action.text))
+        action.text is not None and has_line_break(action.text)
     ):
-        risk = _raise(
-            risk,
-            "consequential",
-            SENDS_MESSAGE,
-            "Enter sends the message in this app.",
-        )
+        if is_messaging(action.app):
+            risk = _raise(
+                risk,
+                "consequential",
+                SENDS_MESSAGE,
+                "Enter sends the message in this app.",
+            )
+        elif (
+            target is not None
+            and _WRITTEN_ROLES.search(target.role)
+            and writes_to_someone(target.name)
+        ):
+            risk = _raise(
+                risk,
+                "consequential",
+                SENDS_MESSAGE,
+                f'Enter in "{target.name.strip()[:80]}" may send what was typed.',
+            )
     if (
         action.keys is not None
         and action.app is not None
@@ -290,6 +453,7 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
 __all__ = [
     "BLOCKED_APP",
     "CONSEQUENTIAL_CONTROL",
+    "DEFAULT_STOP_KEY",
     "FOREGROUND",
     "PASSWORD_FIELD",
     "RISK_ORDER",
@@ -302,8 +466,10 @@ __all__ = [
     "RiskClass",
     "Target",
     "classify",
+    "has_line_break",
     "is_consequential_control",
     "is_messaging",
     "key_chord",
     "typed_text",
+    "writes_to_someone",
 ]

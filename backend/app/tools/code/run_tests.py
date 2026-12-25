@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
-from .execution import execute_command
+from .execution import execute_command, judge_command
 from .gate import (
     gate_command,
     gate_listed_command,
@@ -26,7 +26,6 @@ from .policy import (
     command_allowlisted,
     command_capabilities,
     command_requests_network,
-    evaluate_command,
     review_detail,
     suggest_allow_prefix,
 )
@@ -135,19 +134,24 @@ class RunTestsTool(Tool):
             and looks_like_test_command(command)
         ):
             command = await asyncio.to_thread(with_project_python, command, workspace)
-        policy = evaluate_command(command, workspace=workspace)
+        policy = await judge_command(command, workspace)
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(
                 f"test command refused by policy — {policy.reason}."
             )
 
+        async def on_list() -> bool:
+            # Off the loop, like the rest of the judging: a line can be long.
+            return bool(ctx.allowed_commands) and await asyncio.to_thread(
+                command_allowlisted,
+                command,
+                ctx.allowed_commands,
+                workspace=workspace,
+            )
+
         # A destructive command still asks, whatever prefix it happens to match.
-        listed = (
-            policy.verdict == Verdict.ALLOW
-            and bool(ctx.allowed_commands)
-            and command_allowlisted(command, ctx.allowed_commands, workspace=workspace)
-        )
+        listed = policy.verdict == Verdict.ALLOW and await on_list()
         is_known = raw in _KNOWN or looks_like_test_command(command)
         if policy.always_ask:
             gate = await gate_unrecognized_command(
@@ -175,7 +179,9 @@ class RunTestsTool(Tool):
                     else "command"
                 ),
                 capability="code_execution",
-                allow_prefix=suggest_allow_prefix(command, workspace=workspace),
+                allow_prefix=await asyncio.to_thread(
+                    suggest_allow_prefix, command, workspace=workspace
+                ),
             )
         else:
             gate = await gate_unrecognized_command(
@@ -196,12 +202,10 @@ class RunTestsTool(Tool):
         if gate is not None:
             return gate
         # "Always allow" just answered every question about this command.
-        if bool(ctx.allowed_commands) and command_allowlisted(
-            command, ctx.allowed_commands, workspace=workspace
-        ):
+        if await on_list():
             listed = True
         if not listed:
-            for capability in command_capabilities(command):
+            for capability in await asyncio.to_thread(command_capabilities, command):
                 capability_gate = await gate_command(
                     ctx,
                     needs_approval=False,
@@ -216,7 +220,9 @@ class RunTestsTool(Tool):
                     return capability_gate
 
         # Only a command that may need the network asks about it (run_command).
-        network = not listed and command_requests_network(command)
+        network = not listed and await asyncio.to_thread(
+            command_requests_network, command
+        )
         if network:
             network_gate = await gate_network(ctx, command=command)
             if network_gate is not None:
@@ -256,7 +262,7 @@ _TEST_COMMANDS = (
     rf"^(?:{_PYTHON}\s+-m\s+)?pytest(?:\s|$)",
     rf"^{_PYTHON}\s+run_tests\.py(?:\s|$)",
     r"^(?:npm|pnpm|yarn)\s+(?:run\s+)?test(?:\s|$)",
-    r"^npx\s+(?:jest|vitest)(?:\s|$)",
+    r"^npx\s+(?:--no(?:-install)?\s+)?(?:jest|vitest)(?:\s|$)",
     r"^go\s+test(?:\s|$)",
     r"^cargo\s+test(?:\s|$)",
     r"^make\s+test(?:\s|$)",

@@ -17,9 +17,26 @@ from pathlib import Path, PurePosixPath
 
 from ...sandbox.jail import _real
 from ...sandbox.protected import ask_before_write, is_secret_path
-from .secret_reads import files_git_shows, printed_secret, words_judged_as_paths
-from .shell_folders import where_each_runs
+from .secret_reads import (
+    PRINTS,
+    changes_in_place,
+    files_git_shows,
+    files_named,
+    is_short_name,
+    printed_secret,
+    spellings,
+    words_judged_as_paths,
+)
+from .shell_folders import GOES, program_of, where_each_runs
 from .shell_parse import ParsedCommand, SimpleCommand, parse_command
+from .shell_reading import (
+    code_in,
+    commands_as_code,
+    is_decided_elsewhere,
+    read_command,
+    starts_the_unknown,
+)
+from .system_changes import changes_the_system, reaches_the_network
 
 
 class Verdict(Enum):
@@ -65,7 +82,8 @@ _FETCHES_PACKAGES = (
     r"|\b(?:poetry|pdm|pipenv|pipx|gem|composer|conda|mamba|brew|apt|apt-get|dnf|yum"
     r"|apk)" + _SWITCHES + r"\s+(?:add|install|sync|lock|update|upgrade|require)\b"
     r"|\bdotnet\s+(?:add|restore|tool\s+install)\b"
-    r"|\b(?:npx|bunx|uvx|winget|choco)\b"
+    # Told not to install anything, npx only starts what the project has.
+    r"|\bnpx\b(?!\s+--no(?:-install)?(?:\s|$))|\b(?:bunx|uvx|winget|choco)\b"
 )
 
 _DENY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -433,19 +451,17 @@ def _paths_in(words: Sequence[str]) -> Iterator[str]:
             yield word.split("=", 1)[1]
 
 
-def _spelled_out(parsed: ParsedCommand) -> list[str]:
+def _spelled_out(parsed: ParsedCommand, *, text_too: bool = True) -> list[str]:
     """Each command from its program on, as the shell starts it, quotes gone and
     without the folder the program is in: ``"git" push``, ``git "push"`` and
-    ``"C:/Program Files/Git/cmd/git.exe" push`` are all a push."""
+    ``"C:/Program Files/Git/cmd/git.exe" push`` are all a push. ``text_too``: with the
+    lines of a here-document that only goes into a file."""
 
     lines: list[str] = []
     for item in parsed.commands:
-        words = list(item.words)
-        while words and _ASSIGNMENT.match(words[0]):
-            words.pop(0)
-        if words:
-            words[0] = re.split(r"[\\/]", words[0])[-1]
-        lines.append(" ".join(words))
+        program, words = program_of(item)
+        if program and (text_too or not item.written):
+            lines.append(" ".join((program, *words)))
     return lines
 
 
@@ -477,14 +493,70 @@ def _refused_redirect(parsed: ParsedCommand, workspace: Path | None) -> str | No
     return None
 
 
-#: The user's home and the system's folders, named through a variable.
+#: The user's home and the system's folders, named through a variable: ``$HOME``,
+#: ``${APPDATA}``, ``$env:TEMP``, ``%USERPROFILE%`` and ``!PUBLIC!``.
+_HOME_NAMES = (
+    r"(?:allusersprofile|appdata|common(?:programfiles|programw6432)|home|homedrive"
+    r"|homepath|homeshare|localappdata|logonserver|onedrive\w*|profile|programdata"
+    r"|programfiles|programw6432|psmodulepath|public|systemdrive|systemroot|temp|tmp"
+    r"|tmpdir|userprofile|windir|xdg_\w+)"
+)
 _HOME_VARIABLES = re.compile(
-    r"(\$home\b|\$\{home\}|\$env:(userprofile|home|homepath|appdata|localappdata"
-    r"|programdata|systemroot|windir|temp|tmp)\b|%(userprofile|homepath|homedrive"
-    r"|appdata|localappdata|programdata|systemroot|windir|temp|tmp)%)",
+    rf"\$(?:env:)?{_HOME_NAMES}\b|\$\{{[#!]?(?:env:)?{_HOME_NAMES}\b"
+    rf"|%{_HOME_NAMES}(?:\(x86\))?(?::[^%]*)?%|!{_HOME_NAMES}(?::[^!]*)?!"
+    # What .NET, and Windows' own names for its folders, say instead.
+    r"|\[(?:system\.)?environment\]::|\bshell:\w",
     re.IGNORECASE,
 )
-_CHANGES_FOLDER = frozenset({"cd", "chdir", "pushd", "set-location", "sl"})
+#: An option with its value on it: ``-C../other``, ``-o$HOME/x``.
+_ATTACHED = re.compile(
+    r"^-[A-Za-z]((?:~|\.\.(?:[\\/]|$)|[A-Za-z]:[\\/]|\$|%).*)$", re.DOTALL
+)
+#: What they are given is gone, or somewhere else, afterwards.
+_DELETES = frozenset(
+    {
+        "clear-content",
+        "del",
+        "erase",
+        "rd",
+        "remove-item",
+        "ri",
+        "rimraf",
+        "rm",
+        "rmdir",
+        "shred",
+        "truncate",
+        "unlink",
+    }
+)
+_MOVES = frozenset(
+    {
+        "copy",
+        "copy-item",
+        "cp",
+        "cpi",
+        "dd",
+        "install",
+        "ln",
+        "mi",
+        "mklink",
+        "move",
+        "move-item",
+        "mv",
+        "ren",
+        "rename",
+        "rename-item",
+        "rni",
+        "robocopy",
+        "xcopy",
+    }
+)
+_WRITERS = frozenset(
+    {"ac", "add-content", "new-item", "ni", "out-file", "set-content", "tee"}
+)
+_RUNS_A_SCRIPT = frozenset({".", "bash", "ksh", "sh", "source", "zsh"})
+#: Taken for a loss only as the program a command starts: these are words too.
+_LOSES = frozenset({"mi", "move", "rd", "ren", "ri", "rimraf", "rni", "unlink"})
 #: Windows programs whose switches start with a slash: ``dir /s`` names no path.
 _SLASH_SWITCHES = frozenset(
     {
@@ -517,6 +589,7 @@ _SLASH_SWITCHES = frozenset(
         "schtasks",
         "shutdown",
         "sort",
+        "start",
         "takeown",
         "taskkill",
         "tasklist",
@@ -544,42 +617,150 @@ def _names_outside(parsed: ParsedCommand, workspace: Path | None) -> str | None:
         if not item.words:
             continue
         targets = [target for _, target in item.redirects]
-        program = item.words[0].lower().removesuffix(".exe")
-        switches = program in _SLASH_SWITCHES
-        for word in (*_paths_in(words_judged_as_paths(item)), *targets):
+        switches = program_of(item)[0] in _SLASH_SWITCHES
+        attached = [found[1] for found in map(_ATTACHED.match, item.words[1:]) if found]
+        judged = _paths_in(words_judged_as_paths(item))
+        for word in (*judged, *attached, *targets):
             if switches and _SWITCH.match(word):
                 continue
             if _HOME_VARIABLES.search(word) or _escapes_from(word, folders, workspace):
                 return word
+        for code in code_in(item):
+            named = _code_names_outside(code, folders, workspace)
+            if named:
+                return named
     return None
+
+
+#: Where code finds the user's own folders. A temporary one is anybody's.
+_HOME_IN_CODE = re.compile(
+    r"\b(?:path\.home|expanduser|expandvars|homedir|dir\.home|expand_path|getpwuid"
+    r"|userinfo|getfolderpath|(?:user|site)_(?:data|config|cache)_dir)\b"
+    r"|(?:\benviron(?:\.get\s*\(|\s*\[)|\bgetenv\s*\(|\benv(?:\.|\s*\[)|\$env\s*\{)"
+    rf"\s*['\"]?(?!te?mp(?:dir)?\b){_HOME_NAMES}\b",
+    re.IGNORECASE,
+)
+_CODE_STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n]){1,400})\1""")
+#: What a string starts with when it is a path from the top of a disk, and not a page of
+#: a website (``/api/items``) or a label (``x:``).
+_FROM_THE_TOP = re.compile(
+    r"^(?:[a-z]:/|~(?:/|$)|//[\w.?$-]+/|/[a-z]/|/(?:applications|bin|boot|dev|etc|home"
+    r"|library|media|mnt|opt|private|proc|program files|programdata|root|sbin|srv|sys"
+    r"|users|usr|var|volumes|windows)(?:/|$))",
+    re.IGNORECASE,
+)
+_UPWARDS = re.compile(r"(?:^|/)\.\.(?:/|$)")
+
+
+def _code_names_outside(
+    code: str, folders: Sequence[str], workspace: Path | None
+) -> str | None:
+    """The first path inline code names outside the workspace, or how it finds the
+    user's folders: ``python -c "shutil.rmtree('C:/Users')"`` starts only python."""
+
+    home = _HOME_IN_CODE.search(code)
+    if home:
+        return home[0].strip()
+    for _, string in _CODE_STRING.findall(code):
+        # As the code reads it: a backslash written twice is one.
+        path = re.sub(r"\\+", "/", string).strip()
+        if string.startswith("\\\\"):
+            path = f"/{path}"
+        # ``\\n`` starts a line, not a path.
+        top = _FROM_THE_TOP.match(path) and not re.match(r"\\\w", string)
+        if (top or _UPWARDS.search(path)) and _escapes_from(path, folders, workspace):
+            return str(string)
+    return None
+
+
+def _decided_elsewhere(parsed: ParsedCommand) -> str | None:
+    """What a command would start, or do to a file, that this line does not say.
+
+    ``rm -rf "$OUT"`` deletes whatever OUT is, and ``cat $(ls -A)`` prints whatever
+    is there. In a program's other arguments that is everyday work. Where it says
+    what to go to, delete, move, copy, write or print, it is the user's to allow.
+    """
+
+    for item in parsed.commands:
+        if item.written:
+            continue
+        if starts_the_unknown(item):
+            return "starting a program that a variable or a wildcard decides"
+        program, words = program_of(item)
+        if program in GOES:
+            does, named = "going to a folder", list(_paths_in(words))
+        elif program in _DELETES:
+            does, named = "deleting files", list(_paths_in(words))
+        elif program in _MOVES:
+            does, named = "moving or copying files", list(_paths_in(words))
+        elif program in _WRITERS:
+            does, named = "writing files", list(_paths_in(words))
+        elif program in PRINTS:
+            does, named = "printing files", files_named(program, words)
+            named += [target for sign, target in item.redirects if sign == "<"]
+            if item.fed and changes_in_place(program, words):
+                continue
+        elif program in _RUNS_A_SCRIPT:
+            # The first word is the script, and the rest are for it.
+            does = "running a script"
+            named = [word for word in words if not word.startswith("-")][:1]
+        elif program == "find":
+            does, named = "searching a folder", []
+            for word in words:
+                if word[:1] in "-!(":
+                    break
+                named.append(word)
+        else:
+            continue
+        if item.fed:
+            return f"{does} that another command names"
+        if (item.expands or item.language == "cmd") and any(
+            is_decided_elsewhere(word, item.language) for word in named
+        ):
+            return f"{does} that a variable or another command decides"
+    return None
+
+
+_QUOTED = re.compile(r"""['"`]([^'"`\s]{1,200})['"`]""")
 
 
 def _touches_protected(parsed: ParsedCommand) -> str | None:
     """What a command does that is asked about in every mode, or None."""
 
+    for code in commands_as_code(parsed):
+        for name in _QUOTED.findall(code):
+            if is_secret_path(name):
+                return f"touching {name}, which may hold secrets"
     folder = ""
     for item in parsed.commands:
         targets = [target for _, target in item.redirects]
         named = _paths_in(words_judged_as_paths(item))
+        program, words = program_of(item)
         for word in (*named, *files_git_shows(item), *targets):
-            # Bash drops a backslash it has no use for: ``.en\v`` is .env.
-            if is_secret_path(word) or is_secret_path(word.replace("\\", "")):
+            names = spellings(word)
+            if names is None:
+                if program in PRINTS:
+                    return f"printing {word}, more names than can be told"
+                names = [word]
+            if any(map(is_secret_path, names)):
                 return f"touching {word}, which may hold secrets"
-            if _VCS_PARTS.intersection(_parts(word)):
+            if any(_VCS_PARTS.intersection(_parts(name)) for name in names):
                 return "touching version control's own files"
+            # In git, ``HEAD~1`` is the commit before.
+            if is_short_name(word) and (program != "git" or "--no-index" in words):
+                return f"touching {word}, a short name for a file that may hold secrets"
         written = [target for sign, target in item.redirects if sign in _WRITES]
-        program = item.words[0].lower() if item.words else ""
         if any("$" in target.replace("$null", "") for target in written):
             return "writing to a path a variable decides"
         if program == "tee":
-            written += _paths_in(item.words[1:])
+            written += _paths_in(words)
         for target in written:
             path = f"{folder}/{target}".replace("\\", "/")
             reason = ask_before_write(posixpath.normpath(path))
             if reason:
                 return f"writing {target}: {reason}"
-        if program in _CHANGES_FOLDER and len(item.words) == 2:
-            folder = f"{folder}/{item.words[1]}"
+        if program in GOES and len(words) == 1:
+            folder = f"{folder}/{words[0]}"
     return None
 
 
@@ -599,7 +780,7 @@ def evaluate_command(
     text = command.strip()
     if not text:
         return PolicyResult(Verdict.DENY, "empty command")
-    parsed = parse_command(text)
+    parsed = read_command(text)
     lines = _spelled_out(parsed)
     for pattern, why in _DENY_PATTERNS:
         if _found(pattern, text, lines):
@@ -616,6 +797,9 @@ def evaluate_command(
     protected = _touches_protected(parsed)
     if protected:
         return PolicyResult(Verdict.NEEDS_APPROVAL, protected, always_ask=True)
+    changed = changes_the_system(parsed, _spelled_out(parsed, text_too=False))
+    if changed:
+        return PolicyResult(Verdict.NEEDS_APPROVAL, changed, always_ask=True)
     printed = printed_secret(parsed, workspace) if workspace is not None else None
     if printed:
         return PolicyResult(
@@ -633,14 +817,27 @@ def evaluate_command(
             f"names {outside[:120]}, outside the workspace",
             always_ask=True,
         )
+    unknown = _decided_elsewhere(parsed)
+    if unknown:
+        return PolicyResult(Verdict.NEEDS_APPROVAL, unknown, always_ask=True)
     for pattern, why in _DESTRUCTIVE_PATTERNS:
         if _found(pattern, text, lines):
             return PolicyResult(Verdict.NEEDS_APPROVAL, f"destructive: {why}")
+    if _loses_files(parsed):
+        return PolicyResult(
+            Verdict.NEEDS_APPROVAL, "destructive: deletes or moves files"
+        )
     if allowlist and not command_allowlisted(text, allowlist, workspace=workspace):
         return PolicyResult(
             Verdict.NEEDS_APPROVAL, "not on this workspace's command allowlist"
         )
     return PolicyResult(Verdict.ALLOW, "ordinary command")
+
+
+def _loses_files(parsed: ParsedCommand) -> bool:
+    return any(
+        program_of(item)[0] in _LOSES for item in parsed.commands if not item.written
+    )
 
 
 def _program_words(item: SimpleCommand) -> list[str] | None:
@@ -667,6 +864,8 @@ def _program_words(item: SimpleCommand) -> list[str] | None:
         lowered[0] = (environment.group(1) or environment.group(2)).lower()
     elif lowered[0].endswith((".exe", ".cmd")):
         lowered[0] = lowered[0].rsplit(".", 1)[0]
+    if lowered[0] == "npx" and lowered[1:2] in (["--no-install"], ["--no"]):
+        del lowered[1]
     return lowered
 
 
@@ -685,12 +884,14 @@ def command_allowlisted(
     """
 
     prefixes = [item.lower().split() for item in allowlist if item.strip()]
-    parsed = parse_command(command.strip())
+    parsed = read_command(command.strip())
     if not prefixes or not parsed.commands or parsed.opaque:
         return False
     if _touches_protected(parsed):
         return False
     for item, folders in where_each_runs(parsed, workspace):
+        if item.other_reading:
+            continue
         words = _program_words(item)
         if words is None or item.expands:
             return False
@@ -729,7 +930,7 @@ def command_only_reads(command: str, *, workspace: Path | None = None) -> bool:
 
     if not command_allowlisted(command, READ_ONLY_COMMANDS, workspace=workspace):
         return False
-    parsed = parse_command(command.strip())
+    parsed = read_command(command.strip())
     return not any(
         operator in _WRITES
         for item in parsed.commands
@@ -879,14 +1080,18 @@ def command_requests_network(command: str) -> bool:
     as an isolation boundary.
     """
     text = command.strip()
-    lines = _spelled_out(parse_command(text))
-    return any(_found(pattern, text, lines) for pattern in _NETWORK_PATTERNS)
+    parsed = read_command(text)
+    lines = _spelled_out(parsed)
+    return any(
+        _found(pattern, text, lines) for pattern in _NETWORK_PATTERNS
+    ) or reaches_the_network(parsed)
 
 
 def command_capabilities(command: str) -> tuple[str, ...]:
     """Return extra granular capabilities required by a shell command."""
     text = command.strip()
-    lines = _spelled_out(parse_command(text))
+    parsed = read_command(text)
+    lines = _spelled_out(parsed)
     capabilities: list[str] = []
     if _found(_PACKAGE_INSTALL_PATTERN, text, lines):
         capabilities.append("package_installation")
@@ -896,6 +1101,6 @@ def command_capabilities(command: str) -> tuple[str, ...]:
         capabilities.append("git_write")
     elif re.search(r"\bgit\b", text, _I):
         capabilities.append("git_read")
-    if _found(_FILESYSTEM_DELETE_PATTERN, text, lines):
+    if _found(_FILESYSTEM_DELETE_PATTERN, text, lines) or _loses_files(parsed):
         capabilities.append("filesystem_delete")
     return tuple(capabilities)

@@ -2,7 +2,7 @@
 
 Ported from Pi v1.5.2's edit-tool cases: each edit is matched against the file
 as it was, must be found once, must not overlap another, and all of them land as
-one change or none does. Off until measured: HarnessFlags.multi_edit.
+one change or none does. HarnessFlags.multi_edit, on since it was measured.
 """
 
 from __future__ import annotations
@@ -17,9 +17,15 @@ from app.agent.factory import build_coding_loop
 from app.agent.flags import BARE_LOOP, HarnessFlags
 from app.llm.mock_client import MockLLMClient
 from app.sandbox.local_sandbox import LocalSandbox
-from app.tools.base import ApprovalMode, ToolContext, ToolResult
+from app.tools.base import (
+    ApprovalDecision,
+    ApprovalMode,
+    ApprovalRequest,
+    ToolContext,
+    ToolResult,
+)
 from app.tools.code.all import coding_tools
-from app.tools.code.edit_file import EditFileTool, MultiEditFileTool
+from app.tools.code.edit_file import USERS_VERSION, EditFileTool, MultiEditFileTool
 from app.tools.registry import ToolRegistry
 
 SOURCE = "def first():\n    return 1\n\n\ndef second():\n    return 2\n"
@@ -204,8 +210,98 @@ async def test_an_inexact_edit_is_found_unless_exact_edits_are_asked_for(
     assert "    return 10\n" in (tmp_path / "a.py").read_text(encoding="utf-8")
 
 
-def test_edits_are_off_until_measured() -> None:
-    assert not HarnessFlags().multi_edit
+# ---- what the user sees and allows ------------------------------------------------
+
+
+class _Asked:
+    """Answers the approval window, and keeps what it showed."""
+
+    def __init__(self, tmp_path: Path, answer: ApprovalDecision, meanwhile: str = ""):
+        self.shown: list[ApprovalRequest] = []
+        self.file = tmp_path / "a.py"
+        self.file.write_text(SOURCE, encoding="utf-8")
+        self.answer, self.meanwhile = answer, meanwhile
+        self.registry = _registry(tmp_path)
+        context = self.registry.context
+        context.approval_mode = ApprovalMode.AUTO
+        context.confirm_writes = True
+        context.approve = self._approve
+
+    async def _approve(self, request: ApprovalRequest) -> ApprovalDecision:
+        self.shown.append(request)
+        if self.meanwhile:
+            self.file.write_text(self.meanwhile, encoding="utf-8")
+        return self.answer
+
+    async def edit(self) -> ToolResult:
+        return await _edit(
+            self.registry,
+            file_path="a.py",
+            edits=[_pair("return 2", "return 20"), _pair("return 1", "return 10")],
+        )
+
+    def text(self) -> str:
+        return self.file.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_the_window_shows_every_edit_and_exactly_that_is_written(
+    tmp_path: Path,
+) -> None:
+    asked = _Asked(tmp_path, ApprovalDecision.approve())
+
+    result = await asked.edit()
+
+    assert result.ok, result.error
+    [request] = asked.shown
+    # The window compares these two; the second is the file that is written.
+    assert request.original_content == SOURCE
+    assert request.proposed_content == asked.text()
+    for line in ("-    return 1", "+    return 10", "-    return 2", "+    return 20"):
+        assert line in request.detail.splitlines()
+
+
+@pytest.mark.asyncio
+async def test_a_part_kept_is_the_part_written_and_the_agent_hears_it(
+    tmp_path: Path,
+) -> None:
+    only_second = SOURCE.replace("return 2", "return 20")
+    asked = _Asked(tmp_path, ApprovalDecision.approve(edited_content=only_second))
+
+    result = await asked.edit()
+
+    assert result.ok, result.error
+    assert asked.text() == only_second
+    # It used to read "2 edits replaced", as if both were there.
+    output = result.output or ""
+    assert USERS_VERSION in output and "2 edits" not in output
+    assert "+    return 20" in output and "return 10" not in output
+
+
+@pytest.mark.asyncio
+async def test_nothing_kept_changes_nothing_and_says_so(tmp_path: Path) -> None:
+    asked = _Asked(tmp_path, ApprovalDecision.approve(edited_content=SOURCE))
+
+    result = await asked.edit()
+
+    assert not result.ok and "kept none" in (result.error or "")
+    assert asked.text() == SOURCE and not result.wrote
+
+
+@pytest.mark.asyncio
+async def test_a_file_changed_while_the_window_was_open_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    asked = _Asked(tmp_path, ApprovalDecision.approve(), meanwhile="mine now\n")
+
+    result = await asked.edit()
+
+    assert not result.ok and "conflict" in (result.error or "")
+    assert asked.text() == "mine now\n"
+
+
+def test_edits_are_what_ships() -> None:
+    assert HarnessFlags().multi_edit
     assert not BARE_LOOP.multi_edit
     assert "edits" not in json.dumps(EditFileTool.parameters)
     assert "edits" in json.dumps(MultiEditFileTool.parameters)
@@ -223,7 +319,7 @@ def test_with_edits_the_tools_still_fit_the_prompt_pin() -> None:
 
 
 def test_the_coding_loop_offers_edits_only_with_the_flag(tmp_path: Path) -> None:
-    def schema(flags: HarnessFlags) -> str:
+    def schema(flags: HarnessFlags | None) -> str:
         loop = build_coding_loop(
             workspace_dir=tmp_path,
             llm=MockLLMClient([]),
@@ -232,5 +328,6 @@ def test_the_coding_loop_offers_edits_only_with_the_flag(tmp_path: Path) -> None
         )
         return json.dumps(loop._tools.schemas())
 
-    assert '"edits"' not in schema(HarnessFlags())
-    assert '"edits"' in schema(HarnessFlags(multi_edit=True))
+    assert '"edits"' not in schema(HarnessFlags(multi_edit=False))
+    # The app names no flags, and gets what ships.
+    assert '"edits"' in schema(None)

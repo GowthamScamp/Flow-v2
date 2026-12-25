@@ -51,6 +51,10 @@ _PROPERTIES: dict[str, object] = {
 }
 
 
+#: The window looks for this: an edit's own numbers are not what landed then.
+USERS_VERSION = "The user changed this edit before approving it."
+
+
 class EditFileTool(Tool):
     name = "edit_file"
     description = (
@@ -218,10 +222,18 @@ class EditFileTool(Tool):
         )
         if isinstance(gate, ToolResult):
             return gate
+        theirs = ""
         if isinstance(gate, str):
             # The person's own version: what the agent asked for no longer locates it.
             updated = keep_byte_order_mark(content, gate)
             changed = None
+            if updated == content:
+                return ToolResult.failure(
+                    f"the user kept none of this change: {rel} is as it was. Go on "
+                    "without it, or ask what they want instead."
+                )
+            # Said, or the agent goes on as if every edit it asked for were there.
+            theirs = await asyncio.to_thread(unified_diff, rel, content, updated)
 
         if ctx.before_change is not None:
             await ctx.before_change(rel)
@@ -262,6 +274,11 @@ class EditFileTool(Tool):
             else ""
         )
         summary = f"Edited {rel} ({where} replaced, sha256 {new_hash})."
+        if theirs:
+            summary = (
+                f"Edited {rel} (sha256 {new_hash}). {USERS_VERSION} This is what "
+                f"changed, and nothing else did:\n{theirs}"
+            )
         return ToolResult(
             ok=True,
             output=f"{summary}{suffix}{region}",

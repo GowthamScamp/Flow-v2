@@ -7,7 +7,8 @@ user's. Each step goes through the permission rules in safety.py first:
   the chat (``ctx.taint.mark("page", url)``);
 - a password field is never acted on: the user is offered **Take over**;
 - a step that submits, buys, signs in or sends always asks;
-- typing text the user did not write asks while the chat is tainted;
+- typing text the user did not write asks while the chat is tainted, and so does
+  opening an address that takes something along (addresses.py);
 - every open and act counts against the task's runaway limits.
 
 Nothing from app/browser, access.risk or media is imported until a tool
@@ -20,6 +21,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from ..base import ApprovalMode, ApprovalRequest, Tool, ToolContext, ToolResult
+from .addresses import carries_data
 from .render import digest, render_page
 from .safety import Ruling, classify_step, rule, user_wrote
 
@@ -38,6 +40,8 @@ if TYPE_CHECKING:
 TARGET_APP = "Flow's browser"
 SOURCE = "browser"
 CAPABILITY = "browser_automation"
+#: The card's tag for an address that takes something along.
+SENDS_DATA = "sends_data"
 ACTIONS: tuple[str, ...] = ("click", "type", "select", "press", "scroll", "back")
 #: The most text one ``type`` writes.
 MAX_TYPED = 10_000
@@ -181,6 +185,67 @@ def _took_over(what: str) -> ToolResult:
     )
 
 
+def _saw(ctx: ToolContext, snapshot: PageSnapshot) -> None:
+    """The chat has read this page, and the addresses it shows."""
+
+    taint = _taint(ctx)
+    taint.mark("page", snapshot.url)
+    taint.saw_links(
+        "\n".join(
+            (
+                snapshot.url,
+                snapshot.text_excerpt,
+                *(f"{node.name}\n{node.value}" for node in snapshot.nodes),
+            )
+        )
+    )
+
+
+async def _may_open(ctx: ToolContext, url: str) -> ToolResult | None:
+    """Ask before an address takes along what the chat has read. None: open it."""
+
+    from ...browser.urls import host_of
+
+    taint = _taint(ctx)
+    if not taint.tainted:
+        return None
+    # What a page was marked with is an address the chat was shown as well.
+    links = taint.links | {detail for _source, detail in taint.sources}
+    taken = carries_data(
+        url, user_text=ctx.user_text, links=links, private=taint.private
+    )
+    if taken is None:
+        return None
+    where = host_of(url) or "this site"
+    answer = await ctx.approve(
+        ApprovalRequest(
+            kind=CAPABILITY,
+            summary=f"Open a page of {where[:80]}, and send it what is in the address",
+            detail="\n\n".join(
+                (
+                    f"This address takes along {taken}, which you did not write and no "
+                    "page gave. Opening it gives that to the site.",
+                    taint.describe(),
+                    f"Address:\n    {url[:2_000]}",
+                )
+            ),
+            tool_call_id=ctx.current_tool_call_id,
+            tool_name=BrowserOpenTool.name,
+            risk_tags=(SENDS_DATA,),
+            target_app=TARGET_APP,
+            source=SOURCE,
+        )
+    )
+    _decided(ctx, answer.approved, answer.timed_out)
+    if answer.approved:
+        return None
+    note = f" The user said: {answer.note}" if answer.note else ""
+    return ToolResult.failure(
+        "The user did not allow opening that address, because of what it takes along. "
+        f"Open the site's plain address instead, or go on without it.{note}"
+    )
+
+
 class BrowserOpenTool(Tool):
     name = "browser_open"
     description = (
@@ -195,6 +260,10 @@ class BrowserOpenTool(Tool):
         "required": ["url"],
     }
 
+    def asks_first(self, args: dict[str, Any], ctx: ToolContext) -> bool:
+        # It may ask about the address (_may_open): never beside another call.
+        return ctx.taint is not None and ctx.taint.tainted
+
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         browser = _browser(ctx)
         if isinstance(browser, ToolResult):
@@ -202,7 +271,7 @@ class BrowserOpenTool(Tool):
         url = str(args.get("url") or "").strip()
         if not url:
             return ToolResult.failure("Give the address to open, e.g. https://…")
-        refused = await _admit(ctx)
+        refused = await _may_open(ctx, url) or await _admit(ctx)
         if refused is not None:
             return refused
         from ...browser.errors import BrowserError
@@ -213,7 +282,7 @@ class BrowserOpenTool(Tool):
             )
         except BrowserError as exc:
             return _failure(exc)
-        _taint(ctx).mark("page", snapshot.url)
+        _saw(ctx, snapshot)
         return ToolResult(
             ok=True,
             output=render_page(snapshot),
@@ -252,7 +321,7 @@ class BrowserLookTool(Tool):
             )
         except BrowserError as exc:
             return _failure(exc)
-        _taint(ctx).mark("page", snapshot.url)
+        _saw(ctx, snapshot)
         output = render_page(snapshot)
         images: tuple[str, ...] = ()
         if screenshot:
@@ -346,7 +415,7 @@ class BrowserActTool(Tool):
             if result.ok:
                 return ToolResult.success("\n".join(lines))
             return ToolResult(ok=False, error="\n".join(lines), ran=True)
-        _taint(ctx).mark("page", snapshot.url)
+        _saw(ctx, snapshot)
         stuck = _observe(ctx, snapshot)
         lines.append(render_page(snapshot, max_nodes=AFTER_ACT_NODES))
         output = "\n".join(lines)

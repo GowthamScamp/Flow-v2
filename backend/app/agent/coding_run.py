@@ -171,7 +171,11 @@ class CodingRun:
             if left < 1:
                 return
             for result in await run_checks(
-                setup.sandbox, [check], cancel=self._cancel, timeout_s=left
+                setup.sandbox,
+                [check],
+                cancel=self._cancel,
+                timeout_s=left,
+                workspace=setup.workspace,
             ):
                 self._before[result.check] = result
 
@@ -239,7 +243,9 @@ class CodingRun:
         )
         results = [
             compared_with(result, self._before.get(result.check))
-            for result in await run_checks(setup.sandbox, checks, cancel=cancel)
+            for result in await run_checks(
+                setup.sandbox, checks, cancel=cancel, workspace=setup.workspace
+            )
         ]
         if cancel is not None and cancel.cancelled:
             await skipped("Stopped before the checks finished.")

@@ -218,6 +218,13 @@ def test_names_match_without_case_and_with_a_trailing_star() -> None:
         "consent.exe",
         "TeamViewer.exe",
         "mstsc.exe",
+        "wscript.exe",
+        "mshta.exe",
+        "pythonw.exe",
+        "python3.12.exe",
+        "git-bash.exe",
+        "ubuntu2204.exe",
+        "AutoHotkey64.exe",
     ],
 )
 def test_refused_apps(exe: str) -> None:
@@ -225,7 +232,23 @@ def test_refused_apps(exe: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "exe", ["explorer.exe", "msedge.exe", "chrome.exe", "Code.exe", "SearchHost.exe"]
+    "exe",
+    [
+        "explorer.exe",
+        "msedge.exe",
+        "chrome.exe",
+        "Code.exe",
+        "SearchHost.exe",
+        "SystemSettings.exe",
+        "WinStore.App.exe",
+        "PowerToys.PowerLauncher.exe",
+        "Everything.exe",
+        "TOTALCMD64.EXE",
+        "WinSCP.exe",
+        "Exodus.exe",
+        "electrum-4.5.exe",
+        "Ledger Live.exe",
+    ],
 )
 def test_ask_only_apps(exe: str) -> None:
     assert verdict_for(_app(exe)).level == "ask"
@@ -234,6 +257,11 @@ def test_ask_only_apps(exe: str) -> None:
 @pytest.mark.parametrize("exe", ["notepad.exe", "calc.exe", "WINWORD.EXE"])
 def test_ordinary_apps(exe: str) -> None:
     assert verdict_for(_app(exe)).level == "normal"
+
+
+def test_windows_settings_asks_by_its_app_id_too() -> None:
+    settings = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows"
+    assert verdict_for(_app("host.exe", aumid=settings)).level == "ask"
 
 
 def test_an_elevated_code_editor_is_refused_not_asked() -> None:

@@ -12,118 +12,24 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
-import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ...sandbox.git_reading import IGNORE_SUBMODULE_CONTENT, reading_environment
+from ...sandbox.git_reading import IGNORE_SUBMODULE_CONTENT
 from ...sandbox.jail import JailError, resolve_in_jail
-from ...sandbox.job import contain
-from ...sandbox.process import (
-    end_command,
-    scrubbed_environment,
-    subprocess_group_options,
-)
+from ...sandbox.protected import is_secret_path
 from ..base import ApprovalMode, ApprovalRequest, Tool, ToolContext, ToolResult
+from .gate import gate_secret_read
+from .git_history import secret_in_revision
+from .git_run import MAX_OUTPUT_CHARS
+from .git_run import run_git as _run_git
+from .masking import hide_secret_values
 
-_MAX_OUTPUT_CHARS = 120_000
 _TIMEOUT_SECONDS = 30.0
 #: A commit runs the project's own hooks, which lint and test: well past 30 s in
 #: many projects, and one stopped halfway leaves the repository locked.
 _COMMIT_TIMEOUT_SECONDS = 300.0
-#: Once git has exited, how long to wait for output still on its way. What it left
-#: running in the background (its own clean-up, a hook's server) may hold it open.
-_AFTER_EXIT_SECONDS = 1.0
-#: Names as they are: quoted and escaped, one with an accent named no file. And no
-#: program of the repository's own choosing runs just to look at it.
-_SETTINGS = (
-    "-c",
-    "core.quotePath=false",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "color.status=false",
-    "-c",
-    "status.relativePaths=true",
-)
-#: What only looks, and so runs nothing the repository names (git_reading.py).
-_READS = frozenset({"status", "diff", "log", "show", "branch", "rev-parse"})
 _BRANCH_NAME = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,120}(?<![./])$")
-
-
-@dataclass(frozen=True)
-class _Done:
-    returncode: int | None
-    stdout: str
-    stderr: str
-    timed_out: bool = False
-
-
-async def _run_git(git: str, workspace: Path, argv: list[str], limit: float) -> _Done:
-    """Run git, and end it with everything it started: stopping the turn or the
-    time limit used to leave a commit's hooks running."""
-
-    env = {
-        **scrubbed_environment(),
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_PAGER": "",
-        # Looking must not take the lock the user's own git needs.
-        "GIT_OPTIONAL_LOCKS": "0",
-    }
-    if argv[0] in _READS:
-        try:
-            env = await asyncio.to_thread(reading_environment, git, workspace, env)
-        except subprocess.SubprocessError as exc:
-            raise OSError(f"its settings could not be read ({exc})") from exc
-    options = subprocess_group_options()
-    if "creationflags" in options:
-        options["creationflags"] |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    process = await asyncio.create_subprocess_exec(
-        git,
-        *_SETTINGS,
-        *argv,
-        cwd=workspace,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-        **options,
-    )
-    job = contain(process.pid)
-    kept = (bytearray(), bytearray())
-
-    async def read(reader: asyncio.StreamReader | None, into: bytearray) -> None:
-        while reader is not None and (chunk := await reader.read(65_536)):
-            # Four bytes is the longest character: enough for the text shown.
-            into += chunk[: max(0, _MAX_OUTPUT_CHARS * 4 + 4 - len(into))]
-
-    reading = asyncio.gather(
-        read(process.stdout, kept[0]), read(process.stderr, kept[1])
-    )
-    clock = asyncio.get_running_loop().time
-    deadline, timed_out = clock() + limit, False
-    after_exit: float | None = None
-    try:
-        while not reading.done():
-            if process.returncode is not None:
-                after_exit = after_exit or clock() + _AFTER_EXIT_SECONDS
-                if clock() >= after_exit:
-                    break
-            elif clock() >= deadline:
-                timed_out = True
-                break
-            await asyncio.wait({reading}, timeout=0.1)
-        if not timed_out and process.returncode is None:
-            await asyncio.wait_for(process.wait(), timeout=_AFTER_EXIT_SECONDS)
-    except TimeoutError:
-        timed_out = True
-    finally:
-        reading.cancel()
-        await asyncio.gather(reading, return_exceptions=True)
-        await end_command(process, job)
-    out, err = (bytes(part).decode("utf-8", errors="replace") for part in kept)
-    return _Done(process.returncode, out, err, timed_out)
 
 
 class GitTool(Tool):
@@ -166,6 +72,8 @@ class GitTool(Tool):
         workspace = await asyncio.to_thread(Path(ctx.workspace_dir or ".").resolve)
         action = str(args["action"])
 
+        shown_secret = False
+
         async def git_run(argv: list[str]) -> ToolResult:
             limit = _COMMIT_TIMEOUT_SECONDS if argv[0] == "commit" else _TIMEOUT_SECONDS
             try:
@@ -185,9 +93,12 @@ class GitTool(Tool):
             output = done.stdout + (
                 f"\n{done.stderr}" if done.returncode and done.stderr else ""
             )
+            if not shown_secret:
+                # What the user has just allowed is shown as it is.
+                output = await hide_secret_values(output, workspace)
             output = output.strip() or "(no output)"
-            if len(output) > _MAX_OUTPUT_CHARS:
-                output = output[:_MAX_OUTPUT_CHARS] + "\n[output truncated]"
+            if len(output) > MAX_OUTPUT_CHARS:
+                output = output[:MAX_OUTPUT_CHARS] + "\n[output truncated]"
             if done.returncode:
                 return ToolResult.failure(f"git {argv[0]} failed: {output}")
             return ToolResult.success(output)
@@ -212,12 +123,23 @@ class GitTool(Tool):
                     ]
                 )
             if action == "diff":
+                path = jailed(str(args["path"])) if args.get("path") else ""
+                secret = path if is_secret_path(path) else None
+                if not await asyncio.to_thread((workspace / path).is_file):
+                    secret = secret or await secret_in_revision(
+                        git, workspace, "diff", staged=bool(args.get("staged"))
+                    )
+                if secret is not None:
+                    refused = await gate_secret_read(ctx, secret)
+                    if refused is not None:
+                        return refused
+                    shown_secret = True
                 argv = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"]
                 argv += ["--relative", IGNORE_SUBMODULE_CONTENT]
                 if args.get("staged"):
                     argv.append("--staged")
-                if args.get("path"):
-                    argv += ["--", jailed(str(args["path"]))]
+                if path:
+                    argv += ["--", path]
                 return await git_run(argv)
             if action == "log":
                 limit = int(args.get("limit") or 20)
@@ -239,6 +161,12 @@ class GitTool(Tool):
                     return ToolResult.failure(
                         "revision must be a commit, branch or tag name"
                     )
+                secret = await secret_in_revision(git, workspace, "show", revision)
+                if secret is not None:
+                    refused = await gate_secret_read(ctx, secret)
+                    if refused is not None:
+                        return refused
+                    shown_secret = True
                 return await git_run(
                     [
                         "show",
@@ -297,6 +225,8 @@ class GitTool(Tool):
                 return await git_run(["commit", "-m", message, *only])
         except JailError as exc:
             return ToolResult.failure(str(exc))
+        except OSError as exc:
+            return ToolResult.failure(f"could not run git: {exc}")
         return ToolResult.failure(f"unknown git action: {action}")
 
 

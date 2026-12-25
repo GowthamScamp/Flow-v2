@@ -159,6 +159,135 @@ def test_system_key_chords_are_r4(keys: str) -> None:
     assert SYSTEM_KEYS in risk.tags
 
 
+@pytest.mark.parametrize(
+    "keys",
+    [
+        "win",
+        "win+e",
+        "Win+I",
+        "win+v",
+        "super+d",
+        "command+r",
+        "cmd+space",
+        "windows key",
+        "ctrl+esc",
+        "alt+tab",
+        "alt+shift+tab",
+        "ctrl+alt+tab",
+        "alt+esc",
+        # Flow's own stop key.
+        "ctrl+alt+shift+s",
+        "Control+Alt+Shift+S",
+    ],
+)
+def test_keys_that_leave_the_window_are_r4(keys: str) -> None:
+    assert classify(Action("key", NOTEPAD, keys=keys)).level == "never"
+
+
+def test_the_stop_key_the_user_chose_is_r4_and_ordinary_shortcuts_are_not() -> None:
+    chosen = Action("key", NOTEPAD, keys="ctrl+shift+9")
+    assert classify(chosen, stop_key="Control+Shift+9").level == "never"
+    assert classify(chosen).level == "act"
+    for keys in ("ctrl+s", "tab", "shift+tab", "esc", "ctrl+shift+s", "alt+f"):
+        assert classify(Action("key", NOTEPAD, keys=keys)).level == "act"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Yes",
+        "OK",
+        "Okay",
+        "Yes, delete it",
+        "Replace",
+        "Don't Save",
+        "Don\u2019t Save",
+        "Do not save",
+        "Reset",
+        "Turn off",
+        "Authorize",
+        "Authorise app",
+        "Allow",
+        "Subscribe",
+        "Empty Trash",
+        "Empty Recycle Bin",
+        "Sign-in",
+        "Sign-up",
+        "Log out",
+        "Check-out",
+        "Overwrite",
+        "Run anyway",
+        "Senden",
+        "L\u00f6schen",
+        "Lo\u0308schen",
+        "Ja",
+        "Supprimer",
+        "Ne pas enregistrer",
+        "Oui",
+        "Eliminar",
+        "S\u00ed",
+        "Excluir",
+        "Elimina",
+        "Verwijderen",
+        "Usu\u0144",
+        "\u092d\u0947\u091c\u0947\u0902",
+        "\u0b85\u0ba9\u0bc1\u0baa\u0bcd\u0baa\u0bc1",
+        "\u0b9a\u0bb0\u0bbf",
+    ],
+)
+def test_more_buttons_that_cannot_be_taken_back_are_r3(name: str) -> None:
+    risk = classify(Action("click", NOTEPAD, Target("button", name)))
+
+    assert risk.level == "consequential"
+    assert CONSEQUENTIAL_CONTROL in risk.tags
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Save",
+        "Cancel",
+        "No",
+        "Next",
+        "Open",
+        "Bookmarks",
+        "Token",
+        "Jacket",
+        "Runner",
+        "Callout",
+        "Is this OK?",
+        "Notebook",
+        "Contact us",
+    ],
+)
+def test_everyday_buttons_still_need_no_question(name: str) -> None:
+    assert classify(Action("click", NOTEPAD, Target("button", name))).level == "act"
+
+
+@pytest.mark.parametrize(
+    "exe", ["LINE.exe", "Viber.exe", "WeChat.exe", "Mattermost.exe", "Element.exe"]
+)
+def test_enter_sends_in_other_chat_apps_too(exe: str) -> None:
+    assert classify(Action("key", _app(exe), keys="enter")).level == "consequential"
+
+
+@pytest.mark.parametrize("name", ["Message", "Type a message", "Reply to Asha", "Chat"])
+def test_enter_in_a_box_for_a_message_is_r3_in_any_app(name: str) -> None:
+    box = Target("Edit", name)
+    app = _app("someones-app.exe")
+
+    for action in (
+        Action("key", app, box, keys="enter"),
+        Action("type", app, box, text="on my way\n"),
+        Action("type", app, box, text="one\u2028two"),
+    ):
+        risk = classify(action)
+        assert risk.level == "consequential" and SENDS_MESSAGE in risk.tags
+    assert classify(Action("type", app, box, text="on my way")).level == "type"
+    notes = Target("Edit", "Notes")
+    assert classify(Action("key", app, notes, keys="enter")).level == "act"
+
+
 def test_a_class_only_goes_up_and_keeps_every_reason_tag() -> None:
     risk = classify(
         Action("click", TEAMS, Target("button", "Send"), keys="enter", foreground=True)

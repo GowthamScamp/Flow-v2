@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from app.browser.session import BrowserAction, PageNode
-from app.tools.browser.safety import classify_step, rule
+from app.tools.browser.safety import classify_step, rule, user_wrote
 
 
 def _verdict(
@@ -45,6 +45,25 @@ def test_a_key_that_clicks_asks_as_the_click_does(
     node: PageNode, action: BrowserAction, text: str | None
 ) -> None:
     assert _verdict(node, action, text) == "ask"
+
+
+@pytest.mark.parametrize("name", ["Message", "Reply\u2026", "Write a comment"])
+def test_enter_in_a_box_for_a_message_sends_it(name: str) -> None:
+    assert _verdict(_node("textbox", name), "press", "Enter") == "ask"
+    assert _verdict(_node("textbox", name), "press", "Tab") == "allow"
+    assert _verdict(_node("textbox", "City"), "press", "Enter") == "allow"
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\u2028", "\nand more"])
+def test_a_line_break_is_never_the_users_own_words(end: str) -> None:
+    said = "tell her hello\nand more"
+    assert user_wrote("hello", said)
+    assert not user_wrote(f"hello{end}", said)
+
+
+@pytest.mark.parametrize("keys", ["win+r", "alt+tab", "ctrl+esc"])
+def test_system_keys_are_refused_in_a_page_too(keys: str) -> None:
+    assert _verdict(None, "press", keys) == "deny"
 
 
 @pytest.mark.parametrize("keys", ["shift+enter", "Ctrl+Enter", " enter "])

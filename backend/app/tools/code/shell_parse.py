@@ -43,6 +43,18 @@ class SimpleCommand:
     #: The shells inside the shell it runs in, outermost first: ``( )`` starts one, and
     #: ``$( )`` does.
     shells: tuple[int, ...] = ()
+    #: Whose rules its words follow: "cmd" or "powershell" for a command given to one
+    #: of them, "" for this machine's own shell (shell_reading.py).
+    language: str = ""
+    #: A line of a here-document that no shell runs: text on its way to a file, or
+    #: code for another program.
+    written: bool = False
+    #: The here-document it reads.
+    text: str = ""
+    #: Its arguments come from the command before it, as with ``xargs``.
+    fed: bool = False
+    #: Another way to read a command that is in the list already.
+    other_reading: bool = False
 
 
 @dataclass
@@ -51,6 +63,29 @@ class ParsedCommand:
     commands: list[SimpleCommand] = field(default_factory=list)
     #: Why it could not be read to the end, or None if it could.
     opaque: str | None = None
+
+
+#: What runs the lines it is given as commands, so a here-document for one is no text.
+_RUNS_ITS_INPUT = frozenset(
+    {
+        "ash",
+        "bash",
+        "cmd",
+        "dash",
+        "eval",
+        "fish",
+        "ksh",
+        "parallel",
+        "powershell",
+        "pwsh",
+        "sh",
+        "source",
+        "ssh",
+        "wsl",
+        "xargs",
+        "zsh",
+    }
+)
 
 
 class _Unreadable(Exception):
@@ -70,6 +105,10 @@ class _Parser:
         self.current = SimpleCommand()
         self.word: list[str] | None = None
         self.pending: str | None = None
+        #: Commands of this line that read a here-document, and where the text of
+        #: the last one ends.
+        self.readers: list[SimpleCommand] = []
+        self.text_until = 0
 
     def add(self, piece: str) -> None:
         if self.word is None:
@@ -94,8 +133,44 @@ class _Parser:
         if self.current.words or self.current.redirects:
             self.current.after = operator
             self.current.shells = self.shells
+            self.current.written = self.at < self.text_until
             self.out.append(self.current)
+            if any(sign == "<<" for sign, _ in self.current.redirects):
+                self.readers.append(self.current)
         self.current = SimpleCommand(piped=operator in {"|", "|&"}, before=operator)
+
+    def here_documents(self) -> None:
+        """At the start of a line: find where the text of the here-documents asked
+        for on the last one ends, if no shell is to run it."""
+
+        readers, self.readers = self.readers, []
+        if self.at < self.text_until:
+            return
+        runs = any(
+            word.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+            in _RUNS_ITS_INPUT
+            for item in readers
+            for word in item.words
+        )
+        at = self.at
+        for item in readers:
+            for sign, target in item.redirects:
+                if sign != "<<":
+                    continue
+                name = target.removeprefix("-")
+                start = at
+                while at < len(self.text):
+                    end = self.text.find("\n", at)
+                    end = len(self.text) if end < 0 else end
+                    line = self.text[at:end]
+                    at = end + 1
+                    if (line.lstrip("\t") if name != target else line) == name:
+                        item.text += self.text[start : at - len(line) - 1]
+                        break
+                else:
+                    return
+        if readers and not runs:
+            self.text_until = at
 
     def nested(self, inner: str) -> None:
         if len(self.shells) >= _MAX_DEPTH:
@@ -153,9 +228,10 @@ class _Parser:
         following = text[self.at + 1] if self.at + 1 < len(text) else ""
         if following == "(":
             end = self.closing_paren(self.at + 2)
-            self.nested(text[self.at + 2 : end])
+            inner = text[self.at + 2 : end]
+            self.nested(inner)
             self.current.expands = True
-            self.add("$()")
+            self.add("$PWD" if inner.strip() == "pwd" else "$()")
             self.at = end + 1
             return
         if following == "{":
@@ -188,9 +264,10 @@ class _Parser:
         end = self.text.find("`", self.at + 1)
         if end < 0:
             raise _Unreadable("an unclosed backtick")
-        self.nested(self.text[self.at + 1 : end])
+        inner = self.text[self.at + 1 : end]
+        self.nested(inner)
         self.current.expands = True
-        self.add("``")
+        self.add("$PWD" if inner.strip() == "pwd" else "``")
         self.at = end + 1
 
     def double_quoted(self) -> None:
@@ -256,6 +333,8 @@ class _Parser:
             elif char == "\n":
                 self.end_command()
                 self.at += 1
+                if self.readers:
+                    self.here_documents()
             elif char == "#" and self.word is None:
                 newline = text.find("\n", self.at)
                 self.at = length if newline < 0 else newline
@@ -273,6 +352,8 @@ class _Parser:
                 # $'\x2eenv' is .env: Bash works out what the quotes hold.
                 self.current.expands = True
                 self.at += 1
+                if text[self.at] == "'":
+                    self.add("$''")
             elif char == "$":
                 self.dollar()
             elif char == "`":

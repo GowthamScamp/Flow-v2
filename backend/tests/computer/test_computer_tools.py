@@ -14,7 +14,8 @@ import io
 import json
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,7 @@ WINDOWS = [
     WindowRef("30", 300, 30, "Edge", "Bank - Edge"),
 ]
 ELEMENTS = (
-    Element(1, "Button", "OK"),
+    Element(1, "Button", "Bold"),
     Element(2, "Button", "Send"),
     Element(3, "Edit", "Body", value="draft"),
     Element(4, "Edit", "Password", is_password=True),
@@ -1006,11 +1007,261 @@ async def test_waiting_for_an_answer_does_not_keep_the_screen_from_others() -> N
     answer.set()
     result = await asyncio.wait_for(pending, 5)
 
-    # The other task used this window meanwhile, so what the first one saw is
-    # out of date: it looks again rather than act on it.
+    # The other task has looked at this window meanwhile, and nothing in it has
+    # changed: Flow saw that for itself before it did the step.
     assert "to the front" in approvals.requests[0].summary
-    assert not result.ok and "stale" in (result.error or "")
+    assert result.ok and len(desktop.acts) == 2
     assert SCREEN.holder is None
+
+
+class _Meanwhile(Approvals):
+    """The user takes their time, and something happens before they say yes."""
+
+    def __init__(self, happens: Callable[[], None]) -> None:
+        super().__init__()
+        self.happens = happens
+
+    async def __call__(self, request: ApprovalRequest) -> ApprovalDecision:
+        self.happens()
+        return await super().__call__(request)
+
+
+def _retitled(desktop: FakeDesktop, title: str) -> None:
+    desktop.windows[0] = dataclasses.replace(desktop.windows[0], title=title)
+
+
+@pytest.mark.parametrize(
+    "elements",
+    [
+        # The button moved, and another one is in its place; or it is gone.
+        (Element(1, "Button", "Send"), Element(2, "Button", "Delete")),
+        (Element(1, "Button", "Bold"),),
+        (Element(2, "Edit", "Send", is_password=True),),
+    ],
+)
+async def test_a_yes_is_only_for_what_the_question_showed(
+    elements: tuple[Element, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desktop = FakeDesktop()
+    approvals = _Meanwhile(lambda: monkeypatch.setitem(globals(), "ELEMENTS", elements))
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    step = {"window": "10", "action": "click", "element": 2}
+    result = await act.execute(step, ctx)
+
+    assert len(approvals.requests) == 1
+    assert not result.ok and result.error == computer.MOVED_ON
+    assert desktop.acts == []
+    # What is there now has not been shown to the model, so it has to look.
+    again = await act.execute({**step, "element": 1}, ctx)
+    assert not again.ok and "Look first" in (again.error or "")
+
+
+async def test_nor_for_another_window_or_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = dataclasses.replace(APPS[10], pid=101, exe_path=r"C:\Temp\notepad.exe")
+
+    def replaced(desktop: FakeDesktop) -> None:
+        desktop.windows[0] = dataclasses.replace(desktop.windows[0], pid=101)
+        monkeypatch.setitem(APPS, 10, other)
+
+    def retitled(desktop: FakeDesktop) -> None:
+        _retitled(desktop, "payroll.txt - Notepad")
+
+    def closed(desktop: FakeDesktop) -> None:
+        desktop.windows.pop(0)
+
+    for happens in (retitled, closed, replaced):
+        desktop = FakeDesktop()
+        ctx = _ctx(desktop, _Meanwhile(partial(happens, desktop)), act=[10])
+        _, look, act = _tools()
+        await _looked(ctx, look)
+        step = {"window": "10", "action": "click", "element": 2}
+        assert not (await act.execute(step, ctx)).ok
+        assert desktop.acts == []
+
+
+async def test_a_title_that_counts_or_marks_is_the_same_window() -> None:
+    desktop = FakeDesktop()
+    approvals = _Meanwhile(lambda: _retitled(desktop, "(2) *notes.txt - Notepad"))
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "click", "element": 2}, ctx)
+
+    assert result.ok and len(desktop.acts) == 1
+
+
+def _rows(*names: str) -> tuple[Element, ...]:
+    """A list whose every row has a Delete of its own."""
+
+    return tuple(
+        element
+        for at, name in enumerate(names)
+        for element in (
+            Element(2 * at + 1, "ListItem", name),
+            Element(2 * at + 2, "Button", "Delete"),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        # A row went from the top, came in there, or two changed places.
+        _rows("Invoice 2", "Invoice 3", "Invoice 4"),
+        _rows("New", "Invoice 1", "Invoice 2", "Invoice 3"),
+        _rows("Invoice 2", "Invoice 1", "Invoice 3"),
+    ],
+)
+async def test_the_same_button_in_another_row_is_another_button(
+    after: tuple[Element, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = _rows("Invoice 1", "Invoice 2", "Invoice 3")
+    monkeypatch.setitem(globals(), "ELEMENTS", rows)
+    desktop = FakeDesktop()
+    desktop.same_state = True
+    changes = _Meanwhile(lambda: monkeypatch.setitem(globals(), "ELEMENTS", after))
+    ctx = _ctx(desktop, changes, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    step = {"window": "10", "action": "click", "element": 4}
+
+    result = await act.execute(step, ctx)
+
+    assert not result.ok and result.error == computer.MOVED_ON
+    assert desktop.acts == []
+
+
+async def test_a_list_that_stayed_as_it_was_is_acted_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(globals(), "ELEMENTS", _rows("Invoice 1", "Invoice 2"))
+    desktop = FakeDesktop()
+    desktop.same_state = True
+    ctx = _ctx(desktop, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "click", "element": 4}, ctx)
+
+    assert result.ok and len(desktop.acts) == 1
+
+
+async def test_rows_told_apart_by_nothing_near_them_need_the_whole_window_the_same(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Icons with no names between: the buttons look alike for as far as is compared.
+    same = tuple(Element(at, "Button", "Delete") for at in range(1, 10))
+    before = (Element(0, "Text", "3 files"), *same)
+    monkeypatch.setitem(globals(), "ELEMENTS", before)
+    desktop = FakeDesktop()
+    desktop.same_state = True
+    after = (Element(0, "Text", "2 files"), *same)
+    changes = _Meanwhile(lambda: monkeypatch.setitem(globals(), "ELEMENTS", after))
+    ctx = _ctx(desktop, changes, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "click", "element": 6}, ctx)
+
+    assert not result.ok and desktop.acts == []
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "same"),
+    [
+        ("Invoice 1001 - Word", "Invoice 1002 - Word", False),
+        ("Chat with Asha", "Chat with Ravi", False),
+        ("Inbox - Mail", "(3) Inbox - Mail", True),
+        ("(3) Inbox - Mail", "(12+) Inbox - Mail", True),
+        ("notes.txt - Notepad", "*notes.txt - Notepad", True),
+        ("notes.txt - Notepad", "notes.txt* - Notepad", True),
+        ("app.py - Code", "(1) \u25cf app.py - Code", True),
+        ("Report (1).docx - Word", "Report (2).docx - Word", False),
+    ],
+)
+def test_only_counts_and_marks_may_change_in_a_title(
+    before: str, after: str, same: bool
+) -> None:
+    window = WINDOWS[0]
+    pair = [(dataclasses.replace(window, title=t), APPS[10]) for t in (before, after)]
+    assert computer._same_window(pair[0], pair[1]) is same
+
+
+async def test_a_key_is_not_pressed_at_something_that_came_up_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = (Element(1, "Button", "Send"), Element(2, "ListItem", "row"))
+    monkeypatch.setitem(globals(), "ELEMENTS", before)
+    dialog = (*before, Element(9, "Button", "Delete everything"))
+    desktop = FakeDesktop()
+    approvals = _Meanwhile(lambda: monkeypatch.setitem(globals(), "ELEMENTS", dialog))
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "key", "keys": "enter"}, ctx)
+
+    assert len(approvals.requests) == 1
+    assert not result.ok and result.error == computer.MOVED_ON
+    assert desktop.acts == []
+
+
+async def test_without_a_question_there_is_no_second_look() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    assert (
+        await act.execute({"window": "10", "action": "click", "element": 1}, ctx)
+    ).ok
+    assert desktop.looks == 2  # the one asked for, and the one after the step
+
+
+async def test_a_look_goes_to_the_window_the_user_said_yes_to() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, _Meanwhile(lambda: _retitled(desktop, "payroll.txt")))
+    _, look, _act = _tools()
+
+    result = await look.execute({"window": "10"}, ctx)
+
+    assert not result.ok and desktop.looks == 0
+
+
+async def test_the_users_own_stop_key_is_never_pressed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(computer, "_stop_key", lambda: "Control+Shift+9")
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+    await act.execute({"window": "10", "action": "click", "element": 3}, ctx)
+    done = len(desktop.acts)
+    for keys in ("ctrl+shift+9", "ctrl+alt+shift+s"):
+        result = await act.execute({"window": "10", "action": "key", "keys": keys}, ctx)
+        assert not result.ok and "never presses" in (result.error or "")
+    assert len(desktop.acts) == done and approvals.requests == []
+
+
+def test_the_stop_key_comes_from_the_settings() -> None:
+    from app.services import get_settings_service
+
+    service = get_settings_service()
+    before = service.get_settings()
+    chosen = before.model_copy(deep=True)
+    chosen.desktop.stop_key = "Control+Shift+9"
+    service.save_settings(chosen)
+    try:
+        assert computer._stop_key() == "Control+Shift+9"
+    finally:
+        service.save_settings(before)
 
 
 async def test_where_the_keys_go_is_forgotten_when_another_task_used_the_window() -> (
@@ -1192,7 +1443,7 @@ async def test_enter_after_a_click_that_opened_a_dialog_asks(
 ) -> None:
     # Flow took the button it had clicked for the focus, and the dialog's own
     # default button, Delete, was pressed without a question.
-    before = (Element(1, role, "Clear history"), Element(2, "ListItem", "row"))
+    before = (Element(1, role, "More options"), Element(2, "ListItem", "row"))
     dialog = (Element(8, "Text", "Delete everything?"), Element(9, "Button", "Delete"))
     monkeypatch.setitem(globals(), "ELEMENTS", before)
     desktop = _Changing(monkeypatch, (*before, *dialog))

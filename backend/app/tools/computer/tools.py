@@ -12,6 +12,8 @@ app/computer/driver.py). Flow's permission layer is the boundary (PLAN §2):
 - each action counts against the task's ``ActionBudget``, and a window that
   stops changing ends the run;
 - an action names the state it was chosen from, and a stale one is refused;
+- a step the user was asked about is done only where it was chosen: the answer
+  may take minutes, so the window is looked at again first;
 - what a window shows is spotlighted as untrusted screen content and taints
   the chat (``"screen"``); a screenshot is taken only when asked for.
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -50,6 +53,8 @@ if TYPE_CHECKING:
         WindowRef,
         WindowState,
     )
+
+_log = logging.getLogger(__name__)
 
 CAPABILITY = "computer_use"
 SOURCE = "screen"
@@ -243,6 +248,32 @@ MAX_TEXT = 5_000
 MAX_APP_NAME = 80
 
 
+#: What comes and goes in the title of one and the same window: a count of unread
+#: messages in front, and the mark of an unsaved file.
+_COMES_AND_GOES = re.compile(
+    r"^\s*(?:\(\d+\+?\)\s*)?(?:[*\u2022\u25cf]\s*)?|\*(?=\s+[-\u2013\u2014]\s|$)"
+)
+#: How many elements with something to read on each side of one tell where it is.
+_NEIGHBOURS = 3
+MOVED_ON = (
+    "The window changed while the user was being asked, so Flow did nothing. Call "
+    "computer_look again and choose from what it shows now."
+)
+
+
+def _stop_key() -> str:
+    """The user's own stop key, or the one Flow comes with."""
+
+    from ...access.risk import DEFAULT_STOP_KEY
+    from ...services import get_settings_service
+
+    try:
+        return get_settings_service().store.get_settings().desktop.stop_key
+    except Exception:  # Whatever keeps it from being read, a step is still judged.
+        _log.warning("The stop key setting could not be read", exc_info=True)
+        return DEFAULT_STOP_KEY
+
+
 #: Whose step was the last one in each window: only that task knows where its
 #: focus is.
 _LAST_ACTOR: weakref.WeakValueDictionary[str, Memory] = weakref.WeakValueDictionary()
@@ -254,6 +285,8 @@ class Memory:
 
     def __init__(self) -> None:
         self.states: dict[str, WindowState] = {}
+        #: The words each window's latest look was narrowed to.
+        self.finds: dict[str, str | None] = {}
         self.shots: dict[str, str] = {}
         #: The element each window's keys go to, as far as Flow knows: set by its
         #: own click, focus or type on an element, forgotten after a key press
@@ -265,7 +298,7 @@ class Memory:
         #: Windows whose latest state may leave elements out.
         self.partial: set[str] = set()
 
-    def saw(self, state: WindowState, *, whole: bool = True) -> None:
+    def saw(self, state: WindowState, *, find: str | None = None) -> None:
         """Remember a window's latest state. A look narrowed to some words does
         not show that a control seen before has gone."""
 
@@ -273,7 +306,8 @@ class Memory:
 
         window = state.window.window_id
         self.states[window] = state
-        partial = state.truncated or not whole
+        self.finds[window] = find
+        partial = state.truncated or find is not None
         (self.partial.add if partial else self.partial.discard)(window)
         before = self.risky.pop(window, None)
         for element in state.elements:
@@ -370,7 +404,7 @@ def _decide(
     foreground: bool = False,
 ) -> Decision:
     from ...access.policy import decide
-    from ...access.risk import Action
+    from ...access.risk import DEFAULT_STOP_KEY, Action
     from ..browser.safety import user_wrote
 
     action = Action(
@@ -388,6 +422,7 @@ def _decide(
         user_wrote_text=user_wrote(text or "", ctx.user_text),
         mode="deny" if _mode(ctx) == "deny" else None,
         flow_pids=flow_pids(),
+        stop_key=_stop_key() if keys else DEFAULT_STOP_KEY,
     )
 
 
@@ -464,6 +499,48 @@ async def _resolve(
             "That window now belongs to another app. Call computer_apps again."
         )
     return window, app
+
+
+def _same_window(
+    before: tuple[WindowRef, AppIdentity], after: tuple[WindowRef, AppIdentity]
+) -> bool:
+    """Whether what is behind a window's id is still the app, and the page or
+    document, the user was asked about."""
+
+    (old, app), (new, now) = before, after
+    return (
+        old.hwnd == new.hwnd
+        and app.pid == now.pid
+        and app.exe_path == now.exe_path
+        and app.elevated == now.elevated
+        and _COMES_AND_GOES.sub("", old.title) == _COMES_AND_GOES.sub("", new.title)
+    )
+
+
+def _place_of(state: WindowState, index: int) -> tuple[tuple[object, ...], ...] | None:
+    """An element with what is around it, or None if it is not there.
+
+    Every row of a list has its Delete, and when the list moves up the same index is
+    another row's. So the elements next to it count, and where that cannot tell one
+    from another, everything the window shows."""
+
+    here = next((at for at, e in enumerate(state.elements) if e.index == index), None)
+    if here is None:
+        return None
+
+    def said(element: Element) -> tuple[object, ...]:
+        return element.role, element.name, element.value, element.is_password
+
+    it = said(state.elements[here])
+    speaks = [
+        (at, said(element))
+        for at, element in enumerate(state.elements)
+        if element.name or element.value
+    ]
+    before = [what for at, what in speaks if at < here][-_NEIGHBOURS:]
+    after = [what for at, what in speaks if at > here][:_NEIGHBOURS]
+    twins = [what for at, what in speaks if at != here and what == it]
+    return (it, *before, *after, (state.text,) if twins else ())
 
 
 def _offer_grant(ctx: ToolContext, app: AppIdentity, offer: str) -> None:
@@ -712,6 +789,13 @@ class ComputerLookTool(Tool):
         )
         if refused is not None:
             return refused
+        if decision.verdict == "ask":
+            again = await _resolve(ctx, desktop, window.window_id)
+            if isinstance(again, ToolResult):
+                return again
+            if not _same_window((window, app), again):
+                return ToolResult.failure(MOVED_ON)
+            window, app = again
         from ...computer.driver import DriverError
 
         find = str(args.get("find") or "").strip() or None
@@ -725,7 +809,7 @@ class ComputerLookTool(Tool):
                 )
             except DriverError as exc:
                 return _failure(exc)
-        self._memory.saw(state, whole=find is None)
+        self._memory.saw(state, find=find)
         _taint(ctx).mark("screen", app.label)
         output = _state_text(window, app, state)
         images: tuple[str, ...] = ()
@@ -944,6 +1028,14 @@ class ComputerActTool(Tool):
         )
         if refused is not None:
             return refused
+        if decision.verdict == "ask":
+            checked = await self._still_there(
+                ctx, desktop, (window, app), found, action
+            )
+            if isinstance(checked, ToolResult):
+                return checked
+            latest, window, app = checked
+            state_id = latest.state_id
         budget = _budget(ctx)
         try:
             await budget.admit()
@@ -979,8 +1071,8 @@ class ComputerActTool(Tool):
                         return self._done_unseen(ctx, window, app, result, exc)
                     break
             # Asked with the screen let go: the user may take minutes to answer,
-            # and another task need not wait for that. If one uses this window
-            # meanwhile, the state is out of date and the step is refused.
+            # and another task need not wait for that. What it does to this window
+            # meanwhile is seen by the look before the step is done.
             front = _decide(
                 ctx,
                 kind,
@@ -1001,6 +1093,13 @@ class ComputerActTool(Tool):
             )
             if refused is not None:
                 return refused
+            checked = await self._still_there(
+                ctx, desktop, (window, app), found, action
+            )
+            if isinstance(checked, ToolResult):
+                return checked
+            latest, window, app = checked
+            state_id = latest.state_id
             foreground = True
         # What a step brings up may take the focus: a dialog, a sign-in.
         new = (
@@ -1040,6 +1139,47 @@ class ComputerActTool(Tool):
             output=output,
             details={"window": window.window_id, "app": app.label, "action": action},
         )
+
+    async def _still_there(
+        self,
+        ctx: ToolContext,
+        desktop: Desktop,
+        asked: tuple[WindowRef, AppIdentity],
+        found: Element | None,
+        action: str,
+    ) -> tuple[WindowState, WindowRef, AppIdentity] | ToolResult:
+        """The window after the user has answered, if the step still means what the
+        question said: the same app and window, and the same control with the same
+        around it. For a key, nothing new that it could press."""
+
+        from ...computer.driver import DriverError
+
+        window, app = asked
+        before = self._memory.states[window.window_id]
+        again = await _resolve(ctx, desktop, window.window_id)
+        if isinstance(again, ToolResult):
+            return again
+        if not _same_window(asked, again):
+            return ToolResult.failure(MOVED_ON)
+        window, app = again
+        async with _on_screen(ctx, app.label) as blocked:
+            if blocked is not None:
+                return ToolResult.failure(blocked)
+            try:
+                find = self._memory.finds.get(window.window_id)
+                state = await desktop.window_state(window, find=find)
+            except DriverError as exc:
+                return _failure(exc)
+        if found is not None:
+            place = _place_of(state, found.index)
+            same = place is not None and place == _place_of(before, found.index)
+        else:
+            same = action != "key" or not _alarming(state) - _alarming(before)
+        if not same:
+            self._memory.states.pop(window.window_id, None)
+            return ToolResult.failure(MOVED_ON)
+        self._memory.saw(state, find=find)
+        return state, window, app
 
     def _done_unseen(
         self,

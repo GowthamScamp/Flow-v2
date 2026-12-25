@@ -132,6 +132,7 @@ def classify_step(
         Action,
         classify,
         key_chord,
+        writes_to_someone,
     )
 
     step = Step("type", ("types_text",)) if action == "type" else Step("act")
@@ -174,7 +175,9 @@ def classify_step(
                 step, "consequential", SIGN_IN, "This submits a sign-in form."
             )
     if action == "press" and is_enter(text):
-        if node.multiline:
+        if node.multiline or (
+            node.role in _TEXT_ROLES and writes_to_someone(node.name)
+        ):
             step = _raise(
                 step,
                 "consequential",
@@ -196,8 +199,11 @@ def classify_step(
 
 
 def user_wrote(text: str, user_text: str) -> bool:
-    """Whether ``text`` is the user's own words from this turn."""
+    """Whether ``text`` is the user's own words from this turn. A line break never is:
+    typed, it is the Enter key, which sends what is in a chat."""
 
+    if len(f"{text}.".splitlines()) > 1:
+        return False
     wanted = " ".join(text.split()).casefold()
     return bool(wanted) and wanted in " ".join(user_text.split()).casefold()
 
