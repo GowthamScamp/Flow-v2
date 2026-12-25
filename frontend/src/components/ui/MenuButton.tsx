@@ -164,6 +164,9 @@ export function MenuButton<T extends string>({
             focusItem(active);
           }}
           onCloseAutoFocus={(event) => event.preventDefault()}
+          // Radix hears Escape first and takes the list away before the list's own
+          // keys do: the focus, left on nothing, started again at the window's edge.
+          onEscapeKeyDown={() => buttonRef.current?.focus()}
           onPointerDownOutside={(event) => {
             // The button's own click closes it; closed here first, it reopened.
             const { target } = event;

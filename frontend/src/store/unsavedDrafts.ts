@@ -1,3 +1,4 @@
+import { keepsHistory } from "../lib/keepsHistory";
 import { useApp } from "./app";
 
 /**
@@ -85,7 +86,7 @@ function load(): void {
 }
 
 function mayStore(): boolean {
-  return useApp.getState().bootstrap?.settings.privacy?.retain_history !== false;
+  return keepsHistory(useApp.getState().bootstrap);
 }
 
 /** The drafts to keep in storage, the one typed in last first. */

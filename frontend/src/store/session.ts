@@ -22,6 +22,7 @@ import { ACTIVE_RUN_STATUSES } from "./runs";
 import { toast } from "./toasts";
 import { useApp } from "./app";
 import { isNotFound } from "../lib/apiErrors";
+import { keepsHistory } from "../lib/keepsHistory";
 import { webSearchMode } from "../lib/webSearch";
 import type {
   AgentState,
@@ -364,6 +365,9 @@ export interface SessionState {
    * so they are read from the store and this is what ends the wait.
    */
   historyLoaded: boolean;
+  /** What is on screen is more than the agent knows: with history off, a change
+   * of its rules (reopenWith) ended what it remembered. */
+  forgotAbove: boolean;
   researchBasis: ResearchBasis;
   researchWebAvailable: boolean;
   researchWarning: string | null;
@@ -1144,7 +1148,13 @@ export const useSession = create<SessionState>((set, get, api) => {
     // One that is still being looked for is forgotten when that ends.
     if (last && !lookedFor.has(last.itemId)) forgetUnheard(last);
     // Asked again, nothing was typed.
-    if (!outgoing || !sessionId || outgoing.regenerated) return;
+    if (
+      !outgoing ||
+      !sessionId ||
+      outgoing.regenerated ||
+      !keepsHistory(useApp.getState().bootstrap)
+    )
+      return;
     const { text, attachments, queued, sentAt } = outgoing;
     keepUnheard((kept) => [...kept, { sessionId, text, attachments, queued, sentAt }]);
   }
@@ -1453,6 +1463,20 @@ export const useSession = create<SessionState>((set, get, api) => {
             if (shown && !wasReady && get().timeline.length) {
               // Nothing ran since: redrawn from what is stored, the same chat
               // would only jump.
+              const known = (event.history ?? []).filter((item) => item.role === "user").length;
+              const asked = get().timeline.filter((item) => item.kind === "user").length;
+              // With history off the agent knew this only while it was connected.
+              const forgotAbove = !keepsHistory(useApp.getState().bootstrap) && known < asked;
+              set({ forgotAbove });
+              if (forgotAbove) {
+                toast({
+                  level: "info",
+                  title: "The agent starts afresh here",
+                  message:
+                    "History is off, so changing how it may act also ended what it remembers. " +
+                    "It no longer knows what is above.",
+                });
+              }
               event = { ...event, history: [] };
               void adoptStoredPrompts();
             } else if (get().outgoing && get().timeline.length) {
@@ -1624,6 +1648,7 @@ export const useSession = create<SessionState>((set, get, api) => {
     reconnectAttempt: 0,
     connectionHalted: false,
     historyLoaded: false,
+    forgotAbove: false,
     researchBasis: "model_knowledge",
     researchWebAvailable: false,
     researchWarning: null,
@@ -1675,7 +1700,14 @@ export const useSession = create<SessionState>((set, get, api) => {
       // First of all: from here on nothing can reach the agent under the old
       // rules, nor use what was allowed for the rest of a turn.
       retireConnection();
-      set({ approval: null, autoApproveWrites: false, autoApproveWeb: false });
+      set({
+        approval: null,
+        autoApproveWrites: false,
+        autoApproveWeb: false,
+        // A message that was still connecting stays in its box, and the box must
+        // not wait for it. One that waits for an earlier change goes on waiting.
+        ...(earlier ? {} : { submitting: false }),
+      });
       let saved = false;
       try {
         // In the order they were chosen, whatever each save takes.
@@ -2100,6 +2132,7 @@ const FRESH = {
   submitting: false,
   connectionHalted: false,
   historyLoaded: false,
+  forgotAbove: false,
   agentState: "idle" as AgentState,
   researchBasis: "model_knowledge" as ResearchBasis,
   researchWebAvailable: false,

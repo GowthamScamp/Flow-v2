@@ -717,6 +717,16 @@ describe("Workbench: carrying out an approved plan", () => {
     expect(useToasts.getState().toasts).toEqual([]);
   });
 
+  it("sends the plan along when the agent forgot it as the mode changed", async () => {
+    // With history off: told only to go ahead, it would have guessed at a plan.
+    await approve();
+    await act(async () => useSession.setState({ connected: true, forgotAbove: true }));
+    expect(sendPrompt).toHaveBeenCalledWith(
+      expect.stringMatching(/^The plan is approved[\s\S]*The plan$/),
+    );
+    useSession.setState({ forgotAbove: false });
+  });
+
   it("never tells another session that was opened meanwhile", async () => {
     await approve();
     await act(async () => useSession.setState({ sessionId: "s2", connected: false }));

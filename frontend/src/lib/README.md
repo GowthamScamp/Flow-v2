@@ -25,6 +25,7 @@ Helpers with no UI of their own.
 | `syntaxHighlight.ts`                      | Code highlighting with Shiki, loaded lazily                          |
 | `modeMemory.ts`                           | What each mode was showing when the user left it                     |
 | `recentWorkspaces.ts`                     | Recently used workspaces                                             |
+| `keepsHistory.ts`                         | Whether history is kept, so what is typed may be stored              |
 | `returnFocus.ts`                          | Returns focus after a dialog opened from a shortcut closes           |
 | `rollback.ts`                             | What a rollback will do, led by what could be lost                   |
 | [`storage/`](storage/README.md)           | Migrating preferences saved under earlier product names              |

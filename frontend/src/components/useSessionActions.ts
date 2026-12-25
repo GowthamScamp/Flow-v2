@@ -25,7 +25,7 @@ const UNDO_MS = 60_000;
  * next one moves up under the pointer, so the second half of a double-click
  * deleted a task nobody chose.
  */
-export const ONE_DELETE_MS = 600;
+export const ONE_DELETE_MS = 500;
 
 /**
  * Take what was typed for a deleted task off this computer: its unsent message
@@ -136,6 +136,8 @@ export function useSessionActions(
       offerUndo([session], typed);
       return true;
     } catch (cause) {
+      // Nothing went, so pressing it again at once means it.
+      useTaskLists.setState({ lastDeleteAt: null });
       setError(cause instanceof Error ? cause.message : String(cause));
       return false;
     }

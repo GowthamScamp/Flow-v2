@@ -277,6 +277,9 @@ for (const scheme of ["light", "dark"] as const) {
 
       // The lists Windows still draws, in Settings: their text on their own ground.
       await page.keyboard.press("Escape");
+      // Closed with a key, it gives the focus back to its button.
+      await expect(list).toHaveCount(0);
+      await expect(agentMode(page)).toBeFocused();
       await page.goto("/coding/new?settings=permissions");
       const option = page.locator(".settings-drawer select option").first();
       await option.waitFor({ state: "attached" });

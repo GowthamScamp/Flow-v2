@@ -24,7 +24,7 @@ import { isNotFound } from "../lib/apiErrors";
 import { folderName, sameFolder } from "../lib/folderPath";
 import { useApp, type ArtifactTab } from "../store/app";
 import { useCodeGraphLive } from "../store/codeGraphLive";
-import { isProblem, useSession } from "../store/session";
+import { isProblem, useSession, type SessionState } from "../store/session";
 import { PLAN_APPROVED_PROMPT, PlanApprovalCard } from "./PlanApprovalCard";
 import { toast } from "../store/toasts";
 import { ArtifactPanel } from "./ArtifactPanel";
@@ -55,6 +55,15 @@ import { useProjects } from "../store/projects";
  * There is no activity rail, no surface-tab strip, and no bottom panel — those
  * three showed overlapping views of the same run state.
  */
+/** What carries out the plan on screen. With history off the agent forgot it as
+ * the mode changed, so it is sent along: told only "go ahead", it would guess. */
+function goAhead({ forgotAbove, timeline }: Pick<SessionState, "forgotAbove" | "timeline">) {
+  const plan = [...timeline].reverse().find((item) => item.kind === "assistant");
+  return forgotAbove && plan?.kind === "assistant"
+    ? `${PLAN_APPROVED_PROMPT}\n\nThe plan:\n\n${plan.text}`
+    : PLAN_APPROVED_PROMPT;
+}
+
 /**
  * Resolves true once this session's socket is ready, or false if it does not
  * come back or another one was opened meanwhile.
@@ -689,7 +698,7 @@ export function Workbench({
       if (!(await changePermission(permission_mode))) return;
       const sent =
         (await untilConnected(sessionId)) &&
-        (await useSession.getState().sendPrompt(PLAN_APPROVED_PROMPT));
+        (await useSession.getState().sendPrompt(goAhead(useSession.getState())));
       if (!sent) {
         const left = useSession.getState().sessionId !== sessionId;
         toast({

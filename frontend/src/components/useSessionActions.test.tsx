@@ -116,6 +116,17 @@ describe("what was typed in a deleted task", () => {
     expect(backend.restoreSession).toHaveBeenCalledWith("a");
   });
 
+  it("can be deleted again at once when the first try failed", async () => {
+    const hook = actions();
+    vi.mocked(backend.deleteSession).mockRejectedValueOnce(new Error("Busy."));
+    await act(async () => void (await hook.current.remove(task("a"))));
+    let gone = false;
+    await act(async () => {
+      gone = await hook.current.remove(task("a"));
+    });
+    expect(gone).toBe(true);
+  });
+
   it("does not come back with an Undo that failed", async () => {
     typeInto("a");
     const hook = actions();

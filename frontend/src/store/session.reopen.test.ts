@@ -18,8 +18,11 @@ vi.mock("../api/client", () => ({
   backend: { ...api, runEvents: async () => [], createSession: vi.fn() },
 }));
 
+import type { Bootstrap } from "../api/types";
+import { useApp } from "./app";
 import { useComposer } from "./composer";
 import { useSession } from "./session";
+import { useToasts } from "./toasts";
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -91,6 +94,11 @@ const message = (role: string, content: string, extra = {}) => ({
 });
 const HISTORY = [message("user", "First", { seq: 0, run_id: "r1" }), message("assistant", "One.")];
 
+/** Settings, Privacy: "Keep task and session history" is off. */
+const PRIVATE = {
+  settings: { privacy: { retain_history: false }, research: { web_search: "ask" } },
+} as unknown as Bootstrap;
+
 const S = () => useSession.getState();
 const sockets = () => FakeWebSocket.instances;
 const everyPrompt = () => sockets().flatMap((socket) => socket.prompts());
@@ -138,6 +146,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useSession.setState({ outgoing: null, busy: false });
+  useApp.setState({ bootstrap: null });
   S().setTransportEnabled(false);
   vi.clearAllTimers();
   vi.useRealTimers();
@@ -269,6 +278,47 @@ describe("changing how the agent may act", () => {
     expect(S().connected).toBe(true);
   });
 
+  it("lets go of the box when a message was still connecting", async () => {
+    // Sent while the connection was away; then another mode is chosen.
+    await open("a");
+    useSession.setState({ connected: false });
+    const sending = S().sendPrompt("Still on its way");
+    await settle();
+    expect(S().submitting).toBe(true);
+
+    const change = save();
+    const changing = S().reopenWith(change.run);
+    await settle();
+    expect(await sending).toBe(false);
+    expect(S().submitting).toBe(false);
+
+    change.done("saved");
+    await settle();
+    sockets().at(-1)?.ready("a");
+    await changing;
+    expect(await S().sendPrompt("Again")).toBe(true);
+    expect(everyPrompt()).toEqual(["Again"]);
+  });
+
+  it("says when the agent no longer knows what is above: with history off", async () => {
+    await open("a");
+    useToasts.setState({ toasts: [] });
+    useApp.setState({
+      bootstrap: PRIVATE,
+    });
+    const change = save();
+    const changing = S().reopenWith(change.run);
+    await settle();
+    change.done("saved");
+    await settle();
+    sockets().at(-1)?.ready("a", []);
+    await changing;
+
+    expect(S().timeline).not.toHaveLength(0);
+    expect(S().forgotAbove).toBe(true);
+    expect(useToasts.getState().toasts).toMatchObject([{ title: "The agent starts afresh here" }]);
+  });
+
   it("leaves another task alone that was opened meanwhile", async () => {
     await open("a");
     const mode = save();
@@ -367,6 +417,16 @@ describe("a message sent just before Flow was closed", () => {
     });
 
     expect(S().outgoing).toBeNull();
+    expect(localStorage.getItem(KEPT)).toBeNull();
+  });
+
+  it("is not kept at all with history off", async () => {
+    await open("a");
+    useApp.setState({
+      bootstrap: PRIVATE,
+    });
+    await S().sendPrompt("Between us");
+    expect(everyPrompt()).toEqual(["Between us"]);
     expect(localStorage.getItem(KEPT)).toBeNull();
   });
 
