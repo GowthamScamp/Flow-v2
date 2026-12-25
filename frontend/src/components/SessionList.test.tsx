@@ -16,6 +16,7 @@ import type { RunRecord } from "../api/types";
 import { useProjects } from "../store/projects";
 import { useRuns } from "../store/runs";
 import { useToasts } from "../store/toasts";
+import { clickWithMouse, press } from "../test/press";
 import { SessionList } from "./SessionList";
 
 const resumeSession = vi.fn();
@@ -161,23 +162,97 @@ describe("SessionList", () => {
   describe("keeps the keyboard's place", () => {
     afterEach(() => {
       vi.mocked(backend.sessions).mockImplementation(async () => rows as never);
+      vi.mocked(backend.deleteSession).mockImplementation(async () => ({}) as never);
+      vi.mocked(backend.updateSession).mockImplementation(async () => ({}) as never);
     });
 
-    it("on the next row's Delete, then on the list when no row is left", async () => {
+    /** Three rows on a server that really deletes, and says how many are left. */
+    async function threeRows() {
+      let left = [...rows, { ...rows[1], id: "s3", title: "A third conversation" }];
+      vi.mocked(backend.sessions).mockImplementation(async () => left as never);
+      vi.mocked(backend.deleteSession).mockImplementation(async (id) => {
+        left = left.filter((row) => row.id !== id);
+        return {} as never;
+      });
       renderList();
-      const first = await screen.findByRole("button", { name: "Delete Open conversation" });
-      vi.mocked(backend.sessions).mockImplementation(async () => [rows[1]] as never);
-      first.focus();
-      fireEvent.click(first);
+      await screen.findByText("A third conversation");
+      return () => left.map((row) => row.id);
+    }
 
-      await waitFor(() => expect(first).not.toBeInTheDocument());
-      const last = screen.getByRole("button", { name: "Delete Some other conversation" });
-      await waitFor(() => expect(last).toHaveFocus());
+    it("on the next row, where no key deletes it too", async () => {
+      // It went to the next row's Delete: a Space, or Enter held a little
+      // long, ran down the list and deleted all of it.
+      const left = await threeRows();
+      screen.getByRole("button", { name: "Delete Open conversation" }).focus();
+      await press("Enter");
 
-      vi.mocked(backend.sessions).mockImplementation(async () => [] as never);
-      fireEvent.click(last);
-      await waitFor(() => expect(last).not.toBeInTheDocument());
-      await waitFor(() => expect(screen.getByRole("group", { name: "sessions" })).toHaveFocus());
+      expect(screen.getByRole("group", { name: "Some other conversation" })).toHaveFocus();
+      expect(document.activeElement).not.toHaveAttribute("data-row-action");
+      await press(" ");
+      await press("Enter", { repeats: 10 });
+      expect(left()).toEqual(["s2", "s3"]);
+    });
+
+    it("so that Enter held on Delete deletes one, and the last leaves the list", async () => {
+      const left = await threeRows();
+      screen.getByRole("button", { name: "Delete A third conversation" }).focus();
+      await press("Enter", { repeats: 10 });
+
+      expect(left()).toEqual(["s1", "s2"]);
+      // It was the last row, so the one before it.
+      expect(screen.getByRole("group", { name: "Some other conversation" })).toHaveFocus();
+
+      for (const title of ["Some other conversation", "Open conversation"]) {
+        screen.getByRole("button", { name: `Delete ${title}` }).focus();
+        await press("Enter");
+      }
+      expect(left()).toEqual([]);
+      expect(screen.getByRole("group", { name: "sessions" })).toHaveFocus();
+    });
+
+    it("but not after a mouse click, whose user is not following the focus", async () => {
+      const left = await threeRows();
+      clickWithMouse(screen.getByRole("button", { name: "Delete Open conversation" }));
+      await waitFor(() => expect(screen.queryByText("Open conversation")).toBeNull());
+
+      expect(document.body).toHaveFocus();
+      await press(" ");
+      expect(left()).toEqual(["s2", "s3"]);
+    });
+
+    it("on the next row when a task moves to a project, chosen by a key pressed anew", async () => {
+      let left = [...rows];
+      vi.mocked(backend.sessions).mockImplementation(async () => left as never);
+      vi.mocked(backend.updateSession).mockClear();
+      vi.mocked(backend.updateSession).mockImplementation(async (id) => {
+        // A server takes a moment: the menu has given the focus back by then.
+        await new Promise((answer) => setTimeout(answer, 20));
+        left = left.filter((row) => row.id !== id);
+        return {} as never;
+      });
+      useProjects.setState({
+        projects: [{ id: "p1", name: "Black holes" } as never],
+        revision: 0,
+        changed: async () => useProjects.setState({ revision: 1 }),
+      });
+      render(
+        <ConfirmProvider>
+          <SessionList expanded mode="coding" query="" excludeProjects heading="Recents" />
+        </ConfirmProvider>,
+      );
+      await screen.findByText("Open conversation");
+      screen.getByRole("button", { name: "Move Open conversation to a project" }).focus();
+
+      // The menu opens under the held key, with its first project focused.
+      await press("Enter", { repeats: 5 });
+      expect(screen.getByRole("button", { name: "Black holes" })).toHaveFocus();
+      expect(backend.updateSession).not.toHaveBeenCalled();
+
+      await press("Enter");
+      await waitFor(() => expect(screen.queryByText("Open conversation")).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole("group", { name: "Some other conversation" })).toHaveFocus(),
+      );
     });
 
     it("on the row's Rename when the field closes, by Escape, Cancel or Save", async () => {

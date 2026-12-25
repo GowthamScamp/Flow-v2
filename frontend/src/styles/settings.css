@@ -104,8 +104,10 @@
 }
 
 .settings-nav {
-  width: 17rem;
-  flex: 0 0 17rem;
+  /* No more than its share of the window when the text is large: the settings
+     themselves need the room. */
+  width: min(17rem, 32%);
+  flex: 0 0 min(17rem, 32%);
   overflow-y: auto;
   border-right: 1px solid var(--line);
   padding: 18px var(--flow-space-2);
@@ -151,6 +153,8 @@
 }
 
 .settings-content {
+  container: settings / inline-size;
+  min-width: 0;
   flex: 1;
   overflow-y: auto;
   padding: 32px clamp(18px, 5vw, 64px) 50px;
@@ -1447,6 +1451,32 @@
 
   /* A checkbox needs no column of its own: it stays at the end of its label's
      row. Stacked, it sat alone on a line under the label. */
+  .toggle-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--flow-space-3);
+  }
+}
+
+/* The same stacking where the window is wide but the text is large, so that a
+   label and its field no longer fit side by side. Measured in rem on the
+   content itself: a media query does not see the text size. At the normal size
+   the content is never this narrow above 820px. */
+@container settings (max-width: 25rem) {
+  .setting-row,
+  .permission-grid,
+  .settings-card,
+  .usage-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setting-row {
+    gap: 5px;
+  }
+
+  .settings-card-meta {
+    align-items: flex-start;
+  }
+
   .toggle-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--flow-space-3);

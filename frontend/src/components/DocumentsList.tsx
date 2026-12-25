@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Check, Copy, FileText } from "lucide-react";
-import { useSession, type TimelineItem } from "../store/session";
+import { useSession, type TimelineItem, type ToolCard } from "../store/session";
 
 /** A document this task made or changed, as its own steps say. */
 export interface MadeDocument {
@@ -27,6 +27,15 @@ function writtenPath(result: string | undefined, asked: unknown): string {
   return typeof asked === "string" ? asked.trim() : "";
 }
 
+/** A step that made or changed a document, and is done. */
+export function isDocumentStep(item: TimelineItem): item is ToolCard {
+  return (
+    item.kind === "tool" &&
+    item.status === "ok" &&
+    (item.name === "office_write" || item.name === "office_edit")
+  );
+}
+
 /**
  * The documents of the finished `office_write` and `office_edit` steps: the
  * newest first, each file once. The timeline holds them live and after the
@@ -37,8 +46,7 @@ export function documentsOf(timeline: readonly TimelineItem[]): MadeDocument[] {
   const documents: MadeDocument[] = [];
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const item = timeline[index];
-    if (item.kind !== "tool" || item.status !== "ok") continue;
-    if (item.name !== "office_write" && item.name !== "office_edit") continue;
+    if (!isDocumentStep(item)) continue;
     const path = writtenPath(item.result, item.args.path);
     // Windows does not tell capitals apart, so neither may this.
     const key = /^[a-z]:/i.test(path) ? path.toLowerCase() : path;

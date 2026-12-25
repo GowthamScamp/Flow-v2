@@ -14,6 +14,7 @@ import { toast } from "../store/toasts";
 import { EFFORT_OPTIONS } from "./settings/ChatSection";
 import { useReturnFocus } from "../lib/returnFocus";
 import { appModeOf, ITEM_NOUN } from "../lib/modeMemory";
+import { fileNameOf } from "../lib/fileName";
 import { Skeleton } from "./ui/StateViews";
 
 const EXPORTS = [
@@ -36,12 +37,7 @@ function download(name: string, content: BlobPart, type: string) {
 }
 
 function fileName(title: string, extension: string): string {
-  const base =
-    title
-      .replace(/[^\w\- ]+/g, "")
-      .trim()
-      .slice(0, 60) || "flow-export";
-  return `${base}.${extension}`;
+  return `${fileNameOf(title, "flow-export")}.${extension}`;
 }
 
 /**

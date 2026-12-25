@@ -20,3 +20,4 @@ Zustand stores: the state the components share.
 | `runs.ts`              | Runs still working on the backend                                                  |
 | `theme.ts`             | Theme, accent and family                                                           |
 | `toasts.ts`            | Client-side notifications                                                          |
+| `taskLists.ts`         | Tells the lists of tasks that one was deleted, brought back, renamed or pinned     |

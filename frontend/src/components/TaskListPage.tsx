@@ -4,6 +4,7 @@ import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useApp } from "../store/app";
 import { useRuns } from "../store/runs";
+import { useTaskLists } from "../store/taskLists";
 import { appModeOf, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { SessionEntry } from "./SessionEntry";
@@ -47,6 +48,7 @@ export function TaskListPage({
   const refreshApp = useApp((state) => state.refresh);
   const keptDays = useApp((state) => state.bootstrap?.settings.privacy.history_retention_days);
   const runRevision = useRuns((state) => state.revision);
+  const listsRevision = useTaskLists((state) => state.revision);
   const [rows, setRows] = useState<SessionSummary[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -55,7 +57,7 @@ export function TaskListPage({
   const [deleting, setDeleting] = useState(false);
   const noun = ITEM_NOUN[mode];
   const searchField = useRef<HTMLInputElement>(null);
-  const deleteButton = useRef<HTMLButtonElement>(null);
+  const selectionBar = useRef<HTMLDivElement>(null);
   const focusOnceDrawn = useFocusOnceDrawn();
   const latestLoad = useRef(0);
   const load = useCallback(async () => {
@@ -70,10 +72,11 @@ export function TaskListPage({
       setLoadError(cause instanceof Error ? cause.message : String(cause));
     }
   }, [mode]);
-  // When it opens, and whenever a run starts or ends: titles and counts move.
+  // When it opens, whenever a run starts or ends (titles and counts move), and
+  // when a task was deleted or brought back from another list.
   useEffect(() => {
     void load();
-  }, [load, runRevision]);
+  }, [load, runRevision, listsRevision]);
   /** After a rename or a delete: this list, and what the rest of the app shows. */
   const changed = useCallback(async () => {
     await Promise.all([load(), refreshApp()]);
@@ -132,6 +135,9 @@ export function TaskListPage({
   async function deleteSelected() {
     const chosen = visibleSelected;
     if (!chosen.length) return;
+    // The question gives the focus back to where it was: the bar, not the
+    // button that deletes.
+    selectionBar.current?.focus();
     setDeleting(true);
     try {
       const removed = await removeMany(chosen);
@@ -151,7 +157,7 @@ export function TaskListPage({
       setDeleting(false);
       // The bar is gone when all of them went, and still there to try again
       // when the question was answered with no or some could not be deleted.
-      focusOnceDrawn(() => deleteButton.current ?? searchField.current);
+      focusOnceDrawn(() => selectionBar.current ?? searchField.current);
     }
   }
 
@@ -222,7 +228,7 @@ export function TaskListPage({
       </div>
 
       {visibleSelected.length > 0 && (
-        <div className="bulk-bar" role="status">
+        <div ref={selectionBar} className="bulk-bar" role="status" tabIndex={-1}>
           <strong>{visibleSelected.length} selected</strong>
           <button
             className="quiet-action"
@@ -234,7 +240,7 @@ export function TaskListPage({
             Clear
           </button>
           <button
-            ref={deleteButton}
+            data-no-repeat
             className="confirm-danger"
             disabled={deleting}
             onClick={() => void deleteSelected()}

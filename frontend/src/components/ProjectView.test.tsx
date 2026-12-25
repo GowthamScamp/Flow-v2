@@ -5,12 +5,17 @@ import type { ProjectSummary, SessionSummary } from "../api/types";
 import { useProjects } from "../store/projects";
 import { useSession } from "../store/session";
 import { useToasts } from "../store/toasts";
+import { press } from "../test/press";
 import { ProjectView } from "./ProjectView";
 
 const navigate = vi.fn();
 
 vi.mock("../app/navigation", () => ({ useNavigate: () => navigate }));
-vi.mock("./ConfirmDialog", () => ({ useConfirm: () => async () => true }));
+/** The answer to every question; the last one asked is kept. */
+const confirm = vi.fn<(question: { title: string }) => Promise<boolean>>(async () => true);
+vi.mock("./ConfirmDialog", () => ({
+  useConfirm: () => (question: { title: string }) => confirm(question),
+}));
 vi.mock("../api/client", () => ({
   backend: {
     projects: vi.fn(),
@@ -52,6 +57,7 @@ function session(id: string, mode: SessionSummary["mode"], title: string): Sessi
 describe("ProjectView", () => {
   beforeEach(() => {
     navigate.mockReset();
+    confirm.mockReset().mockResolvedValue(true);
     vi.mocked(backend.updateProject).mockReset();
     vi.mocked(backend.projects).mockResolvedValue([PROJECT]);
     vi.mocked(backend.projectSessions).mockResolvedValue([
@@ -102,31 +108,36 @@ describe("ProjectView", () => {
     );
   });
 
-  it("keeps the keyboard's place when a row leaves the list", async () => {
-    vi.mocked(backend.updateSession).mockResolvedValue(session("s1", "chat", "Event horizons"));
-    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
-    const first = await screen.findByRole("button", {
-      name: "Move Event horizons out of this project",
-    });
-    vi.mocked(backend.projectSessions).mockResolvedValue([
+  it("keeps the keyboard's place when a task leaves, and moves no other one out", async () => {
+    let left = [
+      session("s1", "chat", "Event horizons"),
       session("s2", "research", "Kerr metric review"),
-    ]);
-    first.focus();
-    fireEvent.click(first);
-
-    await waitFor(() => expect(first).not.toBeInTheDocument());
-    const next = screen.getByRole("button", {
-      name: "Move Kerr metric review out of this project",
+      session("s3", "chat", "Hawking radiation"),
+    ];
+    vi.mocked(backend.projectSessions).mockImplementation(async () => left);
+    vi.mocked(backend.updateSession).mockImplementation(async (id) => {
+      const moved = left.find((item) => item.id === id)!;
+      left = left.filter((item) => item.id !== id);
+      return moved;
     });
-    await waitFor(() => expect(next).toHaveFocus());
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+    const out = (title: string) =>
+      screen.getByRole("button", { name: `Move ${title} out of this project` });
+    await screen.findByText("Event horizons");
+    out("Event horizons").focus();
+    await press("Enter", { repeats: 10 });
+
+    expect(out("Kerr metric review").closest("li")).toHaveFocus();
+    await press(" ");
+    await press("Enter", { repeats: 10 });
+    expect(left.map((item) => item.id)).toEqual(["s2", "s3"]);
 
     // The last one leaves no row to go to: the list itself takes the focus.
-    vi.mocked(backend.projectSessions).mockResolvedValue([]);
-    fireEvent.click(next);
-    await waitFor(() => expect(next).not.toBeInTheDocument());
-    await waitFor(() =>
-      expect(screen.getByRole("region", { name: "Tasks and sessions" })).toHaveFocus(),
-    );
+    for (const title of ["Kerr metric review", "Hawking radiation"]) {
+      out(title).focus();
+      await press("Enter");
+    }
+    expect(screen.getByRole("region", { name: "Tasks and sessions" })).toHaveFocus();
   });
 
   it("goes back to the Rename button when the name field closes", async () => {
@@ -141,22 +152,45 @@ describe("ProjectView", () => {
     );
   });
 
-  it("goes from a removed file to the next one, then to Add files", async () => {
-    const file = (id: string, filename: string) =>
-      ({ id, filename, media_type: "text/plain", kind: "text", byte_size: 4 }) as const;
-    vi.mocked(backend.projectAttachments).mockResolvedValue([
-      file("f1", "notes.txt"),
-      file("f2", "plan.txt"),
-    ]);
-    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
-    const first = await screen.findByRole("button", { name: "Remove notes.txt" });
-    first.focus();
-    fireEvent.click(first);
-    const second = screen.getByRole("button", { name: "Remove plan.txt" });
-    await waitFor(() => expect(second).toHaveFocus());
+  describe("a shared file, which has no Undo", () => {
+    beforeEach(() => {
+      const file = (id: string, filename: string) =>
+        ({ id, filename, media_type: "text/plain", kind: "text", byte_size: 4 }) as const;
+      vi.mocked(backend.deleteAttachment).mockReset().mockResolvedValue(null);
+      vi.mocked(backend.projectAttachments).mockResolvedValue([
+        file("f1", "notes.txt"),
+        file("f2", "plan.txt"),
+        file("f3", "data.csv"),
+      ]);
+    });
 
-    fireEvent.click(second);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add files" })).toHaveFocus());
+    it("is removed only when the question is answered with yes", async () => {
+      confirm.mockResolvedValue(false);
+      render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Remove notes.txt" }));
+
+      await waitFor(() =>
+        expect(confirm).toHaveBeenCalledWith(
+          expect.objectContaining({ title: "Remove “notes.txt” from the project?" }),
+        ),
+      );
+      expect(backend.deleteAttachment).not.toHaveBeenCalled();
+      expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    });
+
+    it("goes alone, however long the key is held, and leaves the focus on the section", async () => {
+      render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
+      const choose = vi.spyOn(screen.getByLabelText<HTMLInputElement>(/Add files to/), "click");
+      (await screen.findByRole("button", { name: "Remove notes.txt" })).focus();
+      await press("Enter", { repeats: 10 });
+
+      expect(screen.getByRole("region", { name: "Shared files" })).toHaveFocus();
+      await press(" ");
+      await press("Enter", { repeats: 10 });
+      expect(backend.deleteAttachment).toHaveBeenCalledExactlyOnceWith("f1");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(choose).not.toHaveBeenCalled();
+    });
   });
 
   it("deletes the project after asking, keeping its conversations", async () => {

@@ -562,6 +562,40 @@ describe("Workbench side panel", () => {
     expect(useApp.getState().artifactTab).toBe("documents");
   });
 
+  it("stays closed for what a saved task had already made, and opens for something new", () => {
+    useSession.setState({ busy: false });
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    const written = (id: string) =>
+      ({
+        kind: "tool",
+        id,
+        toolCallId: id,
+        name: "office_write",
+        args: { path: `${id}.docx` },
+        status: "ok",
+      }) as never;
+    const canvas = { id: "c1", kind: "canvas" } as never;
+    act(() => useSession.setState({ timeline: [written("old")], artifacts: [canvas] }));
+    const thanks = { kind: "user", id: "u2", text: "thanks" } as never;
+    act(() => useSession.setState({ busy: true, timeline: [written("old"), thanks] }));
+    expect(useApp.getState().artifactOpen).toBe(false);
+
+    act(() => useSession.setState({ timeline: [written("old"), thanks, written("new")] }));
+    expect(useApp.getState().artifactOpen).toBe(true);
+    expect(useApp.getState().artifactTab).toBe("documents");
+  });
+
+  it("does not take a plan of an earlier run for a new one", () => {
+    useSession.setState({ busy: false, plan: [step] });
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    act(() => useSession.setState({ busy: true }));
+    expect(useApp.getState().artifactOpen).toBe(false);
+
+    act(() => useSession.setState({ plan: [step] }));
+    expect(useApp.getState().artifactOpen).toBe(true);
+    expect(useApp.getState().artifactTab).toBe("plan");
+  });
+
   it("does not count Code's rollback points as something the task made", () => {
     // A reopened Code task's history holds the turn and file checkpoints of
     // its earlier runs. Counting them opened the panel on an empty Outputs
@@ -741,6 +775,93 @@ describe("Workbench: a model without tools", () => {
     expect(line()).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Choose another model" }));
     expect(onOpenSettings).toHaveBeenCalledWith("providers");
+  });
+
+  /** A saved task that runs `snapshot`, while Settings has `profile` now. */
+  async function openTask(profile: object, snapshot: object) {
+    const task = {
+      id: "s1",
+      mode: "chat",
+      provider_profile_id: "p1",
+      provider: { id: "p1", kind: "ollama", ...snapshot },
+    };
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    vi.spyOn(backend, "session").mockResolvedValue(task as never);
+    const connect = vi.fn();
+    onOpenSettings.mockReset();
+    useSession.setState({
+      connect,
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      mode: "work",
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      sessionId: "s1",
+      connected: true,
+      busy: false,
+    });
+    const provider = {
+      id: "p1",
+      name: "Ollama",
+      kind: "ollama",
+      enabled: true,
+      last_health: "healthy",
+      ...profile,
+    };
+    renderRouted("/work/s1", {
+      ...bootstrap,
+      providers: [provider],
+      settings: { ...settings, selected_provider_id: "p1" },
+    } as unknown as Bootstrap);
+    await waitFor(() => expect(backend.session).toHaveBeenCalled());
+    await act(async () => undefined);
+    connect.mockClear();
+    return { connect, task };
+  }
+  const tiny = { model: "tiny:1b", capabilities: { tool_calling: false } };
+  const able = { model: "qwen3:8b", capabilities: { tool_calling: true } };
+
+  it("says nothing of a task that runs a model with tools, whatever Settings has now", async () => {
+    await openTask(tiny, able);
+    expect(line()).toBeNull();
+  });
+
+  it("speaks of the model an open task runs, and moves the task to the one chosen since", async () => {
+    // The choice in Settings took the line away, and the task ran on as it was.
+    const { connect, task } = await openTask(able, tiny);
+    expect(line()).toBeInTheDocument();
+    const updateSession = vi
+      .spyOn(backend, "updateSession")
+      .mockResolvedValue({ ...task, provider: { ...task.provider, ...able } } as never);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use qwen3:8b" }));
+    });
+
+    expect(updateSession).toHaveBeenCalledWith("s1", { provider_id: "p1" });
+    expect(connect).toHaveBeenCalledWith("work", "s1");
+    expect(line()).toBeNull();
+    expect(onOpenSettings).not.toHaveBeenCalled();
+  });
+
+  it("offers Settings to a task when the model chosen there cannot do it either", async () => {
+    await openTask(tiny, tiny);
+    fireEvent.click(screen.getByRole("button", { name: "Choose another model" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("providers");
+  });
+
+  it("leaves another task on screen when it was opened while the model was saved", async () => {
+    const { connect } = await openTask(able, tiny);
+    let saved: (value: never) => void = () => undefined;
+    vi.spyOn(backend, "updateSession").mockReturnValue(
+      new Promise<never>((resolve) => (saved = resolve)),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use qwen3:8b" }));
+    act(() => useSession.setState({ sessionId: "s2" }));
+    await act(async () => saved({ id: "s1" } as never));
+
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it("says nothing while nobody knows, or where research does the searching", () => {

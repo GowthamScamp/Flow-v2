@@ -276,6 +276,52 @@ describe("ChatSocket", () => {
   });
 
   it.each([
+    // The handshake comes before the run is replayed, and starts the waits over:
+    // the window tried again every second and never said that it cannot start.
+    ["gives up when the start failed after the handshake", "session_start_failed", true, [0], 1],
+    ["comes back after a run that failed", "run_failed", true, [1, 1, 1], 4],
+    [
+      "comes back, waiting longer, to a database that is busy",
+      "memory_unavailable",
+      false,
+      [1, 2, 3],
+      4,
+    ],
+  ])("%s", async (_what, code, handshake, attempts, sockets) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const seen: number[] = [];
+      const client = new ChatSocket(
+        "coding",
+        {
+          onEvent: () => undefined,
+          onOpen: () => undefined,
+          onClose: (attempt) => seen.push(attempt),
+        },
+        false,
+        "session-1",
+      );
+      client.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let round = 0; round < 3; round += 1) {
+        const socket = FakeWebSocket.instances.at(-1);
+        socket?.open();
+        if (handshake) socket?.message(control("ready", READY));
+        socket?.message(control("error", { code, message: "It did not work." }));
+        socket?.close();
+        await vi.advanceTimersByTimeAsync(4_000);
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(seen).toEqual(attempts);
+      expect(FakeWebSocket.instances).toHaveLength(sockets);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
     ["before the handshake, which will fail again the same way", false, 0],
     // A rejected key ends the run, not the connection: it must still come back
     // when the computer wakes from sleep.

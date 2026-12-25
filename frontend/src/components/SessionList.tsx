@@ -21,6 +21,7 @@ import { useProjects } from "../store/projects";
 import { useRunPolling, useRuns } from "../store/runs";
 import { TASK_STATE_LABEL, taskStates, type TaskState } from "../lib/runStatus";
 import { useSession } from "../store/session";
+import { useTaskLists } from "../store/taskLists";
 import { toast } from "../store/toasts";
 import { afterRowGoes, useFocusOnceDrawn } from "./rowFocus";
 import { useSessionActions } from "./useSessionActions";
@@ -80,6 +81,7 @@ export function SessionList({
   const busy = useSession((state) => state.busy);
   const resume = useSession((state) => state.resumeSession);
   const titleRevision = useSession((state) => state.titleRevision);
+  const listsRevision = useTaskLists((state) => state.revision);
   const {
     rename,
     remove: removeSession,
@@ -136,7 +138,7 @@ export function SessionList({
   useEffect(() => {
     void refreshRef.current();
     pollRuns();
-  }, [sessionId, busy, runRevision, pollRuns, titleRevision, projectRevision]);
+  }, [sessionId, busy, runRevision, pollRuns, titleRevision, projectRevision, listsRevision]);
 
   useEffect(() => {
     const text = query.trim();
@@ -335,6 +337,9 @@ export function SessionList({
                 <div
                   key={row.id}
                   data-row={row.id}
+                  tabIndex={-1}
+                  role="group"
+                  aria-label={row.title}
                   className={`session-row ${row.id === sessionId ? "active" : ""} ${states.get(row.id) === "working" || states.get(row.id) === "needs-you" ? "running" : ""}`}
                 >
                   {editing === row.id ? (
@@ -540,7 +545,13 @@ function MoveToProject({
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content className="move-project-menu" align="end" sideOffset={4}>
+        <Popover.Content
+          className="move-project-menu"
+          align="end"
+          sideOffset={4}
+          // An Enter held on the button that opens this must not choose for you.
+          data-no-repeat
+        >
           <p>Move to project</p>
           {(projects ?? [])
             .filter((project) => project.id !== row.project_id)

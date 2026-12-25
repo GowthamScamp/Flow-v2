@@ -191,15 +191,21 @@ export function ProjectView({
   }
 
   async function removeFile(file: AttachmentInfo) {
+    // Nothing brings the file back, so it is asked about first, as in the
+    // document library.
+    const accepted = await confirm({
+      title: `Remove “${file.filename}” from the project?`,
+      body: "Flow deletes its copy, and this cannot be undone. Your own file is not touched.",
+      confirmLabel: "Remove file",
+      tone: "danger",
+    });
+    if (!accepted) return;
     try {
       await backend.deleteAttachment(file.id);
-      const at = files.findIndex((item) => item.id === file.id);
       setFiles((current) => current.filter((item) => item.id !== file.id));
-      // The next file's remove button, or "Add files" when none is left.
-      focusOnceDrawn(() => {
-        const buttons = [...(filesRef.current?.querySelectorAll("button") ?? [])];
-        return buttons[Math.min(at, buttons.length - 1)];
-      });
+      // The section, where Tab goes on to the files that are left: not one of
+      // their remove buttons, nor "Add files".
+      focusOnceDrawn(() => filesRef.current);
     } catch (cause) {
       toast({ level: "error", title: "Could not remove the file", message: errorText(cause) });
     }
@@ -346,7 +352,7 @@ export function ProjectView({
         {sessions !== null && sessions.length > 0 && (
           <ul className="project-view-sessions">
             {sessions.map((session) => (
-              <li key={session.id} data-row>
+              <li key={session.id} data-row tabIndex={-1} aria-label={session.title}>
                 <button
                   type="button"
                   className="project-view-session"
@@ -391,13 +397,18 @@ export function ProjectView({
         />
       </section>
 
-      <section ref={filesRef} className="project-view-section" aria-labelledby="project-files">
+      <section
+        ref={filesRef}
+        className="project-view-section"
+        aria-labelledby="project-files"
+        tabIndex={-1}
+      >
         <h2 id="project-files">Shared files</h2>
         <p className="project-view-hint">
           Text and PDFs are read by the model in every task and session.
         </p>
         {files.length > 0 && (
-          <div className="attachment-list">
+          <div className="attachment-list" data-no-repeat>
             {files.map((file) => (
               <AttachmentChip
                 key={file.id}

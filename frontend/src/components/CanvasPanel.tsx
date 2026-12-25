@@ -10,6 +10,7 @@ import { formatAbsolute, plural } from "../lib/time";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
 import { clearDraft, getDraft, setDraft as keepDraft } from "../store/unsavedDrafts";
+import { fileNameOf } from "../lib/fileName";
 import { CodeEditor } from "./CodeEditor";
 import { useConfirm } from "./ConfirmDialog";
 
@@ -173,7 +174,7 @@ export default function CanvasPanel() {
     const url = URL.createObjectURL(new Blob([draft], { type: "text/plain;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    const base = record?.title.replace(/[^\w\- ]+/g, "").trim() || "canvas";
+    const base = fileNameOf(record?.title ?? "", "canvas");
     anchor.download = `${base}.${canvasExtension(language)}`;
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);

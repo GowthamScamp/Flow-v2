@@ -125,6 +125,61 @@ describe("TurnReportCard", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
   });
 
+  it("goes on offering to undo the roll back while there is more to undo", async () => {
+    const plan = { restore: ["src/a.py"], remove: [], changed_since: [] };
+    const done = { run_id: "run-1", restored: 1, removed: [] };
+    vi.spyOn(backend, "previewUndoRollback").mockResolvedValue(plan);
+    const undo = vi
+      .spyOn(backend, "undoRollback")
+      .mockResolvedValueOnce({ ...done, status: "rollback_undone", undo_commit: "first" })
+      .mockResolvedValueOnce({ ...done, status: "rollback_undone", undo_commit: null });
+    useSession.setState({
+      artifacts: [
+        {
+          id: "turn-run-1",
+          run_id: "run-1",
+          kind: "turn_checkpoint",
+          metadata: { rolled_back_at: 1, undo_commit: "second" },
+        },
+      ] as never,
+    });
+    show();
+    const undoOnce = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo roll back" }));
+      const dialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Undo roll back" }));
+    };
+
+    await undoOnce();
+    expect(await screen.findByText(/There is more to undo/)).toBeInTheDocument();
+    await undoOnce();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+    expect(undo).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call a turn undone when every file had to stay", async () => {
+    vi.spyOn(backend, "previewRollback").mockResolvedValue({
+      restore: ["dev.db"],
+      remove: [],
+      changed_since: [],
+    });
+    vi.spyOn(backend, "rollbackTurn").mockResolvedValue({
+      status: "rolled_back",
+      run_id: "run-1",
+      restored: 0,
+      removed: [],
+      skipped: ["dev.db"],
+      undo_commit: null,
+    });
+    useSession.setState({ artifacts: [] });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo changes" }));
+
+    expect(await screen.findByText(/0 files restored, 1 left unchanged/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
   it("says when a file could not be put back", async () => {
     vi.spyOn(backend, "previewRollback").mockResolvedValue({
       restore: ["a.py", "open.xlsx"],

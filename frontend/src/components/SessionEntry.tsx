@@ -58,7 +58,7 @@ export function SessionEntry({
 
   if (editing) {
     return (
-      <div className="session-entry" data-row>
+      <div className="session-entry" data-row tabIndex={-1} role="group" aria-label={session.title}>
         <form
           className="session-rename"
           onSubmit={(event) => {
@@ -93,7 +93,13 @@ export function SessionEntry({
   }
 
   return (
-    <div className={`session-entry ${selected ? "selected" : ""}`} data-row>
+    <div
+      className={`session-entry ${selected ? "selected" : ""}`}
+      data-row
+      tabIndex={-1}
+      role="group"
+      aria-label={session.title}
+    >
       {onToggleSelected && (
         <input
           type="checkbox"
@@ -111,7 +117,12 @@ export function SessionEntry({
         <ArrowRight aria-hidden size={14} />
       </button>
       <div className="session-actions">
-        <button ref={renameButton} onClick={beginRename} aria-label={`Rename ${session.title}`}>
+        <button
+          ref={renameButton}
+          data-row-action="rename"
+          onClick={beginRename}
+          aria-label={`Rename ${session.title}`}
+        >
           <Pencil aria-hidden size={11} />
         </button>
         <button

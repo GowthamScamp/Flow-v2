@@ -119,6 +119,7 @@ export function ProjectList({
         <Tip label="New project">
           <button
             ref={newButton}
+            data-no-repeat
             type="button"
             className="icon-button"
             aria-label="New project"

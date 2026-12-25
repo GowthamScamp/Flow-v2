@@ -119,6 +119,13 @@
   height: 100%;
 }
 
+/* The column is a share of the window, but what is in it grows with the text:
+   at 125% and more, New task and the search ran past its edge. In rem, so the
+   room grows too; at the normal size this is the share it has anyway. */
+.app-panels > [data-panel]:has(> .app-sidebar) {
+  min-width: 13rem;
+}
+
 .sidebar-head {
   display: flex;
   align-items: center;

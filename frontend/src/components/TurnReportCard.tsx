@@ -68,10 +68,11 @@ export function TurnReportCard({ item }: { item: TurnReportItem }) {
       let result: RollbackOutcome;
       // The Changes tab lists the same turn; it reads these.
       if (rolledBack) {
-        result = await backend.undoRollback(sessionId, item.runId);
+        const undoneNow = await backend.undoRollback(sessionId, item.runId);
         useSession.setState((state) => ({
-          artifacts: withoutRollback(state.artifacts, item.runId),
+          artifacts: withoutRollback(state.artifacts, item.runId, undoneNow.undo_commit),
         }));
+        result = undoneNow;
       } else {
         const done = await backend.rollbackTurn(sessionId, item.runId);
         useSession.setState((state) => ({
@@ -80,8 +81,9 @@ export function TurnReportCard({ item }: { item: TurnReportItem }) {
         result = done;
       }
       window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
-      setUndone(!rolledBack);
-      setStatus(rollbackOutcome(rolledBack ? "Roll back undone" : "Undone", result));
+      // No file changed: not rolled back. More to undo: still rolled back.
+      setUndone(rolledBack ? Boolean(result.undo_commit) : result.undo_commit !== null);
+      setStatus(rollbackOutcome(rolledBack ? "Roll back undone" : "Undone", result, rolledBack));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {

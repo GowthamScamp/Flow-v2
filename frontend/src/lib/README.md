@@ -20,6 +20,7 @@ Helpers with no UI of their own.
 | `time.ts`                                 | Dates and counts shown to people                                     |
 | `toolLine.ts`                             | How a tool call reads in one line                                    |
 | `canvas.ts`                               | Opens transcript text as an editable, versioned canvas               |
+| `fileName.ts`                             | A title as the name of a file, in any script                         |
 | `markdownMath.ts`, `streamingMarkdown.ts` | Math in answers, and splitting streamed Markdown safely              |
 | `syntaxHighlight.ts`                      | Code highlighting with Shiki, loaded lazily                          |
 | `modeMemory.ts`                           | What each mode was showing when the user left it                     |

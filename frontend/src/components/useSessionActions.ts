@@ -4,6 +4,7 @@ import { backend } from "../api/client";
 import { restoreUnsent, takeUnsent } from "../store/composer";
 import { useFollowups } from "../store/followups";
 import { useSession } from "../store/session";
+import { useTaskLists } from "../store/taskLists";
 import { toast } from "../store/toasts";
 import { forgetTaskDrafts } from "../store/unsavedDrafts";
 import { useConfirm } from "./ConfirmDialog";
@@ -47,17 +48,23 @@ function forgetTyped(id: string): () => void {
  * its undo window passes, so the undo offer lives here rather than at each call
  * site: a surface that forgets it is a surface that silently destroys data.
  *
- * `onChanged` reloads whatever list the caller renders. It is awaited, so a
- * caller can rely on the list being current when the promise resolves.
+ * `reloadList` reloads whatever list the caller renders. It is awaited, so a
+ * caller can rely on the list being current when the promise resolves. The
+ * other lists hear of it through `useTaskLists`.
  * `onDeleted` hears which ones went, for a screen that may be showing one.
  */
 export function useSessionActions(
-  onChanged: () => void | Promise<void>,
+  reloadList: () => void | Promise<void>,
   onDeleted?: (ids: string[]) => void,
 ) {
   const confirm = useConfirm();
   const noteTitleOf = useSession((state) => state.noteTitleOf);
   const [error, setError] = useState("");
+  const onChanged = async () => {
+    // This list first, so that it is current when the caller goes on.
+    await reloadList();
+    useTaskLists.getState().changed();
+  };
 
   async function rename(session: SessionSummary, title: string): Promise<boolean> {
     const next = title.trim();

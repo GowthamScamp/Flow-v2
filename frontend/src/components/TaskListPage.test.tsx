@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
+import { clickWithMouse, press } from "../test/press";
 import { TaskListPage } from "./TaskListPage";
 
 // `vi.hoisted` so the mock factory, which is lifted above every import, can still
@@ -102,6 +103,7 @@ function reloadsSinceMount(before: number): number {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(backend.deleteSession).mockImplementation(async () => ({}) as never);
   kept.bootstrap = null;
   vi.mocked(backend.allSessions).mockResolvedValue(rows);
 });
@@ -366,17 +368,38 @@ describe("TaskListPage", () => {
   });
 
   describe("keeps the keyboard's place", () => {
-    it("on the next row's Delete when a row goes", async () => {
+    /** Three rows on a server that really deletes, and says which are left. */
+    async function threeRows() {
+      let left = rows.filter((row) => row.mode === "coding").slice(0, 3);
+      vi.mocked(backend.allSessions).mockImplementation(async () => left);
+      vi.mocked(backend.deleteSession).mockImplementation(async (id) => {
+        left = left.filter((row) => row.id !== id);
+        return {} as never;
+      });
       await renderPage();
-      const first = screen.getByRole("button", { name: "Delete Refactor the parser" });
-      vi.mocked(backend.allSessions).mockResolvedValue(rows.slice(1));
-      first.focus();
-      fireEvent.click(first);
+      return () => left.map((row) => row.id);
+    }
 
-      await waitFor(() => expect(first).not.toBeInTheDocument());
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Delete Older conversation 0" })).toHaveFocus(),
-      );
+    it("on the next row, where no key deletes it too", async () => {
+      const left = await threeRows();
+      screen.getByRole("button", { name: "Delete Refactor the parser" }).focus();
+      await press("Enter", { repeats: 10 });
+
+      expect(screen.getByRole("group", { name: "Older conversation 0" })).toHaveFocus();
+      expect(document.activeElement).not.toHaveAttribute("data-row-action");
+      await press(" ");
+      await press("Enter", { repeats: 10 });
+      expect(left()).toEqual(["bulk-0", "bulk-1"]);
+    });
+
+    it("but not after a mouse click", async () => {
+      const left = await threeRows();
+      clickWithMouse(screen.getByRole("button", { name: "Delete Refactor the parser" }));
+      await waitFor(() => expect(screen.queryByText("Refactor the parser")).toBeNull());
+
+      expect(document.body).toHaveFocus();
+      await press(" ");
+      expect(left()).toEqual(["bulk-0", "bulk-1"]);
     });
 
     it("on the row's Rename when the field closes", async () => {
@@ -389,20 +412,24 @@ describe("TaskListPage", () => {
       );
     });
 
-    it("on the search when the selection bar goes, and on the bar when the answer is no", async () => {
-      await renderPage();
+    it("on the selection bar, not its Delete, when the answer is no; on the search when it goes", async () => {
+      const left = await threeRows();
       fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
       const remove = screen.getByRole("button", { name: "Delete selected" });
+      const bar = remove.closest(".bulk-bar");
       remove.focus();
-      fireEvent.click(remove);
-      fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-      await waitFor(() => expect(remove).toHaveFocus());
+      await press("Enter");
+      screen.getByRole("button", { name: "Cancel" }).focus();
+      await press("Enter", { repeats: 10 });
+      await waitFor(() => expect(bar).toHaveFocus());
+      expect(screen.queryByRole("alertdialog")).toBeNull();
 
-      vi.mocked(backend.allSessions).mockResolvedValue(rows.slice(1));
-      fireEvent.click(remove);
-      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
-      await waitFor(() => expect(remove).not.toBeInTheDocument());
+      remove.focus();
+      await press("Enter");
+      screen.getByRole("button", { name: "Delete" }).focus();
+      await press("Enter", { repeats: 10 });
       await waitFor(() => expect(screen.getByLabelText("Search sessions")).toHaveFocus());
+      expect(left()).toEqual(["bulk-0", "bulk-1"]);
     });
   });
 

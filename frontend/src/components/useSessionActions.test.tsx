@@ -5,7 +5,7 @@ import type { SessionSummary } from "../api/types";
 import { useComposer } from "../store/composer";
 import { useFollowups } from "../store/followups";
 import { useSession } from "../store/session";
-import { useToasts } from "../store/toasts";
+import { toast, useToasts } from "../store/toasts";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { useSessionActions } from "./useSessionActions";
 
@@ -91,6 +91,25 @@ describe("what was typed in a deleted task", () => {
       "then this",
       "then that",
     ]);
+  });
+
+  it("can come back for its whole minute, however many other messages arrive", async () => {
+    // The seventh pushed it out, and there is no other way back.
+    typeInto("a");
+    const hook = actions();
+    for (const id of ["a", "b", "c", "d", "e", "f", "g"]) {
+      await act(async () => void (await hook.current.remove(task(id))));
+    }
+    for (let index = 0; index < 8; index += 1) toast({ level: "info", title: `News ${index}` });
+
+    const { toasts } = useToasts.getState();
+    const undos = toasts.filter((item) => item.action);
+    expect(undos).toHaveLength(7);
+    // What offers nothing still goes, the oldest first, but not unseen.
+    expect(toasts.filter((item) => !item.action).map((item) => item.title)).toEqual(["News 7"]);
+    act(() => undos[0].action?.run());
+    await waitFor(() => expect(useComposer.getState().draft).toBe("half a sentence"));
+    expect(backend.restoreSession).toHaveBeenCalledWith("a");
   });
 
   it("does not come back with an Undo that failed", async () => {

@@ -177,8 +177,12 @@ export class ChatSocket {
       }
       // Before the handshake it means this task cannot start. After it, a run
       // that failed for good says nothing about the connection, which must
-      // still come back when it drops.
-      if (!this.ready && isTerminalConfigurationError(raw)) this.retryAllowed = false;
+      // still come back when it drops. Only a start that failed says it also
+      // after the handshake, which comes before the run is replayed: the wait
+      // had just started over, and it was tried every second for good.
+      if (isFailedStart(raw) || (!this.ready && isTerminalConfigurationError(raw))) {
+        this.retryAllowed = false;
+      }
       // Acknowledgement-only events are deliberately not rendered, but they
       // still advance the replay cursor. Malformed/unknown frames must not:
       // accepting their sequence could make a valid later replay disappear.
@@ -290,14 +294,24 @@ function isAcknowledgementEnvelope(frame: unknown): boolean {
   return type === "prompt_ack" || type === "message_completed";
 }
 
-function isTerminalConfigurationError(frame: unknown): boolean {
-  if (!frame || typeof frame !== "object") return false;
+/** What an error frame says, or null when it is another kind of frame. */
+function errorPayload(frame: unknown): Record<string, unknown> | null {
+  if (!frame || typeof frame !== "object") return null;
   const record = frame as Record<string, unknown>;
-  if (record.type !== "error") return false;
-  const payload =
-    record.payload && typeof record.payload === "object"
-      ? (record.payload as Record<string, unknown>)
-      : record;
+  if (record.type !== "error") return null;
+  return record.payload && typeof record.payload === "object"
+    ? (record.payload as Record<string, unknown>)
+    : record;
+}
+
+/** Sent only while a connection is being opened, never about a run. */
+function isFailedStart(frame: unknown): boolean {
+  return errorPayload(frame)?.code === "session_start_failed";
+}
+
+function isTerminalConfigurationError(frame: unknown): boolean {
+  const payload = errorPayload(frame);
+  if (!payload) return false;
   const code = String(payload.code ?? "");
   return (
     payload.retryable === false ||

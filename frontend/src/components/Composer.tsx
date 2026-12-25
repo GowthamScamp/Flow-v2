@@ -29,7 +29,7 @@ import {
 const MAX_ATTACHMENTS = 10;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 /** Mirrors PromptMessage in backend/app/realtime/schemas.py. */
-const MAX_PROMPT_CHARACTERS = 64 * 1024;
+const MAX_PROMPT_KB = 64;
 /** Mirrors ResearchControlMessage there: a direction for research under way. */
 const MAX_DIRECTION_CHARACTERS = 1_000;
 const ATTACH_ACCEPT =
@@ -458,11 +458,13 @@ export function Composer({
       return;
     }
     const expanded = word ? expandSlashCommand(word, commands, available) : "";
-    if (expanded.length > MAX_PROMPT_CHARACTERS) {
+    // As the server counts it: a letter of Tamil or Chinese takes three bytes.
+    const kilobytes = Math.ceil(new TextEncoder().encode(expanded).length / 1024);
+    if (kilobytes > MAX_PROMPT_KB) {
       // The server refuses it, after the box has been emptied.
       setAttachmentStatus(
-        `That is ${expanded.length.toLocaleString()} characters, and a message can hold ` +
-          `${MAX_PROMPT_CHARACTERS.toLocaleString()}. Save the long part as a text file and attach it.`,
+        `This message is too long to send: ${kilobytes.toLocaleString()} KB of text, and one can ` +
+          `hold ${MAX_PROMPT_KB} KB. Save the long part as a text file and attach it.`,
       );
       return;
     }

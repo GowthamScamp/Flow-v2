@@ -5,6 +5,7 @@ const api = vi.hoisted(() => ({
   session: vi.fn(),
   transcript: vi.fn(),
   runs: vi.fn(),
+  runEvents: vi.fn<(id: string) => Promise<Record<string, unknown>[]>>(async () => []),
   createSession: vi.fn(async () => ({ id: "new-session" })),
   artifacts: vi.fn(async () => []),
 }));
@@ -15,6 +16,7 @@ vi.mock("../api/client", () => ({
     session: api.session,
     transcript: api.transcript,
     runs: api.runs,
+    runEvents: api.runEvents,
     createSession: api.createSession,
     artifacts: api.artifacts,
   },
@@ -26,6 +28,7 @@ import { useConversationModel } from "./conversationModel";
 import { useFollowups } from "./followups";
 import { useResearchRun } from "./researchRun";
 import { useSession } from "./session";
+import { useToasts } from "./toasts";
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -132,6 +135,8 @@ describe("session transport coordination", () => {
   });
 
   afterEach(() => {
+    // Nothing is looked for once a test is over (findLost).
+    useSession.setState({ outgoing: null });
     useSession.getState().setTransportEnabled(false);
     vi.unstubAllGlobals();
   });
@@ -561,6 +566,8 @@ describe("moving between tasks while one works", () => {
   });
 
   afterEach(() => {
+    // Nothing is looked for once a test is over (findLost).
+    useSession.setState({ outgoing: null });
     useSession.getState().setTransportEnabled(false);
     vi.unstubAllGlobals();
   });
@@ -854,6 +861,8 @@ describe("a message the server does not take", () => {
   });
 
   afterEach(() => {
+    // Nothing is looked for once a test is over (findLost).
+    useSession.setState({ outgoing: null });
     useSession.getState().setTransportEnabled(false);
     vi.unstubAllGlobals();
   });
@@ -998,6 +1007,59 @@ describe("a message the server does not take", () => {
     expect(useComposer.getState().draft).toBe("");
   });
 
+  describe("typed while a run works", () => {
+    const run = (type: string, payload: Record<string, unknown>, sequence: number) =>
+      envelope(type, payload, sequence, "run-9");
+
+    async function working(): Promise<FakeWebSocket> {
+      const socket = await openTask("a", before);
+      await useSession.getState().sendPrompt("Third");
+      socket.message(run("prompt_started", { text: "Third" }, 1));
+      return socket;
+    }
+
+    it("goes back in the box, and the run and its Stop stay", async () => {
+      const socket = await working();
+      const long = "அ".repeat(30_000);
+      useSession.getState().steerAgent("in metres");
+      useSession.getState().steerAgent(long);
+      socket.message(
+        run("error", { code: "prompt_too_large", message: "Too long.", retryable: false }, 2),
+      );
+
+      expect(useComposer.getState().draft).toBe(long);
+      // The other one was taken, and is still to be read.
+      expect(useSession.getState()).toMatchObject({ busy: true, pendingSteers: ["in metres"] });
+      expect(shown()).toEqual([...everything, "user: Third", "error"]);
+      useSession.getState().stop();
+      expect(JSON.parse(socket.sent.at(-1) ?? "{}")).toEqual({ type: "cancel" });
+    });
+
+    it.each([
+      ["workspace_busy", true],
+      ["session_sync_failed", false],
+    ])("comes back when it came too late and was refused (%s)", async (code, retryable) => {
+      const socket = await working();
+      useSession.getState().steerAgent("one thing");
+      useSession.getState().steerAgent("and another");
+      socket.message(run("run_completed", { status: "completed" }, 2));
+      socket.message(envelope("error", { code, message: "Not now.", retryable }, 3, null));
+
+      expect(useComposer.getState().draft).toBe("one thing\n\nand another");
+      expect(useSession.getState()).toMatchObject({ busy: false, pendingSteers: [] });
+    });
+
+    it("is shown once when another window's run read it", async () => {
+      const socket = await openTask("a", before);
+      await useSession.getState().sendPrompt("Third");
+      socket.message(run("prompt_started", { text: "From the other window" }, 1));
+      socket.message(run("steer_accepted", { text: "Third" }, 2));
+
+      expect(shown()).toEqual([...everything, "user: From the other window", "user: Third"]);
+      expect(useSession.getState().outgoing).toBeNull();
+    });
+  });
+
   describe("sent to research that is already writing", () => {
     const late = (sequence: number) =>
       envelope(
@@ -1055,6 +1117,341 @@ describe("a message the server does not take", () => {
   });
 });
 
+describe("a connection lost between Send and the server's first word", () => {
+  const before = [
+    stored("user", "First", { seq: 0, run_id: "run-1" }),
+    stored("assistant", "One."),
+  ];
+  const everything = ["user: First", "assistant: One."];
+  const S = () => useSession.getState();
+  const box = () => useComposer.getState().draft;
+  const sockets = () => FakeWebSocket.instances;
+  /** Every prompt that went out, over whichever connection. */
+  const prompts = () =>
+    sockets().flatMap((socket) =>
+      socket.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "prompt"),
+    );
+  const later = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  const runRow = (id: string, status: string) => ({
+    id,
+    session_id: "a",
+    status,
+    started_at: Date.now() / 1000,
+    error_code: null,
+  });
+  const began = (text: string) => [{ type: "prompt_started", frame: { payload: { text } } }];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    localStorage.clear();
+    useFollowups.setState({ queues: {}, paused: {} });
+    useToasts.setState({ toasts: [] });
+    useComposer.setState({ context: "session:a", draft: "", files: {}, setAside: null });
+    api.session.mockReset().mockImplementation(async (id: string) => row(id));
+    api.runs.mockReset().mockResolvedValue([]);
+    api.runEvents.mockReset().mockResolvedValue([]);
+    api.transcript.mockReset().mockResolvedValue({ ...row("a"), history: before });
+    S().setTransportEnabled(false);
+    useSession.setState({ mode: "coding", sessionId: null, timeline: [], busy: false });
+    useSession.setState({ outgoing: null });
+    S().setTransportEnabled(true);
+  });
+
+  afterEach(() => {
+    useSession.setState({ outgoing: null, busy: false });
+    S().setTransportEnabled(false);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** The connection drops, and the window is connected again. */
+  async function drop(history: unknown[] = before): Promise<FakeWebSocket> {
+    const count = sockets().length;
+    sockets()[count - 1].close();
+    S().reconnectNow();
+    await waitForSockets(count + 1);
+    return connect(count, history);
+  }
+
+  function connect(index: number, history: unknown[]): FakeWebSocket {
+    const socket = sockets()[index];
+    socket.open();
+    socket.message({ ...readyWith(history), session_id: "a" });
+    return socket;
+  }
+
+  it("puts a message that never arrived back in the box, and ends the wait", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    await drop();
+    // Until it is known, it stays where it was sent.
+    expect(shown()).toEqual([...everything, "user: Second"]);
+    expect(S().busy).toBe(true);
+
+    await later(5_000);
+
+    expect(shown()).toEqual([...everything, "error"]);
+    expect(S()).toMatchObject({ busy: false, stopping: false, outgoing: null });
+    expect(box()).toBe("Second");
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("puts an edit back as the edit it was, over what it had replaced", async () => {
+    await openTask("a", before);
+    S().startEdit(0);
+    await S().sendPrompt("First, but better", { branchFrom: 0 });
+    await drop();
+    await later(5_000);
+
+    expect(shown()).toEqual([...everything, "error"]);
+    expect(S().editing).toMatchObject({ seq: 0, text: "First, but better" });
+    expect(S().busy).toBe(false);
+  });
+
+  it("leaves a run that did start alone, however slow it is", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    api.runs.mockResolvedValue([runRow("run-9", "planning")]);
+    const socket = await drop();
+    socket.message(envelope("prompt_started", { text: "Second" }, 1, "run-9"));
+    await later(60_000);
+
+    expect(sockets()).toHaveLength(2);
+    expect(S().busy).toBe(true);
+    expect(box()).toBe("");
+    socket.message(envelope("message_delta", { delta: "Two." }, 2, "run-9"));
+    socket.message(envelope("run_completed", { status: "completed" }, 3, "run-9"));
+    expect(shown()).toEqual([...everything, "user: Second", "assistant: Two."]);
+    expect(S().busy).toBe(false);
+  });
+
+  it("shows what was answered while the connection was lost", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    const history = [
+      ...before,
+      stored("user", "Second", { seq: 2, run_id: "run-9" }),
+      stored("assistant", "Two."),
+    ];
+    api.runs.mockResolvedValue([runRow("run-9", "completed")]);
+    api.transcript.mockResolvedValue({ ...row("a"), history });
+    await drop(history);
+    await later(2_100);
+    await waitForSockets(3);
+    connect(2, history);
+
+    expect(shown()).toEqual([...everything, "user: Second", "assistant: Two."]);
+    expect(S().busy).toBe(false);
+    expect(box()).toBe("");
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("follows a run that began only after the window was back", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    await drop();
+    // The first look finds nothing: its files were still being read.
+    await later(2_100);
+    expect(S().busy).toBe(true);
+    api.runs.mockResolvedValue([runRow("run-9", "planning")]);
+    api.runEvents.mockResolvedValue(began("Second"));
+    await later(2_100);
+    await waitForSockets(3);
+    const socket = connect(2, before);
+    socket.message(envelope("prompt_started", { text: "Second" }, 1, "run-9"));
+
+    expect(shown()).toEqual([...everything, "user: Second"]);
+    expect(S().busy).toBe(true);
+    await later(10_000);
+    expect(box()).toBe("");
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("starts looking again when the connection is lost once more", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    await drop();
+    await later(1_000);
+    sockets()[1].close();
+    await later(3_000);
+    // Not connected: nothing is decided, and nothing is asked in vain.
+    expect(S().busy).toBe(true);
+    expect(box()).toBe("");
+    const last = sockets().length - 1;
+    connect(last, before);
+    await later(5_000);
+
+    expect(S().busy).toBe(false);
+    expect(box()).toBe("Second");
+    expect(shown()).toEqual([...everything, "error"]);
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("does not take the end of the run before for its own", async () => {
+    // With history off its end is told again to every window that comes back.
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    const socket = await drop();
+    socket.message(envelope("run_completed", { status: "completed" }, 9, "run-8"));
+    expect(S().busy).toBe(true);
+    await later(5_000);
+
+    expect(box()).toBe("Second");
+    expect(S().busy).toBe(false);
+  });
+
+  it("is not mistaken for an earlier message in the same words", async () => {
+    await openTask("a", before);
+    api.runs.mockResolvedValue([{ ...runRow("run-1", "completed"), started_at: 5 }]);
+    await S().sendPrompt("First");
+    await drop();
+    await later(5_000);
+
+    expect(box()).toBe("First");
+  });
+
+  it("comes back while the run of a message typed since goes on", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    const socket = await drop();
+    S().steerAgent("Hello?");
+    api.runs.mockResolvedValue([runRow("run-9", "planning")]);
+    api.runEvents.mockResolvedValue(began("Hello?"));
+    socket.message(envelope("prompt_started", { text: "Hello?" }, 1, "run-9"));
+    await later(5_000);
+
+    expect(box()).toBe("Second");
+    expect(shown()).toEqual([...everything, "user: Hello?", "error"]);
+    expect(S().busy).toBe(true);
+  });
+
+  it("comes back also when another message was sent before that was known", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    const socket = await drop();
+    S().steerAgent("Hello?");
+    api.runs.mockResolvedValue([runRow("run-9", "completed")]);
+    api.runEvents.mockResolvedValue(began("Hello?"));
+    socket.message(envelope("prompt_started", { text: "Hello?" }, 1, "run-9"));
+    socket.message(envelope("run_completed", { status: "completed" }, 2, "run-9"));
+    expect(S().busy).toBe(false);
+    await S().sendPrompt("Third");
+    socket.message(envelope("prompt_started", { text: "Third" }, 1, "run-10"));
+    await later(5_000);
+
+    expect(box()).toBe("Second");
+    expect(shown()).toEqual([...everything, "user: Hello?", "user: Third"]);
+    expect(useToasts.getState().toasts).toHaveLength(1);
+    expect(S().busy).toBe(true);
+  });
+
+  it("says so when it was answered and nothing of it is kept", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    api.runs.mockResolvedValue([runRow("run-9", "completed")]);
+    await drop();
+    await later(5_000);
+
+    expect(shown()).toEqual([...everything, "user: Second", "error"]);
+    expect(S().busy).toBe(false);
+    expect(box()).toBe("");
+  });
+
+  it.each([
+    ["before the handshake", false],
+    ["after it", true],
+  ])("does not wait for a connection that will not come back (%s)", async (_when, handshake) => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    sockets()[0].close();
+    S().reconnectNow();
+    await waitForSockets(2);
+    if (handshake) connect(1, before);
+    else sockets()[1].open();
+    sockets()[1].message(
+      envelope("error", { code: "session_start_failed", message: "No model." }, 1, null),
+    );
+    sockets()[1].close();
+    expect(S().connectionHalted).toBe(true);
+    await later(5_000);
+
+    expect(S().busy).toBe(false);
+    expect(box()).toBe("Second");
+  });
+
+  it("gives a new task's first message back when the task cannot start after all", async () => {
+    // The handshake came, the message went, and the start failed behind it.
+    api.createSession.mockResolvedValueOnce({ id: "a" });
+    api.transcript.mockResolvedValue({ ...row("a"), history: [] });
+    S().startConversation("coding");
+    const sending = S().sendPrompt("Hello");
+    await waitForSockets(1);
+    const socket = connect(0, []);
+    expect(await sending).toBe(true);
+    socket.message(
+      envelope("error", { code: "session_start_failed", message: "No folder." }, 2, null),
+    );
+    socket.close();
+    expect(S().connectionHalted).toBe(true);
+    await later(60_000);
+
+    // One connection, one reason, and the text in the box.
+    expect(sockets()).toHaveLength(1);
+    expect(S().busy).toBe(false);
+    expect(box()).toBe("Hello");
+    expect(shown()).toEqual(["error", "error"]);
+  });
+
+  it("keeps the message of a task that was left before the answer came", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    await openTask("b");
+    useComposer.setState({ context: "session:b", draft: "for b" });
+    await later(5_000);
+
+    expect(box()).toBe("for b");
+    expect(shown()).toEqual([]);
+    expect(useToasts.getState().toasts).toMatchObject([{ title: "A message was not sent" }]);
+    useComposer.getState().setContext("session:a");
+    expect(box()).toBe("Second");
+  });
+
+  it("says nothing of a message that a task left behind did take", async () => {
+    await openTask("a", before);
+    await S().sendPrompt("Second");
+    api.runs.mockResolvedValue([runRow("run-9", "planning")]);
+    api.runEvents.mockResolvedValue(began("Second"));
+    await openTask("b");
+    await later(30_000);
+
+    expect(useToasts.getState().toasts).toEqual([]);
+    useComposer.getState().setContext("session:a");
+    expect(box()).toBe("");
+    expect(sockets()).toHaveLength(2);
+  });
+
+  it("ends the wait for research that never heard it should go on", async () => {
+    await openTask("a", before);
+    S().resumeResearch("run-1");
+    await drop();
+    expect(S().busy).toBe(true);
+    await later(5_000);
+    expect(S().busy).toBe(false);
+  });
+
+  it("keeps waiting for a run that is going on", async () => {
+    await openTask("a", before);
+    S().resumeResearch("run-1");
+    api.runs.mockResolvedValue([runRow("run-9", "executing")]);
+    await drop();
+    await later(30_000);
+    expect(S().busy).toBe(true);
+  });
+});
+
 describe("a saved task without a connection", () => {
   const history = [
     stored("user", "What did we decide?", { seq: 0 }),
@@ -1071,6 +1468,8 @@ describe("a saved task without a connection", () => {
   });
 
   afterEach(() => {
+    // Nothing is looked for once a test is over (findLost).
+    useSession.setState({ outgoing: null });
     useSession.getState().setTransportEnabled(false);
     vi.unstubAllGlobals();
   });
@@ -1155,6 +1554,8 @@ describe("a task that could not be opened", () => {
   });
 
   afterEach(() => {
+    // Nothing is looked for once a test is over (findLost).
+    useSession.setState({ outgoing: null });
     useSession.getState().setTransportEnabled(false);
     vi.unstubAllGlobals();
   });

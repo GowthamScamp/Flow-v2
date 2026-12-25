@@ -4,7 +4,7 @@
 
 import { create } from "zustand";
 import { backend } from "../api/client";
-import type { ArtifactRecord, SessionSummary, UsageTotals } from "../api/types";
+import type { ArtifactRecord, RunRecord, SessionSummary, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, sessionMode, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
@@ -19,6 +19,7 @@ import { useFollowups, type QueuedMessage } from "./followups";
 import { useProjects } from "./projects";
 import { useResearchRun, type ResearchRunView } from "./researchRun";
 import { ACTIVE_RUN_STATUSES } from "./runs";
+import { toast } from "./toasts";
 import { useApp } from "./app";
 import { isNotFound } from "../lib/apiErrors";
 import { webSearchMode } from "../lib/webSearch";
@@ -77,6 +78,11 @@ export interface OutgoingPrompt {
   research?: { run: ResearchRunView; resumable: ResumableResearch | null };
   /** Another window's run started meanwhile: it goes on when this is refused. */
   overtaken?: boolean;
+  /** When it was sent, in seconds, by the clock the server uses too. */
+  sentAt: number;
+  /** The connection was lost before the server said anything about it: it may
+   * have arrived or not, and the server's own records are asked (findLost). */
+  lost?: boolean;
 }
 
 /** Options for a prompt beyond its text. */
@@ -644,6 +650,31 @@ function refusesPrompt(ev: ErrorEvent): boolean {
   );
 }
 
+/** The code of the refusal this window gives itself for a prompt that got lost. */
+const PROMPT_LOST = "connection_lost";
+
+/** The prompt this error refuses, if that is what it does. */
+function refusedPrompt(s: SessionState, ev: ErrorEvent): OutgoingPrompt | null {
+  if (!s.outgoing) return null;
+  // The answer to a lost one went with its connection: what the server refuses
+  // now is something else.
+  const refuses = s.outgoing.lost ? ev.code === PROMPT_LOST : refusesPrompt(ev);
+  return refuses ? s.outgoing : null;
+}
+
+/**
+ * The messages typed to a run that this error refuses. A run that is over reads
+ * none of them any more; one that goes on may still read the others.
+ */
+function refusedSteers(s: SessionState, ev: ErrorEvent): string[] {
+  // `session_busy` queues them instead (handleEvent).
+  if (!s.pendingSteers.length || !refusesPrompt(ev) || refusedPrompt(s, ev)) return [];
+  if (ev.code === "session_busy" || ev.code === PROMPT_LOST) return [];
+  if (!s.busy) return s.pendingSteers;
+  if (ev.code !== "prompt_too_large") return s.pendingSteers.slice(-1);
+  return [s.pendingSteers.reduce((a, b) => (b.length > a.length ? b : a))];
+}
+
 /** The transcript as it was before a prompt that was refused. */
 function withoutRefused(timeline: TimelineItem[], refused: OutgoingPrompt): TimelineItem[] {
   const at = timeline.findIndex((item) => item.id === refused.itemId);
@@ -683,6 +714,13 @@ function withStoredPlaces(timeline: TimelineItem[], history: RestoredMessage[]):
   return next;
 }
 
+/** What the user typed in a run, as its recorded events have it. */
+function typedIn(event: Record<string, unknown>): string[] {
+  if (event.type !== "prompt_started" && event.type !== "steer_accepted") return [];
+  const frame = event.frame as { payload?: { text?: unknown } } | undefined;
+  return typeof frame?.payload?.text === "string" ? [frame.payload.text] : [];
+}
+
 /** Where the turn on screen starts: at its prompt, not at what steered it. */
 function turnStart(timeline: TimelineItem[]): number {
   let index = timeline.length - 1;
@@ -695,6 +733,22 @@ function turnStart(timeline: TimelineItem[]): number {
 
 /** How long the server may take to store a finished turn before it is asked. */
 const STORED_PROMPT_WAIT_MS = 1_000;
+
+/**
+ * How long a prompt whose connection was lost may go without a word: a run that
+ * did start is replayed as soon as the window is connected again.
+ */
+const LOST_PROMPT_WAIT_MS = 2_000;
+/** Looks that find nothing before it counts as never arrived: the server may
+ * still be reading the files that came with it. */
+const LOST_PROMPT_LOOKS = 2;
+/** Looks that fail before it is put back unseen: rather there twice than gone. */
+const LOST_PROMPT_FAILURES = 10;
+/** How far apart two readings of the same clock may be, in seconds. */
+const CLOCK_SLACK_S = 0.05;
+
+const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+const nowSeconds = () => Date.now() / 1000;
 
 /** The branch position a new version of `edited` will take (the newest). */
 function nextBranch(edited: UserMessage): BranchInfo {
@@ -728,6 +782,9 @@ export const useSession = create<SessionState>((set, get) => {
    * are always the last ones sent.
    */
   let researchSent: (string | null)[] = [];
+  /** Lost prompts being looked for, by their bubble, and whether their task was
+   * left: nothing on screen then says what became of them. */
+  const lookedFor = new Map<string, boolean>();
 
   function flushTextDeltas(): void {
     // Reasoning is flushed first so the two streams cannot be reordered: an
@@ -764,6 +821,7 @@ export const useSession = create<SessionState>((set, get) => {
   function retireConnection(): void {
     const { busy, sessionId } = get();
     if (busy && sessionId) leftWorking.add(sessionId);
+    lookAside();
     connectionGeneration += 1;
     settleAbandonedOpen();
     socket?.close();
@@ -792,11 +850,12 @@ export const useSession = create<SessionState>((set, get) => {
   }
 
   /** A refused prompt's text and files, back where they came from. */
-  function putBack(refused: OutgoingPrompt): void {
-    if (refused.research) useResearchRun.setState(refused.research);
-    const { sessionId } = get();
+  function putBack(sessionId: string | null, refused: OutgoingPrompt): void {
+    const onScreen = get().outgoing?.itemId === refused.itemId;
+    if (refused.research && onScreen) useResearchRun.setState(refused.research);
+    if (!sessionId || refused.regenerated) return;
     // An edit goes back through `editing`, with what was on screen (reduce).
-    if (!sessionId || refused.editOf !== undefined || refused.regenerated) return;
+    if (refused.editOf !== undefined && onScreen) return;
     if (refused.queued) {
       useFollowups.getState().putBack(sessionId, refused.queued);
       useFollowups.getState().setPaused(sessionId, true);
@@ -880,14 +939,20 @@ export const useSession = create<SessionState>((set, get) => {
       // runs next, as its own prompt, instead of being lost to an error.
       const [text, ...rest] = get().pendingSteers;
       // The prompt before it was taken: it is what the server is busy with.
-      set({ pendingSteers: rest, outgoing: null });
+      set(({ outgoing }) => ({
+        pendingSteers: rest,
+        outgoing: outgoing?.lost ? outgoing : null,
+      }));
       if (queueInstead(text)) return;
     } else if (ev.type === "error" && ev.code === "research_not_running") {
       const text = researchSent.pop();
       if (text && queueInstead(text)) return;
-    } else if (ev.type === "error" && refusesPrompt(ev)) {
-      const { outgoing } = get();
-      if (outgoing) putBack(outgoing);
+    } else if (ev.type === "error") {
+      const { sessionId } = get();
+      const refused = refusedPrompt(get(), ev);
+      if (refused) putBack(sessionId, refused);
+      const steers = refusedSteers(get(), ev);
+      if (steers.length && sessionId) addToDraft(`session:${sessionId}`, steers.join("\n\n"));
     }
     set((s) => reduce(s, ev));
     if (
@@ -925,6 +990,151 @@ export const useSession = create<SessionState>((set, get) => {
     } catch {
       // Only those buttons wait; opening the task again brings them back.
     }
+  }
+
+  /**
+   * The run this prompt started or was read by, or null when the server has no
+   * trace of it. By the run's time and its words: another window, or a message
+   * typed since, may have started one too.
+   */
+  async function runOf(
+    sessionId: string,
+    sent: OutgoingPrompt,
+  ): Promise<{ run: RunRecord; stored: boolean } | null> {
+    const [{ history }, runs] = await Promise.all([backend.transcript(sessionId), backend.runs()]);
+    for (const run of runs) {
+      if (run.session_id !== sessionId || run.started_at < sent.sentAt - CLOCK_SLACK_S) continue;
+      const kept = history.filter(
+        (message) => message.role === "user" && message.run_id === run.id,
+      );
+      if (kept.some((message) => message.content === sent.text)) return { run, stored: true };
+      if (kept.length) continue;
+      // Stored when it ends. Until then, or with history off, its events tell;
+      // one with none of them left can only be this prompt's.
+      const events = await backend.runEvents(run.id).catch(() => []);
+      const said = events.flatMap(typedIn);
+      if (!said.length || said.includes(sent.text)) return { run, stored: false };
+    }
+    return null;
+  }
+
+  /**
+   * A prompt was sent, and the connection was lost before the server's first
+   * word about it. Coming back, the server replays a run but says nothing of a
+   * prompt it never got, and the task stayed busy with a message that was
+   * nowhere. So its records are asked: a run that has it is shown, and without
+   * one the prompt goes back where it came from. It is never sent again here.
+   */
+  async function findLost(sessionId: string, sent: OutgoingPrompt, left = false): Promise<void> {
+    const looking = lookedFor.has(sent.itemId);
+    lookedFor.set(sent.itemId, left);
+    if (looking) return;
+    const waiting = () => get().outgoing?.itemId === sent.itemId;
+    let misses = 0;
+    let failures = 0;
+    try {
+      for (;;) {
+        await pause(LOST_PROMPT_WAIT_MS);
+        // The replay brought its run after all.
+        if (!waiting() && !lookedFor.get(sent.itemId)) return;
+        // Lost once more: the connection after this one looks again.
+        if (waiting() && transportEnabled && !get().connected && !get().connectionHalted) return;
+        let found: Awaited<ReturnType<typeof runOf>> = null;
+        try {
+          found = await runOf(sessionId, sent);
+          if (!found) misses += 1;
+          if (!found && misses < LOST_PROMPT_LOOKS) continue;
+        } catch (error) {
+          // Its task was deleted.
+          if (isNotFound(error) && !waiting()) return;
+          failures += 1;
+          if (failures < LOST_PROMPT_FAILURES) continue;
+        }
+        if (!waiting() && !lookedFor.get(sent.itemId)) return;
+        if (!found || (found.run.status === "failed" && !found.stored)) giveBack(sessionId, sent);
+        else if (waiting()) showFound(sessionId, found.run, found.stored);
+        return;
+      }
+    } finally {
+      lookedFor.delete(sent.itemId);
+    }
+  }
+
+  /**
+   * The prompt sent last leaves its place, with its task or to another one, and
+   * the server has not said that it started. Whatever it says now, nobody here
+   * hears, so its records are asked.
+   */
+  function lookAside(): void {
+    const { sessionId, outgoing } = get();
+    if (!sessionId || !outgoing) return;
+    set({ outgoing: { ...outgoing, lost: true } });
+    void findLost(sessionId, outgoing, true);
+  }
+
+  /** A prompt that never arrived: nothing ran for it, and nothing will. */
+  function giveBack(sessionId: string, sent: OutgoingPrompt): void {
+    if (get().outgoing?.itemId === sent.itemId) {
+      handleEvent({
+        type: "error",
+        code: PROMPT_LOST,
+        message:
+          "The connection was lost while this was being sent, and it did not arrive. Please send it again.",
+        retryable: false,
+      });
+      return;
+    }
+    // Its task was left, or something else was sent in it since.
+    putBack(sessionId, sent);
+    if (get().sessionId === sessionId && !sent.replaced.length) {
+      set((state) => ({ timeline: withoutRefused(state.timeline, sent) }));
+    }
+    if (sent.regenerated) return;
+    toast({
+      level: "warning",
+      title: "A message was not sent",
+      message: "It is back in the task it was written for.",
+    });
+  }
+
+  /** The run of a prompt that seemed lost: opened again, the task shows it. */
+  function showFound(sessionId: string, run: RunRecord, stored: boolean): void {
+    if (stored || ACTIVE_RUN_STATUSES.has(run.status)) {
+      // A run is replayed from its start to a window that has just connected;
+      // this connection may be older than the run.
+      set({ outgoing: null });
+      leftWorking.add(sessionId);
+      get().connect(get().mode, sessionId);
+      return;
+    }
+    set({ outgoing: null });
+    handleEvent({
+      type: "error",
+      message:
+        "This was answered while the connection was lost, and with history off nothing is kept.",
+    });
+    handleEvent({ type: "turn_end", stopped: run.status === "cancelled" });
+  }
+
+  /**
+   * Connected again to a task that was busy. Its run is replayed to its end; if
+   * there is none (research that was to go on, and the server never heard),
+   * nothing would ever end the turn.
+   */
+  async function confirmRun(sessionId: string): Promise<void> {
+    const generation = connectionGeneration;
+    for (let look = 0; look < LOST_PROMPT_LOOKS; look += 1) {
+      await pause(LOST_PROMPT_WAIT_MS);
+      const gone = generation !== connectionGeneration || !get().connected;
+      if (gone || !get().busy || get().outgoing) return;
+      const runs = await backend.runs().catch(() => null);
+      if (!runs) return;
+      if (runs.some((run) => run.session_id === sessionId && ACTIVE_RUN_STATUSES.has(run.status))) {
+        return;
+      }
+    }
+    if (generation !== connectionGeneration || get().outgoing) return;
+    set({ busy: false, stopping: false, agentState: "idle", approval: null, usingApp: null });
   }
 
   /** After a run ends: the next queued message goes, unless the run was
@@ -1141,7 +1351,11 @@ export const useSession = create<SessionState>((set, get) => {
           if (generation !== connectionGeneration) return;
           let event = received;
           if (event.type === "ready") {
-            if (!wasReady) {
+            if (get().outgoing && get().timeline.length) {
+              // What was sent last is on screen and may not be stored: it stays
+              // there until it is known what became of it.
+              event = { ...event, history: [] };
+            } else if (!wasReady) {
               maybeShown = !event.history?.length && get().timeline.length > 0;
             } else if (nextSocket.hasCursor && get().timeline.length) {
               // Reconnected mid-task: only what followed the last event comes
@@ -1176,10 +1390,12 @@ export const useSession = create<SessionState>((set, get) => {
               pendingInitialPrompt = undefined;
               const research = mode === "research" ? shownResearch() : undefined;
               if (research) useResearchRun.getState().startRun(get().sessionId);
+              const sentAt = nowSeconds();
               const sent = nextSocket.send(
                 promptMessage(prompt, initialAttachments, undefined, mode),
               );
               if (sent) {
+                lookAside();
                 const item = userItem(prompt, initialAttachments);
                 set((state) => ({
                   busy: true,
@@ -1191,14 +1407,17 @@ export const useSession = create<SessionState>((set, get) => {
                     attachments: initialAttachments,
                     replaced: [],
                     research,
+                    sentAt,
                   },
                 }));
               }
               finishOpen(sent);
             } else {
               finishOpen(true);
-              const openId = get().sessionId;
+              const { sessionId: openId, outgoing, busy } = get();
               if (openId) void resumeQueue(openId);
+              if (openId && outgoing) void findLost(openId, outgoing);
+              else if (openId && busy) void confirmRun(openId);
             }
           }
         },
@@ -1236,6 +1455,11 @@ export const useSession = create<SessionState>((set, get) => {
             connectionHalted: attempt === 0,
           });
           finishOpen(false);
+          const { sessionId: openId, outgoing } = get();
+          if (!openId || !outgoing) return;
+          set({ outgoing: { ...outgoing, lost: true } });
+          // The next connection looks for it; without one, this does.
+          if (attempt === 0) void findLost(openId, outgoing);
         },
       },
       demo,
@@ -1403,11 +1627,13 @@ export const useSession = create<SessionState>((set, get) => {
       const branchFrom = options.branchFrom;
       if (get().connected) {
         const mode = get().mode;
+        const sentAt = nowSeconds();
         const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom, mode));
         if (!ok) return false;
         const research = mode === "research" ? shownResearch() : undefined;
         if (research) useResearchRun.getState().startRun(get().sessionId);
         researchSent = [];
+        lookAside();
         set((s) => {
           const base =
             branchFrom === undefined ? s.timeline : truncateAtPrompt(s.timeline, branchFrom);
@@ -1433,6 +1659,7 @@ export const useSession = create<SessionState>((set, get) => {
                   ? { editOf: branchFrom }
                   : { regenerated: true }),
               research,
+              sentAt,
             },
           };
         });
@@ -1836,9 +2063,13 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       // The agent took a message typed while it worked: it shows now, where
       // the agent reads it.
       const index = s.pendingSteers.indexOf(ev.text);
+      // Sent from here as a prompt, and read by another window's run instead.
+      const read = s.outgoing?.text === ev.text ? s.outgoing : null;
+      const timeline = read ? withoutRefused(s.timeline, read) : s.timeline;
       return {
+        ...(read ? { outgoing: null } : {}),
         pendingSteers: index < 0 ? s.pendingSteers : s.pendingSteers.filter((_, i) => i !== index),
-        timeline: [...s.timeline, { kind: "user", id: nextId(), text: ev.text, steered: true }],
+        timeline: [...timeline, { kind: "user", id: nextId(), text: ev.text, steered: true }],
       };
     }
 
@@ -2130,11 +2361,16 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     }
 
     case "error": {
-      const refused = refusesPrompt(ev) ? s.outgoing : null;
+      const refused = refusedPrompt(s, ev);
+      const steers = refusedSteers(s, ev);
+      // The turn on screen is another message's, and goes on.
+      const goesOn = refused
+        ? refused.overtaken
+        : s.busy && (steers.length > 0 || Boolean(s.outgoing?.lost));
       // Refused for another conversation's run: this one never started, so nothing
       // further will end the turn, whatever the person may try again later.
       const terminal =
-        (ev.retryable === false || ev.code === "workspace_busy" || refused) && !refused?.overtaken
+        (ev.retryable === false || ev.code === "workspace_busy" || refused) && !goesOn
           ? { busy: false, stopping: false, agentState: "idle" as AgentState }
           : {};
       const restored: Partial<SessionState> = refused
@@ -2153,7 +2389,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
                   },
                 }),
           }
-        : {};
+        : steers.length
+          ? { pendingSteers: s.pendingSteers.filter((text) => !steers.includes(text)) }
+          : {};
       const timeline = restored.timeline ?? s.timeline;
       // A duplicate only within this turn. Matching the whole conversation hid
       // the same failure under every later prompt that hit it (B-079).
@@ -2186,6 +2424,10 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       };
 
     case "turn_end": {
+      // Told again to a window that came back: the end of the run before. That
+      // of the prompt sent last is not known yet, or its start had come first.
+      if (s.outgoing?.lost && !s.outgoing.overtaken) return {};
+      const outgoing = s.outgoing?.lost ? s.outgoing : null;
       // Reconnect recovery may synthesize the same metadata-only terminal from
       // the durable run row when its live frame was lost. Once this client has
       // already ended the turn, treating that summary as a no-op prevents a
@@ -2199,7 +2441,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           autoApproveWrites: false,
           autoApproveWeb: false,
           usingApp: null,
-          outgoing: null,
+          outgoing,
         };
       const timeline = finalizeStreaming(
         s,
@@ -2230,7 +2472,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         approval: null,
         // Nothing uses an app once the turn is over, whatever frame was lost.
         usingApp: null,
-        outgoing: null,
+        outgoing,
         // "Approve the rest of this turn" ends with the turn. Carrying it over
         // would silently turn one considered decision into a standing grant.
         autoApproveWrites: false,

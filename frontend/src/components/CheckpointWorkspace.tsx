@@ -170,8 +170,11 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     try {
       let result: RollbackOutcome;
       if (undo) {
-        result = await backend.undoRollback(sessionId, runId);
-        useSession.setState((state) => ({ artifacts: withoutRollback(state.artifacts, runId) }));
+        const undone = await backend.undoRollback(sessionId, runId);
+        useSession.setState((state) => ({
+          artifacts: withoutRollback(state.artifacts, runId, undone.undo_commit),
+        }));
+        result = undone;
       } else {
         const done = await backend.rollbackTurn(sessionId, runId);
         useSession.setState((state) => ({
@@ -180,7 +183,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
         result = done;
       }
       window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
-      setStatus(rollbackOutcome(undo ? "Roll back undone" : "Rolled back", result));
+      setStatus(rollbackOutcome(undo ? "Roll back undone" : "Rolled back", result, undo));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {

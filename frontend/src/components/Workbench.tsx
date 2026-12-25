@@ -3,7 +3,7 @@ import { ArrowLeft, FolderOpen, Square } from "lucide-react";
 import { useLocation, useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import type { Bootstrap, PermissionMode, SessionSummary } from "../api/types";
+import type { Bootstrap, PermissionMode, ProviderProfile, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRunNotifications } from "../hooks/useRunNotifications";
@@ -36,7 +36,7 @@ import { ModelSetupCard } from "./ModelSetupCard";
 import { ModelStatus } from "./ModelStatus";
 import { ProjectView } from "./ProjectView";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
-import { documentsOf } from "./DocumentsList";
+import { documentsOf, isDocumentStep } from "./DocumentsList";
 import { RuntimePanel } from "./RuntimePanel";
 import { RuntimeRow } from "./RuntimeRow";
 import { SessionSidebar } from "./SessionSidebar";
@@ -80,6 +80,21 @@ function untilConnected(sessionId: string, timeoutMs = 15_000): Promise<boolean>
       resolve(result);
     });
   });
+}
+
+/** Set up, and it answered the last check. */
+function isReady(provider: ProviderProfile | undefined): provider is ProviderProfile {
+  return Boolean(
+    provider?.enabled &&
+    provider.last_health === "healthy" &&
+    provider.model.trim() &&
+    (provider.kind !== "openrouter" || provider.api_key_configured),
+  );
+}
+
+/** Only when the provider says so; null means that nobody has asked it yet. */
+function lacksTools(provider: Partial<ProviderProfile> | null | undefined): boolean {
+  return provider?.capabilities?.tool_calling === false;
 }
 
 export function Workbench({
@@ -221,16 +236,17 @@ export function Workbench({
     ? binding?.provider_profile_id
     : bootstrap.settings.selected_provider_id;
   const provider = bootstrap.providers.find((item) => item.id === providerId);
-  const providerReady = Boolean(
-    provider?.enabled &&
-    provider.last_health === "healthy" &&
-    provider.model.trim() &&
-    (provider.kind !== "openrouter" || provider.api_key_configured),
+  const providerReady = isReady(provider);
+  // An open task runs the copy of its model that it was given, whatever has
+  // been chosen in Settings since. Research searches by itself, whatever its
+  // model can do.
+  const answering = sessionId ? (hasLoadedBinding ? binding?.provider : null) : provider;
+  const withoutTools = providerReady && mode !== "research" && lacksTools(answering);
+  // So a new choice reaches an open task only when it is moved to it.
+  const chosen = bootstrap.providers.find(
+    (item) => item.id === bootstrap.settings.selected_provider_id,
   );
-  // Only when the provider says so; null means that nobody has asked it yet.
-  // Research searches by itself, whatever its model can do.
-  const withoutTools =
-    providerReady && mode !== "research" && provider?.capabilities?.tool_calling === false;
+  const moveTo = sessionId && isReady(chosen) && !lacksTools(chosen) ? chosen : null;
   const updateConversationModel = useConversationModel((state) => state.update);
   const pendingPermission = useConversationModel((state) => state.pendingPermission);
   const bindingSettings = hasLoadedBinding ? (binding?.settings ?? null) : undefined;
@@ -340,15 +356,17 @@ export function Workbench({
   // and never while reading an old one (UX.md §3: panels do not open in the
   // middle of reading). Below the compact width it would cover the
   // conversation, so there it waits to be asked for.
-  const planCount = useSession((state) => state.plan.length);
+  const plan = useSession((state) => state.plan);
   // Only what Outputs shows: a canvas, or a research task's report. A task's
   // history also holds file and turn checkpoints (Code's rollback points), and
   // counting those opened the panel on an empty Outputs tab.
-  const outputKind = useSession(
-    (state) =>
-      state.artifacts.find((item) => item.kind === "canvas" || item.kind === "report")?.kind ??
-      null,
+  const outputs = useSession((state) =>
+    state.artifacts
+      .filter((item) => item.kind === "canvas" || item.kind === "report")
+      .map((item) => `${item.kind}:${item.id}`)
+      .join(" "),
   );
+  const documentSteps = useSession((state) => state.timeline.filter(isDocumentStep).length);
   // What the side panel can show here, for the palette's commands: a command
   // for a view this task does not have opened the panel on something else.
   const hasCanvas = useSession((state) => state.artifacts.some((item) => item.kind === "canvas"));
@@ -366,22 +384,32 @@ export function Workbench({
     return list;
   }, [hasCanvas, hasChanges, hasDocuments, mode, sessionId, workspace]);
   const autoOpened = useRef(new Set<string>());
+  // What the task had when its run began. A saved one has all it ever made,
+  // and the panel opened on that at the next message, whatever it said.
+  const had = useRef({ sessionId, plan, outputs, documentSteps });
   useEffect(() => {
-    if (compact || !busy || !sessionId || autoOpened.current.has(sessionId)) return;
-    if (!planCount && !outputKind && !hasDocuments) return;
+    if (!busy || had.current.sessionId !== sessionId) {
+      had.current = { sessionId, plan, outputs, documentSteps };
+      return;
+    }
+    if (compact || !sessionId || autoOpened.current.has(sessionId)) return;
+    const known = had.current.outputs.split(" ");
+    const made = outputs.split(" ").find((item) => item && !known.includes(item));
+    const tab: ArtifactTab | null =
+      plan.length && plan !== had.current.plan
+        ? "plan"
+        : made
+          ? made.startsWith("canvas:")
+            ? "canvas"
+            : "report"
+          : documentSteps > had.current.documentSteps
+            ? "documents"
+            : null;
+    if (!tab) return;
     autoOpened.current.add(sessionId);
     const app = useApp.getState();
-    if (app.artifactOpen) return;
-    app.setArtifactTab(
-      planCount
-        ? "plan"
-        : outputKind === "canvas"
-          ? "canvas"
-          : outputKind === "report"
-            ? "report"
-            : "documents",
-    );
-  }, [busy, compact, hasDocuments, outputKind, planCount, sessionId]);
+    if (!app.artifactOpen) app.setArtifactTab(tab);
+  }, [busy, compact, documentSteps, outputs, plan, sessionId]);
 
   // Below the compact width the artifact panel covers the conversation. It must
   // never be what a newly opened conversation shows, so close it whenever the
@@ -689,6 +717,8 @@ export function Workbench({
         provider_id: selected,
         ...(folder ? { workspace_id: folder } : {}),
       });
+      // Another one was opened while it was saved: that one stays on screen.
+      if (useSession.getState().sessionId !== sessionId) return;
       setBinding(updated);
       connect(requestedMode, sessionId);
     } catch (cause) {
@@ -861,10 +891,21 @@ export function Workbench({
           )}
           {withoutTools && (
             <p className="composer-note" role="note">
-              <span>{provider?.model} can't use tools, so it can't read files or search.</span>{" "}
-              <button type="button" onClick={() => onOpenSettings("providers")}>
-                Choose another model
-              </button>
+              <span>{answering?.model} can't use tools, so it can't read files or search.</span>{" "}
+              {moveTo ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={`Carry on in this ${noun.one} with ${moveTo.model}`}
+                  onClick={() => void carryOnWithCurrentModel()}
+                >
+                  Use {moveTo.model}
+                </button>
+              ) : (
+                <button type="button" onClick={() => onOpenSettings("providers")}>
+                  Choose another model
+                </button>
+              )}
             </p>
           )}
         </>

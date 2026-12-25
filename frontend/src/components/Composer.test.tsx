@@ -596,7 +596,29 @@ describe("Composer", () => {
 
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(input).toHaveValue(long);
-    expect(screen.getByText(/65,537 characters.*attach it/)).toBeInTheDocument();
+    expect(screen.getByText(/too long to send: 65 KB.*hold 64 KB.*attach it/)).toBeInTheDocument();
+  });
+
+  it("counts a message as the server does, where a letter takes three bytes", () => {
+    // 30,000 letters of Tamil: under the limit by the letter, over it for the
+    // server, which refused them after the box had been emptied.
+    const steerAgent = vi.fn(() => true);
+    useSession.setState({ busy: true, mode: "work", sessionId: "w-1", steerAgent });
+    render(<Composer />);
+    const input = screen.getByLabelText("Message");
+    const long = "அ".repeat(30_000);
+    fireEvent.change(input, { target: { value: long } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(steerAgent).not.toHaveBeenCalled();
+    expect(input).toHaveValue(long);
+    expect(screen.getByText(/too long to send: 88 KB/)).toBeInTheDocument();
+
+    const fits = "அ".repeat(21_845);
+    fireEvent.change(input, { target: { value: fits } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(steerAgent).toHaveBeenCalledWith(fits);
+    useSession.setState({ busy: false, mode: "coding", sessionId: null });
   });
 
   it("takes a question another surface prepared, focused and unsent", async () => {
