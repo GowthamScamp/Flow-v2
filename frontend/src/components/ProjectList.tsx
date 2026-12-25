@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FolderClosed, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderClosed, FolderCode, Plus, X } from "lucide-react";
 import { appModeOf, type AppMode } from "../lib/modeMemory";
+import { plural } from "../lib/time";
 import { matchesProject, PROJECT_MODE_LABEL, useProjects } from "../store/projects";
 import { useFocusOnceDrawn } from "./rowFocus";
 import { Tip } from "./Tip";
@@ -42,8 +43,12 @@ export function projectBadgeClass(origin: string): "work" | "code" {
 
 /**
  * The sidebar's Projects (the owner's review, 2026-10-30): the same projects
- * in Work and Code, each with the mode it was made in at the end of its row.
- * A new project is made in the mode on screen.
+ * in Work and Code. A new project is made in the mode on screen.
+ *
+ * A row is an icon, a name and a faint count. The icon says which mode the
+ * project was made in, by its shape as well as its colour; the tooltip and a
+ * screen reader say it in words. It was a boxed word at the end of every row,
+ * which drew the eye before the names did (the owner's review, 2026-12-25).
  */
 export function ProjectList({
   query,
@@ -113,7 +118,8 @@ export function ProjectList({
           {/* The label leads, as RECENTS does, so both start on the sidebar's
               column; the chevron follows the count. */}
           <span id="sidebar-projects-heading">Projects</span>
-          {projects !== null && projects.length > 0 && <small>{projects.length}</small>}
+          {/* Open, the rows are their own count. */}
+          {!open && projects !== null && projects.length > 0 && <small>{projects.length}</small>}
           {open ? <ChevronDown aria-hidden size={13} /> : <ChevronRight aria-hidden size={13} />}
         </button>
         <Tip label="New project">
@@ -183,26 +189,31 @@ export function ProjectList({
           )}
           {shown.length > 0 && (
             <ul className="project-rows">
-              {shown.map((project) => (
-                <li key={project.id}>
-                  <button
-                    type="button"
-                    className={`project-row${project.id === activeProjectId ? " active" : ""}`}
-                    aria-current={project.id === activeProjectId ? "page" : undefined}
-                    title={`${project.name} · made in ${PROJECT_MODE_LABEL[appModeOf(project.origin_mode)]}`}
-                    onClick={() => onOpenProject(project.id)}
-                  >
-                    <FolderClosed aria-hidden size={14} />
-                    <span className="project-row-name">{project.name}</span>
-                    {project.session_count > 0 && (
-                      <small className="project-row-count">{project.session_count}</small>
-                    )}
-                    <span className={`mode-badge ${projectBadgeClass(project.origin_mode)}`}>
-                      {PROJECT_MODE_LABEL[appModeOf(project.origin_mode)].toLowerCase()}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {shown.map((project) => {
+                const kind = projectBadgeClass(project.origin_mode);
+                const Icon = kind === "code" ? FolderCode : FolderClosed;
+                const about = `made in ${PROJECT_MODE_LABEL[appModeOf(project.origin_mode)]} · ${plural(project.session_count, "task or session", "tasks and sessions")}`;
+                return (
+                  <li key={project.id}>
+                    <button
+                      type="button"
+                      className={`project-row ${kind}${project.id === activeProjectId ? " active" : ""}`}
+                      aria-current={project.id === activeProjectId ? "page" : undefined}
+                      title={`${project.name} · ${about}`}
+                      onClick={() => onOpenProject(project.id)}
+                    >
+                      <Icon aria-hidden size={15} />
+                      <span className="project-row-name">{project.name}</span>
+                      <span className="sr-only"> · {about}</span>
+                      {project.session_count > 0 && (
+                        <small aria-hidden className="project-row-count">
+                          {project.session_count}
+                        </small>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {projects !== null && !shown.length && !naming && (

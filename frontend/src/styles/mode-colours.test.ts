@@ -114,6 +114,13 @@ describe("mode colours", () => {
     }
   });
 
+  it("tell a project's icon apart in the sidebar, Work from Code", () => {
+    const icon = (selector: string) =>
+      rules("shell.css").find((item) => item.selector === selector)?.body ?? "";
+    expect(icon(".project-row > svg")).toMatch(/var\(--mode-work\)/);
+    expect(icon(".project-row.code > svg")).toMatch(/var\(--mode-code\)/);
+  });
+
   it("are fixed: no theme family or accent sets them", () => {
     expect(source("themes.css")).not.toMatch(/--mode-(work|chat|research|code)\s*:/);
   });

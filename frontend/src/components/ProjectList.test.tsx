@@ -36,19 +36,42 @@ describe("ProjectList", () => {
     useProjects.setState({ projects: null, error: "", revision: 0, draftProjectId: null });
   });
 
-  it("lists the same projects in any mode, each ending with where it was made", async () => {
+  it("lists the same projects in any mode, each saying where it was made", async () => {
     render(<ProjectList query="" mode="work" activeProjectId="p1" onOpenProject={vi.fn()} />);
 
-    const row = await screen.findByRole("button", { name: /black holes/i });
-    expect(row).toHaveAttribute("aria-current", "page");
     // 2.x research and chat projects are both Work's now.
-    expect(row.lastElementChild).toHaveTextContent("work");
-    expect(screen.getByRole("button", { name: /flow app/i }).lastElementChild).toHaveTextContent(
-      "code",
-    );
-    expect(screen.getByRole("button", { name: /notes/i }).lastElementChild).toHaveTextContent(
-      "work",
-    );
+    const work = await screen.findByRole("button", {
+      name: "Black holes · made in Work · 3 tasks and sessions",
+    });
+    expect(work).toHaveAttribute("aria-current", "page");
+    expect(work).toHaveAttribute("title", "Black holes · made in Work · 3 tasks and sessions");
+    const code = screen.getByRole("button", { name: /^flow app · made in code/i });
+    expect(screen.getByRole("button", { name: /^notes · made in work/i })).toBeInTheDocument();
+
+    // On screen the icon says it, by its shape and not by colour alone.
+    expect(work.querySelector("svg")).toHaveClass("lucide-folder-closed");
+    expect(code.querySelector("svg")).toHaveClass("lucide-folder-code");
+  });
+
+  it("keeps a row to an icon, a name and a count, and leaves out a count of none", async () => {
+    render(<ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />);
+
+    const row = await screen.findByRole("button", { name: /black holes/i });
+    expect(row.querySelector(".mode-badge")).toBeNull();
+    expect(row.querySelector(".project-row-count")).toHaveTextContent("3");
+    expect(
+      screen.getByRole("button", { name: /flow app/i }).querySelector(".project-row-count"),
+    ).toBeNull();
+  });
+
+  it("counts the projects in the heading only while they are folded away", async () => {
+    render(<ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />);
+    await screen.findByRole("button", { name: /black holes/i });
+
+    const heading = screen.getByRole("button", { name: /^projects/i });
+    expect(heading).toHaveTextContent(/^Projects$/);
+    fireEvent.click(heading);
+    expect(heading).toHaveTextContent(/^Projects3$/);
   });
 
   it("keeps the projects whose name or instructions match the search", async () => {

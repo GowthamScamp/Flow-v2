@@ -91,6 +91,8 @@ newest. The most serious have a row in [AUDIT.md](AUDIT.md) (B-263 onward).
   with several monitors or high scaling, and "Disabled" in Task Manager stays disabled.
 - The side panel opens by itself only for something this turn made. Large text no longer cuts off the sidebar, the
   fields in Settings or the list of changes, and a PDF with damaged characters can be attached.
+- A calmer sidebar. A project's row is an icon, its name and a faint count; the boxed WORK and CODE are gone, and the
+  icon says which mode a project was made in. Its headings are no longer in capitals.
 - A diagram is shown at its own size; a small one was stretched over the whole answer.
 - Code: file names in the Files tab can be read on a 1920-pixel screen, where they were cut to three letters. The
   Changes tab offers "Roll back turn" as soon as a turn ends, and not only once the session is opened again.

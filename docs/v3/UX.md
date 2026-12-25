@@ -60,8 +60,8 @@
 │ ⌕ Search projects…   │                           └───────────────────────────┘ │ What ran            │
 │ ☰ All tasks          │   Read 2 files · 1 search ›                             │  Read Downloads\    │
 │ ⧉ Extensions         │   answer text, no box                                   │                     │
-│ PROJECTS ˅        ＋  │                                                         │                     │
-│ RECENTS              │ ┌───────────────────────────────────────────────────┐   │                     │
+│ Projects ˅        ＋  │                                                         │                     │
+│ Recents              │ ┌───────────────────────────────────────────────────┐   │                     │
 │  Tidy my Downloads   │ │ Reply, or steer the work…                         │   │                     │
 │        Needs you     │ │ ＋ [Web: Auto ˅] [Thinking]   ● qwen3.5:9b · local ↑│   │                     │
 │  Q3 report draft ⚗   │ └───────────────────────────────────────────────────┘   │                     │
@@ -81,6 +81,8 @@
 - **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search by title, select all and bulk delete. It loads the whole history, however long, and draws 200 rows at a time (**Show more**); **Select all** covers every match, drawn or not. A delete asks once for the batch and can be undone for a minute; a deleted task's unsent text, files and queue go with it and come back with the Undo. One line says after how many days an unused task is deleted, with a link to the setting.
 - **Extensions:** opens Settings → Extensions (§9).
 - **Projects** as today (ADR-041/059). A project holds its **instructions**, files and tasks (§8.4).
+  - **A row is an icon, the name and a faint count of its tasks.** The icon says which mode the project was made in: a folder for Work, a folder with code marks for Code, each in its mode's colour, softened. The tooltip and a screen reader say it in words. There is no badge: a boxed word on every row was seen before the names, and cut the long ones short.
+  - The heading shows how many projects there are only while the list is folded.
 - **Recents.** Each row shows the title (research tasks carry a small flask mark) and keeps the row actions as today. The mode badges are gone: the switch already says which mode you are in.
   - **The status line** says what a task is doing, or how its latest run ended when it did not finish (`lib/runStatus.ts`; the Task Center uses the same words):
 

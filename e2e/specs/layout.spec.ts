@@ -48,8 +48,8 @@ async function textStart(locator: Locator): Promise<number> {
 }
 
 /** Send one prompt and wait until its answer is on screen. */
-async function answered(page: Page) {
-  await page.goto("/work/new");
+async function answered(page: Page, route = "/work/new") {
+  await page.goto(route);
   await sendPrompt(page, "Think about a short greeting.");
   await expect(page.locator(".markdown-message").first()).toContainText("Summary", {
     timeout: 60_000,
@@ -57,11 +57,16 @@ async function answered(page: Page) {
   await waitForRunToFinish(page);
 }
 
-/** Make sure the sidebar has a project and a conversation to line up. */
+/** Make sure the sidebar has a project with a task in it, and a conversation, to line up. */
 async function withRows(page: Page, request: Parameters<typeof api>[0]) {
   const { projects } = await api<{ projects: { name: string }[] }>(request, "GET", "/projects");
   if (!projects.some((item) => item.name === "Layout check")) {
-    await api(request, "POST", "/projects", { name: "Layout check", origin_mode: "chat" });
+    const project = await api<{ id: string }>(request, "POST", "/projects", {
+      name: "Layout check",
+      origin_mode: "chat",
+    });
+    // One task inside it, so its row ends with a count.
+    await answered(page, `/work/new?in=${project.id}`);
   }
   await answered(page);
 }
@@ -113,7 +118,7 @@ test("the sidebar keeps one column: every row starts where the row icons do", as
         const right = (found: { x: number; width: number }) => found.x + found.width;
         const edge = right(await box(sidebar.locator(".sidebar-new kbd")));
         const ends = {
-          modeBadge: right(await box(sidebar.locator(".project-row .mode-badge").first())),
+          projectCount: right(await box(sidebar.locator(".project-row-count").first())),
           newProjectIcon: right(
             await box(sidebar.getByRole("button", { name: "New project" }).locator("svg")),
           ),

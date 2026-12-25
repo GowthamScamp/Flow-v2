@@ -1423,6 +1423,10 @@ Short ADR-style records of significant choices made during the production overha
   nor a theme family sets them. Text clears 4.7:1 light and 5.4:1 dark on every family's surfaces.
 - **Consequences:** the accent colours controls and status; the mode colours say which mode is which. A fourth
   mode would need a fourth token chosen against these three.
+- **Amended (2026-12-25), from the owner's review:** a project's row in the sidebar has no badge. Its icon carries the
+  mode, by its shape (a folder, or a folder with code marks) and by its colour at 55% over the faint text colour, which
+  clears 5.2:1 on the current row in every family. At full strength the light coral read as a warning. The badge stays
+  on a project's page, where tasks and sessions are listed together.
 
 ## ADR-061 — Files put back as they were, failing the same way, is a loop
 
