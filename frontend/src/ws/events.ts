@@ -396,10 +396,16 @@ export interface SessionTitleEvent {
 }
 
 /** A message typed while the agent worked was taken: it reads it at its next
- * step (3.0, ADR-062). Only now does the transcript show it. */
+ * step (3.0, ADR-062). Until `steer_read` the window shows it as waiting. */
 export interface SteerAcceptedEvent {
   type: "steer_accepted";
   text: string;
+}
+
+/** The agent now reads the oldest `count` of the messages it had taken. */
+export interface SteerReadEvent {
+  type: "steer_read";
+  count: number;
 }
 
 /** The newest prompt was stored: its seq, and its branch when it has siblings. */
@@ -474,6 +480,7 @@ export type ServerEvent =
   | HistoryReplacedEvent
   | SessionTitleEvent
   | SteerAcceptedEvent
+  | SteerReadEvent
   | TurnPersistedEvent
   | VerificationEvent
   | GraphProgressEvent
@@ -1259,6 +1266,10 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         rawPayload,
       );
       return payload ? { type: "steer_accepted", text: payload.text } : null;
+    }
+    case "steer_read": {
+      const payload = decodePayload(z.object({ count: z.number().int().positive() }), rawPayload);
+      return payload ? { type: "steer_read", count: payload.count } : null;
     }
     case "session_title": {
       const payload = decodePayload(z.object({ title: z.string().min(1).max(200) }), rawPayload);

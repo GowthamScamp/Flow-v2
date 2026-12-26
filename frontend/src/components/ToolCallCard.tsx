@@ -146,7 +146,7 @@ export function ToolCallCard({
                   the top at every line. The heading above says it is running. */}
               <pre className="output">
                 {output}
-                {card.status === "running" && <span className="caret">▋</span>}
+                {card.status === "running" && <span className="caret" aria-hidden />}
               </pre>
             </div>
           )}

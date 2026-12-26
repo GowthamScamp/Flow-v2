@@ -114,9 +114,29 @@
 }
 
 .assistant-message .caret {
-  display: inline-block;
-  margin-left: 2px;
   color: var(--accent);
+}
+
+/* At the end of the last line being written, where that is a paragraph or a
+   list; below anything else (a table, code). */
+.assistant-message:has(> .caret) > .markdown-message > p:last-child::after,
+.assistant-message:has(> .caret)
+  > .markdown-message
+  > :is(ul, ol):last-child
+  > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-inline-start: 3px;
+  border-radius: 1px;
+  background: var(--accent);
+  vertical-align: text-bottom;
+  animation: caret 1s step-end infinite;
+}
+
+.assistant-message:has(> .markdown-message > :is(p, ul, ol):last-child) > .caret {
+  display: none;
 }
 
 /* Painted at rest, not revealed on hover.
@@ -264,6 +284,30 @@
   100% {
     transform: translateX(250%);
   }
+}
+
+/* Typed while Flow works and not read yet: the reader's own message, held back. */
+.waiting-messages {
+  width: min(var(--chat-measure), 100%);
+  margin: var(--flow-space-5) auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--flow-space-2);
+}
+
+.waiting-messages .user-message {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.waiting-messages-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--flow-space-1);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
 }
 
 /* Between sending and the reply's first token (ADR-036). Its height is

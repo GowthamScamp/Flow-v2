@@ -16,7 +16,7 @@ describe("steering and follow-ups (3.0, ADR-062)", () => {
     useFollowups.setState({ queues: {}, paused: {} });
   });
 
-  it("shows a steered message only once the server confirms it", () => {
+  it("holds a steered message back once the server confirms it, until it is read", () => {
     const state = {
       ...useSession.getState(),
       busy: true,
@@ -24,10 +24,72 @@ describe("steering and follow-ups (3.0, ADR-062)", () => {
       timeline: [{ kind: "user" as const, id: "u1", text: "convert this" }],
     };
 
-    const next = reduce(state, { type: "steer_accepted", text: "use metric units" });
+    const taken = {
+      ...state,
+      ...reduce(state, { type: "steer_accepted", text: "use metric units" }),
+    };
 
-    expect(next.pendingSteers).toEqual([]);
-    expect(next.timeline?.at(-1)).toMatchObject({ kind: "user", text: "use metric units" });
+    expect(taken.pendingSteers).toEqual([]);
+    expect(taken.waitingMessages).toMatchObject([{ text: "use metric units", own: true }]);
+    expect(taken.timeline).toHaveLength(1);
+
+    const read = reduce(taken, { type: "steer_read", count: 1 });
+
+    expect(read.waitingMessages).toEqual([]);
+    expect(read.timeline?.at(-1)).toMatchObject({
+      kind: "user",
+      text: "use metric units",
+      steered: true,
+    });
+  });
+
+  // The owner's report: a message sent while an answer was being written cut it in
+  // two, and the rest of the answer stood below the message as if it replied to it.
+  it("keeps the answer being written in one piece, above the message sent meanwhile", () => {
+    let state = {
+      ...useSession.getState(),
+      busy: true,
+      pendingSteers: ["do a latest research search"],
+      timeline: [{ kind: "user" as const, id: "u1", text: "Explain superposition" }],
+    } as ReturnType<typeof useSession.getState>;
+    const shown = () =>
+      state.timeline.map((item) => ("text" in item ? `${item.kind}: ${item.text}` : item.kind));
+    const then = (event: Parameters<typeof reduce>[1]) => {
+      state = { ...state, ...reduce(state, event) };
+    };
+
+    then({ type: "text_delta", delta: "From theoretical concepts to practical applications" });
+    then({ type: "steer_accepted", text: "do a latest research search" });
+    then({ type: "text_delta", delta: ". Here is what the results indicate." });
+
+    expect(shown()).toEqual([
+      "user: Explain superposition",
+      "assistant: From theoretical concepts to practical applications. Here is what the results indicate.",
+    ]);
+
+    then({ type: "steer_read", count: 1 });
+    // Nothing is still being written above the message: its cursor stayed there.
+    expect(state.timeline.some((item) => item.kind === "assistant" && item.streaming)).toBe(false);
+
+    then({ type: "text_delta", delta: "The newest results are" });
+    expect(shown().slice(2)).toEqual([
+      "user: do a latest research search",
+      "assistant: The newest results are",
+    ]);
+  });
+
+  it("reads them in the order they were sent, and leaves later ones waiting", () => {
+    const state = {
+      ...useSession.getState(),
+      busy: true,
+      timeline: [],
+      waitingMessages: ["first", "second", "third"].map((text) => ({ id: text, text, own: true })),
+    };
+
+    const next = reduce(state, { type: "steer_read", count: 2 });
+
+    expect(next.timeline).toMatchObject([{ text: "first" }, { text: "second" }]);
+    expect(next.waitingMessages).toMatchObject([{ text: "third" }]);
   });
 
   it("shows a steered message replayed after a reconnect, with nothing pending", () => {
@@ -38,7 +100,11 @@ describe("steering and follow-ups (3.0, ADR-062)", () => {
       timeline: [{ kind: "user" as const, id: "u1", text: "convert this" }],
     };
 
-    const next = reduce(state, { type: "steer_accepted", text: "use metric units" });
+    const taken = {
+      ...state,
+      ...reduce(state, { type: "steer_accepted", text: "use metric units" }),
+    };
+    const next = reduce(taken, { type: "steer_read", count: 1 });
 
     const said = next.timeline?.flatMap((item) => (item.kind === "user" ? [item.text] : []));
     expect(said).toEqual(["convert this", "use metric units"]);

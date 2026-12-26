@@ -204,6 +204,12 @@
     }
   },
   {
+    "type": "steer_read",
+    "payload": {
+      "count": 2
+    }
+  },
+  {
     "type": "run_state",
     "payload": {
       "state": "retrying",

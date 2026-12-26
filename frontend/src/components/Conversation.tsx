@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, FlaskConical, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowDown, Clock3, FlaskConical, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
 import {
   appModeOf,
   draftRoute,
@@ -168,6 +168,7 @@ export function Conversation({
     ),
   );
   const waiting = useSession(waitingForReply);
+  const typed = useSession((state) => state.waitingMessages.length);
   const connected = useSession((state) => state.connected);
   const historyLoaded = useSession((state) => state.historyLoaded);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
@@ -379,7 +380,7 @@ export function Conversation({
           turns, and referenced artifacts while compacting older completed rounds.
         </div>
       )}
-      <TailObserver following={following} count={rowKeys.length} followTail={followTail} />
+      <TailObserver following={following} count={rowKeys.length + typed} followTail={followTail} />
       <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>
         <div
           ref={transcriptRef}
@@ -436,6 +437,7 @@ export function Conversation({
             </div>
           )}
         </div>
+        <WaitingMessages />
       </div>
       {!following && rowKeys.length > 0 && (
         // Anchored to the composer's top edge rather than offset from the
@@ -496,6 +498,28 @@ function PendingReply() {
         <i />
       </span>
       <span>{loading ? status.message : "Thinking…"}</span>
+    </div>
+  );
+}
+
+/**
+ * What was typed while Flow works and has not been read yet, below the answer
+ * it is still writing. It moves into the transcript when Flow reads it.
+ */
+function WaitingMessages() {
+  const messages = useSession((state) => state.waitingMessages);
+  if (!messages.length) return null;
+  return (
+    <div className="waiting-messages">
+      {messages.map((message) => (
+        <div key={message.id} className="user-message">
+          {message.text}
+        </div>
+      ))}
+      <span className="waiting-messages-note" role="status">
+        <Clock3 aria-hidden size={12} />
+        Waiting: Flow answers this next
+      </span>
     </div>
   );
 }
@@ -807,11 +831,8 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
         <MarkdownMessage text={item.text} streaming={item.streaming} />
         {item.incomplete && <div className="conversation-notice">Incomplete answer</div>}
         {item.streaming ? (
-          // Decorative: the live region above carries the streaming state, so
-          // without this a screen reader reads the glyph itself as content.
-          <span className="caret" aria-hidden>
-            ▯
-          </span>
+          // Decorative: the live region above carries the streaming state.
+          <span className="caret" aria-hidden />
         ) : (
           <>
             <ResearchReportCard answerId={item.id} />

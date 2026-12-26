@@ -62,6 +62,19 @@ export interface UserMessage {
 }
 
 /**
+ * A message typed while a run worked that its agent took and has not read yet.
+ * It waits below the answer still being written, and joins the transcript when
+ * the agent reads it (`steer_read`): put there at once, it cut that answer in
+ * two, and the rest of it stood under the message like a reply.
+ */
+export interface WaitingMessage {
+  id: string;
+  text: string;
+  /** Sent from this window: it goes back into the box if it is never read. */
+  own: boolean;
+}
+
+/**
  * A prompt that was sent and has not started yet. The server may still refuse
  * it (another session works in the folder), and then nothing may be lost: what
  * it replaced comes back on screen, and its text and files go back where they
@@ -476,8 +489,8 @@ export interface SessionState {
   /** Stop searching and write the answer from what the run has found (ADR-058). */
   writeNowResearch: () => boolean;
   /** Chat and Code: hand the running agent something to read at its next
-   * step. Shown once the server confirms it (`steer_accepted`); refused as too
-   * late, it joins the follow-up queue instead. */
+   * step. Shown, as waiting, once the server confirms it (`steer_accepted`);
+   * refused as too late, it joins the follow-up queue instead. */
   steerAgent: (text: string) => boolean;
   /**
    * The task this window created last, with a first message or a first file.
@@ -487,6 +500,8 @@ export interface SessionState {
   createdSessionId: string | null;
   /** Messages sent to steer the run that the server has not yet confirmed. */
   pendingSteers: string[];
+  /** Those it took and has not read yet, oldest first. */
+  waitingMessages: WaitingMessage[];
   /** The prompt just sent, until the server says that it started. */
   outgoing: OutgoingPrompt | null;
   /** How the last run ended, which decides whether queued messages go next. */
@@ -751,6 +766,13 @@ function refusedSteers(s: SessionState, ev: ErrorEvent): string[] {
   if (!s.busy) return s.pendingSteers;
   if (ev.code !== "prompt_too_large") return s.pendingSteers.slice(-1);
   return [s.pendingSteers.reduce((a, b) => (b.length > a.length ? b : a))];
+}
+
+/** Sent from here to a run that now ends without having read them. */
+function unreadMessages(s: SessionState): string[] {
+  // The end of the run before, told again to a window that came back.
+  if (s.outgoing?.lost && !s.outgoing.overtaken) return [];
+  return s.waitingMessages.flatMap((message) => (message.own ? [message.text] : []));
 }
 
 /** The transcript as it was before a prompt that was refused. */
@@ -1164,6 +1186,10 @@ export const useSession = create<SessionState>((set, get, api) => {
       if (refused) putBack(sessionId, refused);
       const steers = refusedSteers(get(), ev);
       if (steers.length && sessionId) addToDraft(`session:${sessionId}`, steers.join("\n\n"));
+    } else if (ev.type === "turn_end") {
+      const { sessionId } = get();
+      const unread = unreadMessages(get());
+      if (unread.length && sessionId) addToDraft(`session:${sessionId}`, unread.join("\n\n"));
     }
     set((s) => reduce(s, ev));
     if (
@@ -2037,6 +2063,7 @@ export const useSession = create<SessionState>((set, get, api) => {
             editing: null,
             // Of the run before: whatever it did not read, it said so itself.
             pendingSteers: [],
+            waitingMessages: [],
             timeline: [...base, item],
             outgoing: {
               itemId: item.id,
@@ -2081,6 +2108,7 @@ export const useSession = create<SessionState>((set, get, api) => {
     sessionTitle: null,
     projectId: null,
     pendingSteers: [],
+    waitingMessages: [],
     outgoing: null,
     lastTurnOutcome: null,
 
@@ -2245,7 +2273,7 @@ export const useSession = create<SessionState>((set, get, api) => {
       const trimmed = text.trim();
       if (!trimmed || !get().busy) return false;
       if (!socket?.send({ type: "prompt", text: trimmed })) return false;
-      // Shown when the server says the agent took it (steer_accepted).
+      // Shown, as waiting, when the server says the agent took it.
       set((state) => ({ pendingSteers: [...state.pendingSteers, trimmed] }));
       return true;
     },
@@ -2332,6 +2360,7 @@ const FRESH = {
   sessionTitle: null as string | null,
   projectId: null as string | null,
   pendingSteers: [] as string[],
+  waitingMessages: [] as WaitingMessage[],
   outgoing: null as OutgoingPrompt | null,
   lastTurnOutcome: null as TurnOutcome | null,
 };
@@ -2452,8 +2481,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     }
 
     case "steer_accepted": {
-      // The agent took a message typed while it worked: it shows now, where
-      // the agent reads it.
+      // The agent took a message typed while it worked. It waits below what is
+      // still being written until the agent reads it.
       const index = s.pendingSteers.indexOf(ev.text);
       // Sent from here as a prompt, and read by another window's run instead.
       const read = s.outgoing?.text === ev.text ? s.outgoing : null;
@@ -2461,7 +2490,24 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         ...(read ? { outgoing: null } : {}),
         pendingSteers: index < 0 ? s.pendingSteers : s.pendingSteers.filter((_, i) => i !== index),
-        timeline: [...timeline, { kind: "user", id: nextId(), text: ev.text, steered: true }],
+        waitingMessages: [
+          ...s.waitingMessages,
+          { id: nextId(), text: ev.text, own: index >= 0 || read !== null },
+        ],
+        timeline,
+      };
+    }
+
+    case "steer_read": {
+      const read = s.waitingMessages.slice(0, ev.count);
+      if (!read.length) return {};
+      return {
+        waitingMessages: s.waitingMessages.slice(ev.count),
+        // What was written so far is whole: the reply to these is a new one.
+        timeline: [
+          ...finalizeStreaming(s),
+          ...read.map(({ id, text }) => ({ kind: "user" as const, id, text, steered: true })),
+        ],
       };
     }
 
@@ -2480,8 +2526,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         modelStatus: null,
         usageTotals: null,
         lastCallUsage: null,
-        // A new run starts with nothing waiting on the user.
+        // A new run starts with nothing waiting, on the user or on the agent.
         approval: null,
+        waitingMessages: [],
         timeline: alreadyVisible
           ? s.timeline
           : [...s.timeline, { kind: "user", id: nextId(), text: ev.text }],
@@ -2834,6 +2881,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           autoApproveWeb: false,
           usingApp: null,
           outgoing,
+          waitingMessages: [],
         };
       const timeline = finalizeStreaming(
         s,
@@ -2871,6 +2919,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         // Nothing uses an app once the turn is over, whatever frame was lost.
         usingApp: null,
         outgoing,
+        // Stopped before the agent read them: `unreadMessages` puts them back.
+        waitingMessages: [],
         // "Approve the rest of this turn" ends with the turn. Carrying it over
         // would silently turn one considered decision into a standing grant.
         autoApproveWrites: false,

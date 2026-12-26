@@ -330,5 +330,22 @@ describe("Conversation announcements", () => {
     const caret = container.querySelector(".caret");
     expect(caret).not.toBeNull();
     expect(caret).toHaveAttribute("aria-hidden");
+    // Drawn by the style sheet: the character it was looked like a missing letter.
+    expect(caret?.textContent).toBe("");
+  });
+
+  it("shows a message sent meanwhile below the answer, as waiting", () => {
+    const { container } = render(<Conversation />);
+    stream("General");
+    expect(screen.queryByText("Waiting: Flow answers this next")).toBeNull();
+
+    act(() => {
+      useSession.setState({ waitingMessages: [{ id: "w1", text: "In metres", own: true }] });
+    });
+
+    const note = screen.getByText("Waiting: Flow answers this next");
+    const answer = container.querySelector(".assistant-message") as HTMLElement;
+    expect(screen.getByText("In metres")).toBeInTheDocument();
+    expect(answer.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 });

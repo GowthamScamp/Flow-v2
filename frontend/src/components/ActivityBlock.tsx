@@ -197,11 +197,7 @@ function ThoughtStep({ step }: { step: ThinkingCard }) {
         </div>
         <p className="activity-thought">
           {step.text}
-          {step.streaming && (
-            <span className="caret" aria-hidden>
-              ▋
-            </span>
-          )}
+          {step.streaming && <span className="caret" aria-hidden />}
         </p>
       </div>
     </li>

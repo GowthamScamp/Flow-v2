@@ -1822,3 +1822,20 @@ Short ADR-style records of significant choices made during the production overha
   newest research run shows its steps.
 - **Also:** numbers beside names are gone from the sidebar, project pages, search, All tasks and the Outputs tab (the
   owner's review). Those that say what needs a look stay: changed files and problems.
+
+## ADR-085 — A message sent while Flow writes waits below the answer until it is read
+
+- **Status:** Implemented (2026-12-26). Amends ADR-062.
+- **Context:** the server lets the model finish what it is writing and gives it the message with its next call. The window
+  put the message into the transcript as soon as the server had taken it, so the rest of the answer went on below it, like
+  a reply to it, and the first half kept its cursor. The owner was asked what should happen to the answer, stop or finish,
+  and chose finish.
+- **Decision:** the server says when the model reads such messages: `steer_read` with their number, oldest first, at the
+  place where they join the history. The window holds them below the transcript, marked as waiting, and moves them in then.
+  `steer_accepted` still says that the server has them. The event is sent only after that one, whatever the timing.
+- **Decision:** an answer the output limit cut off is continued to its end before a waiting message is read. It was read
+  by the request that continues the answer, and stood in the middle of it, in the history too.
+- **Decision:** a message the run never read, because it was stopped, goes back into the box of the window it came from.
+- **Consequences:** Enter does not interrupt an answer: Stop does. Alt+Enter still waits for the whole task. The golden
+  traces `steering` and `steering_overflow` have the new event. A run rebuilt after a crash places the message at the
+  next model call, as before.

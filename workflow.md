@@ -330,7 +330,7 @@ Events include:
 ready, prompt_ack, run_snapshot, run_state, task_progress,
 message_delta, message_completed, tool_started, tool_output_delta,
 tool_completed, plan_updated, artifact_upserted, approval_required,
-approval_resolved, steer_accepted, model_status, research_update,
+approval_resolved, steer_accepted, steer_read, model_status, research_update,
 research_basis_changed, capabilities_updated, usage, notification,
 error, run_completed
 ```

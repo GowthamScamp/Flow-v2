@@ -49,6 +49,10 @@
    "type": "tool_result"
   },
   {
+   "count": 1,
+   "type": "steer_read"
+  },
+  {
    "context_budget": 48000,
    "estimated": true,
    "input_tokens": 119,

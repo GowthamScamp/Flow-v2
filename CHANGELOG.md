@@ -9,7 +9,16 @@ released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
 
 Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
-ADR-062 to ADR-084 and the [threat model](docs/v3/THREAT_MODEL.md).
+ADR-062 to ADR-085 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### A message sent while Flow is writing (2026-12-26)
+
+- **The answer being written stays in one piece (ADR-085).** Your message waits below it, marked "Waiting: Flow answers
+  this next", and is answered as soon as that answer is finished. It used to appear in the middle: the rest of the old
+  answer then stood below your message as if it were the reply.
+- An answer that reached the output limit and goes on by itself is finished first, too.
+- If you press Stop before Flow has read your message, it goes back into the box.
+- The typing cursor is drawn at the end of the line. It was a character that looked like a missing letter (▯).
 
 ### Research in the same chat (2026-12-26)
 

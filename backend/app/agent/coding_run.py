@@ -21,7 +21,7 @@ from ..tools.base import ApprovalCallback, ApprovalRequest
 from ..tools.code.policy import command_allowlisted
 from .cancel import CancelToken
 from .content import ContentPart
-from .events import AgentEvent
+from .events import AgentEvent, SteeringReadEvent
 from .loop import AgentLoop
 from .verify import (
     BASELINE_TIMEOUT_S,
@@ -78,6 +78,8 @@ class CodingRun:
         #: Whether a message typed now would still be read.
         self._listening = False
         self._unread: list[str] = []
+        #: How many typed messages started the pass that begins now.
+        self._read_late = 0
         #: The round of checks this request is on, from 1.
         self._attempt = 0
 
@@ -284,6 +286,7 @@ class CodingRun:
         self.last_checks = None
         self._files_changed = 0
         self._attempt = 0
+        self._read_late = 0
         try:
             async with aclosing(
                 run_with_follow_ups(
@@ -294,6 +297,9 @@ class CodingRun:
                 )
             ) as events:
                 async for event in events:
+                    if self._read_late:
+                        yield SteeringReadEvent(count=self._read_late)
+                        self._read_late = 0
                     yield event
         finally:
             self._listening = False
@@ -349,6 +355,7 @@ class CodingRun:
         # A new request from the user: its checks count from the first again.
         self._files_changed = 0
         self._attempt = 0
+        self._read_late = len(typed)
         return "\n\n".join(typed)
 
 

@@ -44,9 +44,35 @@ test.describe("steering and follow-ups", () => {
     await expect(conversation).toContainText("beat2");
 
     await sendPrompt(page, "echo use metric units");
+    // It waits below the answer still being written, which goes on in one piece.
+    const waiting = page.locator(".waiting-messages");
+    await expect(waiting).toContainText("echo use metric units");
+    await expect(waiting).toContainText("Waiting: Flow answers this next");
+    const answers = page.locator(".assistant-message");
+    await expect(answers).toHaveCount(1);
+    await expect(answers.first()).toContainText("beat12");
+    // One cursor, drawn at the end of the line being written.
+    const cursor = await answers.first().evaluate((answer) => {
+      const last = answer.querySelector(".markdown-message > :last-child");
+      const own = answer.querySelector(".caret");
+      return {
+        drawn: last && getComputedStyle(last, "::after").width,
+        spare: own && getComputedStyle(own).display,
+      };
+    });
+    expect(cursor).toEqual({ drawn: "2px", spare: "none" });
+    await expect(waiting).toBeVisible();
+    await expect(answers).toHaveCount(1);
+    const above = await answers.first().boundingBox();
+    const below = await waiting.boundingBox();
+    expect(below?.y ?? 0).toBeGreaterThanOrEqual((above?.y ?? 0) + (above?.height ?? 0));
     await waitForRunToFinish(page);
 
     await expect(conversation).toContainText("Heard: echo use metric units");
+    await expect(waiting).toHaveCount(0);
+    await expect(answers).toHaveCount(2);
+    await expect(answers.first()).toContainText(/beat0 .*beat29/s);
+    await expect(page.locator(".caret")).toHaveCount(0);
     await expect(page.locator(".user-message")).toHaveCount(2);
     // Read by the run it steered: no second run.
     expect(await runsOf(page, request)).toHaveLength(1);

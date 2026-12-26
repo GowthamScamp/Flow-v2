@@ -1012,7 +1012,7 @@ export function Composer({
                 title={
                   mode === "research"
                     ? "Send this as direction for the research run"
-                    : "Send now: the agent reads it at its next step (Enter). Alt+Enter queues it to run next."
+                    : "Send (Enter): Flow finishes what it is writing, then answers this. Alt+Enter: after the whole task."
                 }
               >
                 <ArrowUp aria-hidden size={17} />
@@ -1059,8 +1059,9 @@ export function Composer({
           written prompt on screen: the box says so to assistive technology,
           and the send button's tooltip says so to everyone. */}
       <p id={keysId} className="sr-only">
-        Enter sends the message. While the agent works, Enter sends it to the agent at its next step
-        and Alt+Enter queues it to run next. Shift+Enter starts a new line.
+        Enter sends the message. While Flow works, it finishes what it is writing and answers your
+        message next; Alt+Enter queues it to run after the whole task. Shift+Enter starts a new
+        line.
       </p>
     </div>
   );

@@ -195,3 +195,36 @@ async def test_a_stopped_run_says_what_it_never_read(tmp_path: Path) -> None:
         if event.get("type") == "notification"
     ]
     assert any("you will not read this" in item["message"] for item in said)
+
+
+@pytest.mark.asyncio
+async def test_a_message_is_never_read_before_it_is_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The run went on while the confirmation was still being sent. "Read" came first,
+    # found nothing waiting, and the message then waited in the window for good.
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("chat")
+    loop = _HoldingLoop()
+    connection, socket = _connection(store, session_id, loop, "chat")
+    send = connection.send
+    held = asyncio.Event()
+
+    async def slowly(event_type: str, payload: dict) -> None:
+        if event_type == "steer_accepted":
+            loop.release.set()
+            await asyncio.wait([asyncio.create_task(held.wait())], timeout=0.2)
+        await send(event_type, payload)
+
+    monkeypatch.setattr(connection, "send", slowly)
+    task = asyncio.create_task(connection.run_prompt("start"))
+    await loop.started.wait()
+    assert await connection.accept_steering("and in French")
+    await task
+
+    told = [
+        event["type"]
+        for event in socket.events
+        if str(event.get("type")).startswith("steer_")
+    ]
+    assert told == ["steer_accepted", "steer_read"]

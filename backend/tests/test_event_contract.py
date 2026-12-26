@@ -113,6 +113,7 @@ _LOOP_EVENTS: list[ev.AgentEvent] = [
     ev.ContextEvent(10, 4_096, 8_000, True),
     ev.ContextSummaryEvent("Earlier: a.", "fallback"),
     ev.PlanEvent([ev.PlanStep("Look"), ev.PlanStep("Fix", "active")]),
+    ev.SteeringReadEvent(2),
     ev.RetryEvent(1, 3, 0.5, "busy"),
     ev.ErrorEvent("It failed.", "provider_error"),
     ev.ResearchEvent("stage", {"stage": "planning"}),

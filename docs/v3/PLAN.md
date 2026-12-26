@@ -370,7 +370,7 @@ FastAPI backend (backend/app/)
   └─ ws.py           follow-up runs, chat steering, research per prompt, mode alias
 ```
 
-- **New wire events:** `steer_accepted` (built), `access_requested`, `access_changed`, `undo_available`, `connector_status`.
+- **New wire events:** `steer_accepted` and `steer_read` (built), `access_requested`, `access_changed`, `undo_available`, `connector_status`.
 - **New approval kinds:** `access`, `command`, `send`, `batch`.
 - **New client messages:** `follow_up`, `undo`, `grant_access`. `steer` is now allowed in Chat.
 

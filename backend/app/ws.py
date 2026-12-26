@@ -1159,6 +1159,8 @@ class _Connection:
         self._vectors = vectors
         self._persisted = persisted
         self._persist_lock = asyncio.Lock()
+        #: Held while a message typed during the run is taken and confirmed.
+        self._steer_lock = asyncio.Lock()
         self._identity = RunIdentity(
             session_id=session_id,
             protocol_version=protocol_version,
@@ -1398,9 +1400,10 @@ class _Connection:
         The window shows the message only once this confirms it: a message
         that arrives too late is queued there as a follow-up instead.
         """
-        if not self.steer_agent(text):
-            return False
-        await self.send("steer_accepted", {"text": text})
+        async with self._steer_lock:
+            if not self.steer_agent(text):
+                return False
+            await self.send("steer_accepted", {"text": text})
         return True
 
     async def take_typed(self, text: str) -> bool:
@@ -2685,6 +2688,10 @@ class _Connection:
                     # Any other event is a boundary: flush first so ordering holds.
                     await flush_deltas()
                     last_flush = time.monotonic()
+                    if event.type == "steer_read":
+                        # Never told before the window heard that it was taken.
+                        async with self._steer_lock:
+                            pass
                     if event.type == "turn_end":
                         stopped = event.stopped
                     else:

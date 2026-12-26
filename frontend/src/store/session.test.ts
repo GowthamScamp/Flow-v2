@@ -207,6 +207,7 @@ describe("checks after an edit", () => {
     state = then(state, checks(1, "running"));
     // Said while the checks run: the same turn goes on, and so does its card.
     state = then(state, { type: "steer_accepted", text: "quietly" });
+    state = then(state, { type: "steer_read", count: 1 });
     state = then(state, checks(1, "failed"));
 
     expect(

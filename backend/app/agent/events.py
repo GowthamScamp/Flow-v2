@@ -172,6 +172,18 @@ class ContextSummaryEvent:
 
 
 @dataclass
+class SteeringReadEvent:
+    """The model reads what was typed during the run: ``count`` messages, oldest first.
+
+    Sent as they join the history. Until then the window shows them as waiting,
+    below an answer that is still being written.
+    """
+
+    count: int
+    type: Literal["steer_read"] = "steer_read"
+
+
+@dataclass
 class RetryEvent:
     """A transient provider failure is being retried — surfaced, never swallowed,
     so a backing-off run is visibly *retrying* rather than apparently frozen."""
@@ -230,6 +242,7 @@ AgentEvent = (
     | ContextEvent
     | ContextSummaryEvent
     | PlanEvent
+    | SteeringReadEvent
     | RetryEvent
     | ErrorEvent
     | TurnEndEvent

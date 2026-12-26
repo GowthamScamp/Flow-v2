@@ -204,7 +204,15 @@ button:not(:disabled) {
   }
 }
 
+/* Drawn, not a character: the one used before (▯) looked like a letter the font
+   does not have. */
 .caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  border-radius: 1px;
+  background: currentColor;
+  vertical-align: text-bottom;
   animation: caret 1s step-end infinite;
 }
 

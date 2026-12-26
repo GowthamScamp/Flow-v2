@@ -727,8 +727,9 @@ describe("moving between tasks while one works", () => {
       const socket = await openTask("a");
       for (const frame of runSoFar("a", "Long job")) socket.message(frame);
       socket.message(envelope("steer_accepted", { text: "in metres" }, 4, "run-9"));
-      socket.message(envelope("run_completed", { status: "completed" }, 5, "run-9"));
-      socket.message(envelope("turn_persisted", { user_seq: 7 }, 6, null));
+      socket.message(envelope("steer_read", { count: 1 }, 5, "run-9"));
+      socket.message(envelope("run_completed", { status: "completed" }, 6, "run-9"));
+      socket.message(envelope("turn_persisted", { user_seq: 7 }, 7, null));
       api.transcript.mockResolvedValue({
         ...row("a"),
         history: [
@@ -1050,11 +1051,39 @@ describe("a message the server does not take", () => {
       expect(useSession.getState()).toMatchObject({ busy: false, pendingSteers: [] });
     });
 
+    it("goes back in the box when the run is stopped before it was read", async () => {
+      const socket = await working();
+      useSession.getState().steerAgent("in metres");
+      socket.message(run("steer_accepted", { text: "in metres" }, 2));
+      // From another window: that one has it back.
+      socket.message(run("steer_accepted", { text: "said elsewhere" }, 3));
+      expect(useSession.getState().waitingMessages).toHaveLength(2);
+
+      socket.message(run("run_completed", { status: "cancelled", stopped: true }, 4));
+
+      expect(useComposer.getState().draft).toBe("in metres");
+      expect(useSession.getState().waitingMessages).toEqual([]);
+      expect(shown().filter((line) => line.includes("in metres"))).toEqual([]);
+    });
+
+    it("is not put back once it was read", async () => {
+      const socket = await working();
+      useSession.getState().steerAgent("in metres");
+      socket.message(run("steer_accepted", { text: "in metres" }, 2));
+      socket.message(run("steer_read", { count: 1 }, 3));
+      socket.message(run("run_completed", { status: "cancelled", stopped: true }, 4));
+
+      expect(useComposer.getState().draft).toBe("");
+      expect(shown()).toContain("user: in metres");
+    });
+
     it("is shown once when another window's run read it", async () => {
       const socket = await openTask("a", before);
       await useSession.getState().sendPrompt("Third");
       socket.message(run("prompt_started", { text: "From the other window" }, 1));
       socket.message(run("steer_accepted", { text: "Third" }, 2));
+      expect(shown()).toEqual([...everything, "user: From the other window"]);
+      socket.message(run("steer_read", { count: 1 }, 3));
 
       expect(shown()).toEqual([...everything, "user: From the other window", "user: Third"]);
       expect(useSession.getState().outgoing).toBeNull();

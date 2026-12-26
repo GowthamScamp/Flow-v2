@@ -195,7 +195,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
   - **Model button** (§4.7).
   - **Send ↑.** While working it becomes **Stop ■** (Esc). With text typed while working, it is Send again: that steers, and Stop moves beside it.
 - **Keys:**
-  - **Enter** sends. While working it **steers** (goes in after the current step).
+  - **Enter** sends. While working it **steers**: Flow finishes the step or the answer it is on, then reads it. Until then the message waits below that answer in a dashed bubble, "Waiting: Flow answers this next" (ADR-085). Stopped before it was read, it goes back into the box.
   - **Alt+Enter** queues a **follow-up** that runs after this task, as its own run.
   - **Shift+Enter** inserts a new line.
 - **Queued messages** show as a strip above the box, each with Edit and Remove. The next one is sent by itself when a run completes. After a Stop, a failure or a reload the strip says "Queued: waiting for you" and offers **Send next**.

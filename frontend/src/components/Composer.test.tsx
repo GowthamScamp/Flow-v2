@@ -141,7 +141,7 @@ describe("Composer", () => {
     it("says what Alt+Enter does while the agent works", () => {
       render(<Composer />);
       expect(screen.getByRole("textbox", { name: "Message" })).toHaveAccessibleDescription(
-        /Alt\+Enter queues it to run next/,
+        /finishes what it is writing.*Alt\+Enter queues it to run after the whole task/,
       );
     });
   });

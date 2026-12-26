@@ -59,6 +59,7 @@ from ..agent.events import (
     ReasoningDeltaEvent,
     RetryEvent,
     StateEvent,
+    SteeringReadEvent,
     TextDeltaEvent,
     ToolCall,
     ToolCallEvent,
@@ -373,9 +374,13 @@ async def run_turn(
             return
 
         # What the user typed while the last round ran. It follows the tool
-        # results, so every call in the history is still answered.
-        for typed in io.take_steering():
-            io.history.append(ChatMessage(role="user", content=typed))
+        # results, so every call in the history is still answered. An answer the
+        # output limit cut off is finished first: read in between, the message
+        # stood in the middle of it.
+        typed = io.take_steering() if state.continuing is None else []
+        if typed:
+            io.history.extend(ChatMessage(role="user", content=text) for text in typed)
+            yield SteeringReadEvent(count=len(typed))
         io.on_round(index + 1)
 
         outgoing = io.request_history()
@@ -559,8 +564,10 @@ async def run_turn(
                 for event in ended():
                     yield event
                 return
-            for text in waiting:
-                io.history.append(ChatMessage(role="user", content=text))
+            io.history.extend(
+                ChatMessage(role="user", content=text) for text in waiting
+            )
+            yield SteeringReadEvent(count=len(waiting))
 
     # The before_round budget check ends the turn first; this is a safety net.
     for event in io.graceful_stop(f"max turns = {limit}"):
