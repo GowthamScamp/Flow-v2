@@ -63,7 +63,12 @@ describe("run notifications", () => {
   /** What the poller reports when a run changes state. */
   async function change(
     status: RunRecord["status"],
-    { id = "r1", seconds = 0, was = "executing" as string | null } = {},
+    {
+      id = "r1",
+      seconds = 0,
+      was = "executing" as string | null,
+      mode = null as string | null,
+    } = {},
   ) {
     const run = {
       id,
@@ -73,6 +78,7 @@ describe("run notifications", () => {
       completed_at: 1_000 + seconds,
       outcome: null,
       error_code: null,
+      snapshot: mode ? { mode } : null,
     } as RunRecord;
     await act(async () => {
       for (const listener of mocks.listeners) (listener as Listener)(run, was);
@@ -118,6 +124,19 @@ describe("run notifications", () => {
       expect.stringContaining("Tidy Downloads"),
       expect.anything(),
     );
+  });
+
+  it("calls a run what it was, whatever its task is set to since", async () => {
+    mount();
+    await change("completed", { seconds: 2 * MINUTES, mode: "research" });
+    expect(notify).toHaveBeenLastCalledWith(
+      "Research finished",
+      expect.anything(),
+      expect.anything(),
+    );
+    mocks.session.mockResolvedValue({ id: "s1", title: "Tidy Downloads", mode: "research" });
+    await change("completed", { id: "r2", seconds: 2 * MINUTES, mode: "chat" });
+    expect(notify).toHaveBeenLastCalledWith("Task done", expect.anything(), expect.anything());
   });
 
   it("sends no system notification when they are turned off", async () => {

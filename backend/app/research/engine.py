@@ -46,6 +46,13 @@ from ..search.base import (
 from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
 from . import prompts, scholarly
 from .clock import RunClock, RunStopped, bounded, run_stage
+from .earlier import (
+    LEANING_CHARS,
+    Earlier,
+    is_still_asked,
+    points_back,
+    with_subject,
+)
 from .evidence import (
     EVIDENCE_SYSTEM,
     Evidence,
@@ -61,14 +68,17 @@ from .gate import TIER_LABEL, Candidate, GateResult, Rejected, Reranker, gate, t
 from .presets import Preset
 from .quality import host_of, normalize_url, relevance_score
 from .router import (
+    FOLLOW_UP_RULE,
     FRESHNESS_DAYS,
     PLAN_SYSTEM,
     ROUTE_SYSTEM,
+    STANDALONE_SYSTEM,
     Route,
     SubPlan,
     heuristic_plan,
     heuristic_route,
     keywords,
+    one_question,
     parse_plan,
     parse_route,
 )
@@ -195,11 +205,18 @@ class Engine:
         network: bool = True,
         web_off: bool = False,
         approve_round: ApproveRound | None = None,
+        earlier: Earlier | None = None,
+        chat_apart: bool = False,
     ) -> None:
         self._hooks = hooks
         self._preset = preset
         self._output = output
         self._question = question
+        #: The chat above the question, which it may lean on.
+        self._earlier = earlier
+        #: The model for the small stages is another than the task's. It may be with
+        #: another service, so it is given the question and never the chat.
+        self._chat_apart = chat_apart
         self._notes = notes
         #: False when the user's permissions deny public network tools: no
         #: search, extract or paper call then, as for the tools themselves.
@@ -246,6 +263,12 @@ class Engine:
         stage, so a message typed mid-run shapes the stages after it."""
 
         return self._guidance_of() if self._guidance_of is not None else ""
+
+    @property
+    def question(self) -> str:
+        """What is researched: once routed, with what it leaned on written out."""
+
+        return self._question
 
     @property
     def credits(self) -> int:
@@ -357,20 +380,71 @@ class Engine:
 
     # -- shared stages ----------------------------------------------------------
 
-    async def _route(self, ends_at: float) -> Route:
-        fallback = heuristic_route(self._question)
+    def _with_subject(self) -> str:
+        """The question as it is when no model has written it out in time."""
+
+        if self._earlier is None:
+            return self._question
+        return with_subject(self._question, self._earlier)
+
+    async def _standing_alone(self, earlier: Earlier) -> str:
+        """The question written out by the task's own model, which has the chat. When
+        that also routes, and is not a local one, it does both in one call."""
+
+        async def ask() -> str:
+            reply = await self._ask(
+                STANDALONE_SYSTEM,
+                f"Conversation so far:\n{earlier.text}\n\n"
+                f"The user's message: {self._question}",
+                role="reasoner" if self._chat_apart else "worker",
+                max_tokens=160,
+            )
+            written = one_question(reply, self._question)
+            if is_still_asked(written, self._question, earlier):
+                return written
+            return self._with_subject()
+
+        return await run_stage(
+            self._clock,
+            "route",
+            # Reading the chat takes a CPU most of the routing's own time.
+            2 * self._ends("route"),
+            ask,
+            self._with_subject,
+            self._cancel,
+        )
+
+    async def _route(self, ends_at: float, earlier: Earlier | None = None) -> Route:
         if self._local:
             # On a local model the router's call took most of its 4 s and often
             # fell back to the heuristic route anyway; take it at once.
-            return fallback
+            return heuristic_route(self._question)
+        if earlier is None:
+            system, about, most = ROUTE_SYSTEM, "", 120
+            fallback = heuristic_route(self._question)
+        else:
+            system, most = ROUTE_SYSTEM + FOLLOW_UP_RULE, 300
+            about = f"Conversation so far:\n{earlier.text}\n\n"
+            subject = self._with_subject()
+            fallback = heuristic_route(subject)
+            fallback.question = subject
 
         async def ask() -> Route:
             reply = await self._ask(
-                ROUTE_SYSTEM,
-                f"Question: {self._question}{self._guidance}",
-                max_tokens=120,
+                system,
+                f"{about}Question: {self._question}{self._guidance}",
+                max_tokens=most,
             )
-            return parse_route(reply, self._question) or fallback
+            route = parse_route(reply, self._question)
+            if (
+                route is not None
+                and earlier is not None
+                and route.question
+                and not is_still_asked(route.question, self._question, earlier)
+            ):
+                # What it would search for is about something else as well.
+                route.question, route.queries = fallback.question, fallback.queries
+            return route or fallback
 
         return await run_stage(
             self._clock, "route", ends_at, ask, lambda: fallback, self._cancel
@@ -772,7 +846,13 @@ class Engine:
 
         self._stage("route", "Reading the question")
         heuristic = heuristic_route(self._question)
-        self._library_task = asyncio.ensure_future(self._library(heuristic))
+        leans_on = self._leans_on(heuristic)
+        if leans_on is not None and (self._local or self._chat_apart):
+            self._question = await self._standing_alone(leans_on)
+            heuristic = heuristic_route(self._question)
+            leans_on = None
+        if leans_on is None:
+            self._library_task = asyncio.ensure_future(self._library(heuristic))
         # A conversation that already holds evidence may be asking a follow-up
         # it answers; no search is spent before the router has said.
         earlier = any(note.excerpt for note in self._notes.all())
@@ -782,6 +862,7 @@ class Engine:
             and self._approve_round is None
             and not self._local
             and not earlier
+            and leans_on is None
         ):
             # The question itself is searched while the router decides, so the
             # first results are in when the route is: the answer starts sooner.
@@ -793,7 +874,11 @@ class Engine:
                     timeout_s=5.0,
                 )
             )
-        route = await self._route(self._ends("route"))
+        route = await self._route(self._ends("route"), leans_on)
+        if leans_on is not None:
+            self._question = route.question or self._question
+            if route.mode == "research":
+                self._library_task = asyncio.ensure_future(self._library(route))
         self._output = report_shape(self._output, self._question, route.intent)
         self._hooks.update(
             "route",
@@ -811,6 +896,13 @@ class Engine:
                 self._early_task.cancel()
                 self._early_task = None
         return route
+
+    def _leans_on(self, heuristic: Route) -> Earlier | None:
+        """The chat above, when the question may not be understood without it."""
+
+        if heuristic.mode == "chat" or len(self._question) > LEANING_CHARS:
+            return None
+        return self._earlier if points_back(self._question) else None
 
     def add_sources(
         self, candidates: list[Candidate], unread: Sequence[str] = ()

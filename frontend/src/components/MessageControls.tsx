@@ -136,6 +136,8 @@ function useIsLastAnswer(answerId: string): boolean {
 export function AnswerControls({ item }: { item: AssistantMessage }) {
   const busy = useSession((state) => state.busy || !state.connected);
   const regenerate = useSession((state) => state.regenerate);
+  // Asked again, it is worked on as the next message would be.
+  const research = useSession((state) => state.mode === "research");
   const prompt = usePromptBefore(item.id);
   const isLast = useIsLastAnswer(item.id);
   return (
@@ -161,7 +163,7 @@ export function AnswerControls({ item }: { item: AssistantMessage }) {
             onClick={() => void regenerate()}
             disabled={busy}
             aria-label="Regenerate answer"
-            title="Ask again. This answer is kept as another version."
+            title={`Ask again${research ? ", with research" : ""}. This answer is kept as another version.`}
           >
             <RotateCcw aria-hidden size={12} />
             Regenerate

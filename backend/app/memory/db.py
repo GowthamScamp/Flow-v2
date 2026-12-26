@@ -1388,6 +1388,7 @@ class SessionStore:
 
     def _update_session_sync(self, session_id: str, fields: dict[str, object]) -> bool:
         allowed = {
+            "mode",
             "title",
             "provider_profile_id",
             "provider_snapshot",
@@ -1413,12 +1414,28 @@ class SessionStore:
             values[key] = value
         if not values:
             return False
-        # Naming, pinning or filing a conversation is not activity in it; leave
-        # its place in the recency order alone.
-        if set(values) - {"title", "pinned_at", "project_id", "requires_rebind"}:
+        # Naming, pinning or filing a conversation, or turning research on in it, is
+        # not activity in it; leave its place in the recency order alone.
+        if set(values) - {
+            "title",
+            "pinned_at",
+            "project_id",
+            "requires_rebind",
+            "mode",
+        }:
             values["updated_at"] = time.time()
         assignments = ", ".join(f"{key} = ?" for key in values)
         with self._connect() as conn:
+            if "mode" in values:
+                # A private run keeps no snapshot, so its calls are counted under the
+                # task's mode: note which that was, before it is another.
+                conn.execute(
+                    "UPDATE runs SET usage_json = json_set(coalesce(usage_json, '{}'), "
+                    "'$.mode', (SELECT mode FROM sessions WHERE id = runs.session_id)) "
+                    "WHERE session_id = ? AND snapshot_json IS NULL "
+                    "AND json_extract(usage_json, '$.mode') IS NULL",
+                    (session_id,),
+                )
             cursor = conn.execute(
                 f"UPDATE sessions SET {assignments} WHERE id = ?",
                 (*values.values(), session_id),
@@ -2730,9 +2747,13 @@ class SessionStore:
         since: float | None,
         kinds: Mapping[str, str],
     ) -> UsageSummary:
+        # The mode its run had: a task's may be another by now.
         query = (
-            "SELECT m.payload_json AS payload, s.mode AS mode FROM model_calls m "
-            "JOIN sessions s ON s.id = m.session_id"
+            "SELECT m.payload_json AS payload, "
+            "coalesce(json_extract(r.snapshot_json, '$.mode'), "
+            "json_extract(r.usage_json, '$.mode'), s.mode) AS mode "
+            "FROM model_calls m JOIN sessions s ON s.id = m.session_id "
+            "LEFT JOIN runs r ON r.id = m.run_id"
         )
         parameters: tuple[float, ...] = ()
         if since is not None:
@@ -2752,7 +2773,8 @@ class SessionStore:
         since: float | None,
         kinds: Mapping[str, str],
     ) -> UsageSummary:
-        """Calls of the conversations still kept, by mode, local and API apart.
+        """Calls of the conversations still kept, by the mode each ran in, local and
+        API apart.
 
         ``kinds`` maps provider profile ids to their kind, for calls recorded
         before each call carried its own.

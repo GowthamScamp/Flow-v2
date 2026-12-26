@@ -1895,16 +1895,37 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
         "permission_mode",
         "tool_permissions",
     }
-    fixed_during_a_run = bool(request.model_fields_set.intersection(runtime_fields))
+    if request.mode is not None and current.mode not in {"chat", "research"}:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mode_fixed",
+                "message": "Only a task in Work can turn Research on or off. Start "
+                "one there to research this.",
+            },
+        )
+    mode = request.mode or current.mode
+    changes = [
+        *(
+            ["change its model, folder or permissions"]
+            if request.model_fields_set & runtime_fields
+            else []
+        ),
+        *(
+            [f"turn Research {'on' if mode == 'research' else 'off'}"]
+            if mode != current.mode
+            else []
+        ),
+    ]
 
     def refuse_during_a_run() -> None:
-        if fixed_during_a_run and session_run_active(session_id):
+        if changes and session_run_active(session_id):
             raise HTTPException(
                 status_code=409,
                 detail={
                     "code": "session_busy",
                     "message": f"Stop this {item_noun(current.mode)} first, then "
-                    "change its model, folder or permissions.",
+                    f"{' and '.join(changes)}.",
                 },
             )
 
@@ -1918,6 +1939,8 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
             if "workspace_id" in provided
             else current.workspace_profile_id
         )
+        if mode != current.mode:
+            updates["mode"] = mode
         if "title" in provided and request.title is not None:
             updates["title"] = request.title
         if "pinned" in provided and request.pinned is not None:
@@ -2022,7 +2045,7 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
             updates["permission_snapshot"] = snapshot
         provider_id = updates.get("provider_profile_id", current.provider_profile_id)
         updates["requires_rebind"] = bool(
-            current.mode in {"coding", "research"} and not provider_id
+            mode in {"coding", "research"} and not provider_id
         )
         # One may have started while the new rules were read.
         refuse_during_a_run()

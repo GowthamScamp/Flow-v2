@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
@@ -87,23 +87,22 @@ describe("Conversation", () => {
     expect(screen.getByText("Working in demo")).toBeInTheDocument();
   });
 
-  it("starts a research idea as a research task, with its prompt waiting there", () => {
+  it("turns research on for a research idea, ahead of what was typed", async () => {
+    localStorage.clear();
     useSession.setState({ sessionId: null, connected: false, mode: "work" });
-    const requested = vi.fn();
-    window.addEventListener("flow:new-conversation", requested);
-    try {
-      render(<Conversation />);
-      fireEvent.click(screen.getByRole("button", { name: "Research a topic, with sources" }));
+    render(<Conversation />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Ocean heat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Research a topic, with sources" }));
 
-      expect(requested).toHaveBeenCalledTimes(1);
-      expect((requested.mock.calls[0][0] as CustomEvent).detail).toEqual({ kind: "research" });
-      expect(localStorage.getItem("flow:prompt-draft:draft%3Aresearch")).toBe(
-        "Research this topic and clearly separate verified evidence from model knowledge.",
-      );
-    } finally {
-      window.removeEventListener("flow:new-conversation", requested);
-      localStorage.clear();
-    }
+    expect(useSession.getState().mode).toBe("research");
+    expect(box).toHaveValue(
+      "Research this topic and clearly separate verified evidence from model knowledge.\n\n" +
+        "Ocean heat",
+    );
+    // The idea that was clicked has gone, and the focus with it.
+    await waitFor(() => expect(box).toHaveFocus());
+    localStorage.clear();
   });
 
   it("puts the model set-up card where the ideas would be, with no model ready", () => {

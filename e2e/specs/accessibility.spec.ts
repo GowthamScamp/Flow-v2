@@ -176,7 +176,12 @@ test.describe("accessibility", () => {
       });
       await page.keyboard.press("Escape");
 
-      await check("research-conversation", () => settle(page, sessions.research));
+      await check("research-conversation", async () => {
+        await settle(page, sessions.research);
+        // On a busy computer the task was still loading as the scan began, and its
+        // report card was read while it faded in.
+        await page.getByRole("region", { name: "Research report" }).waitFor();
+      });
       await check("research-sources", () => openPanelTab(page, "Sources"));
       await check("research-report", () => openPanelTab(page, "Report"));
 

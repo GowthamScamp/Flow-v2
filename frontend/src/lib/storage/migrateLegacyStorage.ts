@@ -28,10 +28,28 @@ const migrations: ReadonlyArray<readonly [string, string]> = [
   ["code-chat:bottom-height", "friday:bottom-height"],
 ];
 
+const SCHEMA_KEY = "flow:storage-schema";
+const SCHEMA = "4";
+
 /** Keys outside the `name:` scheme, renamed one by one. */
 const renamedKeys: ReadonlyArray<readonly [string, string]> = [
   ["friday.research.options", "flow.research.options"],
 ];
+
+const WORK_DRAFT = "flow:prompt-draft:draft%3Awork";
+const RESEARCH_DRAFT = "flow:prompt-draft:draft%3Aresearch";
+
+/**
+ * A new research task had a box of its own. It is the same box now, research on
+ * or off, so a question left in the other one waits below what is typed there.
+ */
+function joinResearchDraft(): void {
+  const question = localStorage.getItem(RESEARCH_DRAFT);
+  if (!question) return;
+  const typed = localStorage.getItem(WORK_DRAFT);
+  localStorage.setItem(WORK_DRAFT, typed ? `${typed}\n\n${question}` : question);
+  localStorage.removeItem(RESEARCH_DRAFT);
+}
 
 /** Stored values that named the old product. */
 function renamedValue(key: string, value: string): string {
@@ -77,7 +95,9 @@ export function migrateLegacyStorage(): void {
       const value = localStorage.getItem(legacy);
       if (value !== null) localStorage.setItem(current, value);
     }
-    localStorage.setItem("flow:storage-schema", "3");
+    // Once: the older copies above bring the draft back each time.
+    if (localStorage.getItem(SCHEMA_KEY) !== SCHEMA) joinResearchDraft();
+    localStorage.setItem(SCHEMA_KEY, SCHEMA);
   } catch {
     // Storage may be unavailable in hardened/private browser contexts. Flow
     // still functions; only renderer preferences cease to persist.

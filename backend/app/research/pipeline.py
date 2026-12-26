@@ -52,6 +52,14 @@ from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
 from ..usage import CallModel, CallPurpose, ModelCallRecord
 from . import prompts
 from .clock import RunClock, RunStopped, bounded, run_stage
+from .earlier import (
+    EARLIER_CHARS,
+    EARLIER_LOCAL_CHARS,
+    Earlier,
+    earlier,
+    files_meant,
+    said,
+)
 from .engine import Engine, EngineResult, Role
 from .evidence import Evidence
 from .gate import Candidate, Reranker, tier_of
@@ -100,6 +108,9 @@ class RunState:
     """What a run needs to start again after the app closed mid-run."""
 
     question: str = ""
+    #: The question with what it leaned on written out, when it leaned on the chat
+    #: above: a resumed run may stand below other turns.
+    in_full: str = ""
     preset: str = "standard"
     #: The output format (writer.OUTPUT_FORMATS).
     style: str = "chat"
@@ -143,6 +154,8 @@ class ResearchReport:
     style: str = "chat"
     #: The site and date rules the run kept to, in a sentence ("" for none).
     source_rules: str = ""
+    #: What it answers, as it was researched.
+    question: str = ""
 
 
 @dataclass
@@ -438,7 +451,7 @@ class ResearchPipeline:
                 text, files = message, []
             else:
                 text, files = display_text(message) or "", references_in(message)
-            if resume is None:
+            if resume is None or resume.get("asked_again"):
                 self._conversation.history.append(
                     ChatMessage(role="user", content=message)
                 )
@@ -666,7 +679,9 @@ class ResearchPipeline:
         """Read one page through fetch_page: address checks, robots rules,
         pacing and the user's permissions hold as for any other read."""
 
-        registry = self._worker_tools(self._question_context(self._state.question))
+        registry = self._worker_tools(
+            self._question_context(self._state.in_full or self._state.question)
+        )
         result = await bounded(
             registry.dispatch("fetch_page", json.dumps({"url": url})), timeout_s
         )
@@ -710,7 +725,9 @@ class ResearchPipeline:
             )
         return ("\n\n" + "\n\n".join(parts)) if parts else ""
 
-    def _engine(self, question: str, clock: RunClock) -> Engine:
+    def _engine(
+        self, question: str, clock: RunClock, above: Earlier | None = None
+    ) -> Engine:
         return Engine(
             hooks=self,
             preset=self._config.preset,
@@ -729,6 +746,8 @@ class ResearchPipeline:
             approve_round=(
                 self._approve_round if self._config.web_search == "ask" else None
             ),
+            earlier=above,
+            chat_apart=self._worker is not self._orchestrator,
         )
 
     def _network_allowed(self) -> bool:
@@ -768,6 +787,20 @@ class ResearchPipeline:
         prior = [note for note in self._notes.all() if note.excerpt]
         preset = self._config.preset
         clock = RunClock(preset.budget_s, preset.hard_stop_s)
+        above = None
+        if resumed is not None:
+            question = resumed.in_full or question
+        else:
+            before = self._conversation.history[:-1]
+            # Which of the two models is a local one is known of the small stages' only.
+            short = self._config.local_model or self._worker is not self._orchestrator
+            above = earlier(before, EARLIER_LOCAL_CHARS if short else EARLIER_CHARS)
+            files = files or [
+                file
+                for file in files_meant(question, before)
+                # One that research has read is evidence already.
+                if self._notes.source_for(REFERENCE_PREFIX + file) is None
+            ]
         self._state = resumed or self._new_state(question, files)
         self._emit(
             ResearchEvent(
@@ -776,11 +809,11 @@ class ResearchPipeline:
                     "mode": preset.name,
                     "budget_s": preset.budget_s,
                     "format": output_format(self._state.style),
-                    "question": question[:500],
+                    "question": text[:500],
                 },
             )
         )
-        engine = self._engine(question, clock)
+        engine = self._engine(question, clock, above)
         self._active_engine = engine
         try:
             return await self._research(
@@ -800,13 +833,16 @@ class ResearchPipeline:
         again: bool,
     ) -> EngineResult | None:
         route = await engine.route()
+        question = engine.question
+        if question != text and not again:
+            self._state.in_full = question
         supplied = bool(files or self._state.user_urls)
         if route.mode == "chat" and not supplied and not again:
             engine.writing = True
             await self._answer(text)
             return None
         if route.mode == "evidence" and prior and not supplied:
-            relevant = self._relevant(text, prior)
+            relevant = self._relevant(question, prior)
             if relevant:
                 self._notes.carry_forward(relevant)
                 return await engine.answer_from(route, self._ledger(relevant))
@@ -884,12 +920,9 @@ class ResearchPipeline:
         ]
 
     async def _answer(self, text: str) -> None:
-        history = [
-            # Files are named, not sent: this reply is about the words.
-            replace(message, content=display_text(message.content))
-            for message in self._conversation.history[:-1]
-            if message.role in {"user", "assistant"} and not message.tool_calls
-        ][-12:]
+        history = said(self._conversation.history[:-1])[-12:]
+        while history and history[0].role != "user":
+            del history[0]
 
         def show(delta: str) -> None:
             self._reply.append(delta)
@@ -1079,6 +1112,7 @@ class ResearchPipeline:
             stopped_by_budget="cut short" if result.stopped_at_limit else None,
             follow_ups=follow_ups,
             style=style,
+            question=self._state.in_full or self._state.question,
         )
         if follow_ups:
             self._emit(ResearchEvent("follow_ups", {"questions": follow_ups}))

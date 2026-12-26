@@ -277,7 +277,8 @@ Its mode is fixed when it is created, so the mode switcher starts a new
 conversation rather than converting the current one. The sidebar and All tasks
 list only the current mode's tasks. Chat and Research conversations from 2.x
 open in Work. Research is not a mode: it is in the ＋ menu of Work's message box
-(Off, Standard or Deep), and a research suggestion starts one.
+(Off, Standard or Deep). It says how the next message is worked on, so one task can
+go from talking to research and back, with all of it in one place (ADR-084).
 
 **Work** answers, drafts and researches, and does tasks where you let it:
 

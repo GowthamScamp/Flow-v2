@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useActivityToggle } from "../../store/activity";
-import { useResearchRun } from "../../store/researchRun";
+import { useResearchRun, type ResearchRunView } from "../../store/researchRun";
 import { useSession, type TimelineItem } from "../../store/session";
 
 // jsdom does no layout: render every transcript row.
@@ -36,6 +36,19 @@ function update(kind: string, data: Record<string, unknown>): void {
   act(() => useResearchRun.getState().apply(kind, data));
 }
 
+/** What the server says the run on screen rests on. */
+function restOn(rests: Partial<ResearchRunView>): void {
+  act(() => useResearchRun.setState(({ run }) => ({ run: { ...run, ...rests } })));
+}
+
+const OFFER = {
+  run_id: "r1",
+  stage: "research",
+  question: "Kerr?",
+  updated_at: 0,
+  sessionId: "s1",
+};
+
 function startStandard(): void {
   act(() => useResearchRun.getState().startRun("s1"));
   update("run", { mode: "standard", format: "chat", budget_s: 60, question: "q" });
@@ -47,11 +60,11 @@ function startStandard(): void {
 describe("the research block", () => {
   const stop = vi.fn();
   const writeNow = vi.fn(() => true);
-  const sendPrompt = vi.fn(async () => true);
+  const askResearch = vi.fn(async () => true);
 
   beforeEach(() => {
     stop.mockReset();
-    sendPrompt.mockClear();
+    askResearch.mockClear();
     act(() => useResearchRun.setState({ resumable: null }));
     act(() => useResearchRun.getState().startRun(null));
     act(() =>
@@ -59,30 +72,28 @@ describe("the research block", () => {
         busy: true,
         stop,
         writeNowResearch: writeNow,
-        sendPrompt,
+        askResearch,
         sessionId: "s1",
         mode: "research",
         connected: true,
         transportEnabled: true,
         timeline: [QUESTION],
-        researchWarning: null,
-        researchBasis: "model_knowledge",
-        researchLimited: false,
       }),
     );
   });
 
   describe("a run that had limited sources (B-183)", () => {
-    function finishRun(session: Partial<ReturnType<typeof useSession.getState>>): void {
+    function finishRun(rests: Partial<ResearchRunView>): void {
       startStandard();
       update("finished", { timings: [], credits: 0, sources: 2, report: false });
-      act(() => useSession.setState({ busy: false, ...session }));
+      restOn(rests);
+      act(() => useSession.setState({ busy: false }));
       render(<ResearchActivity />);
       fireEvent.click(screen.getByRole("button", { name: /Research complete/ }));
     }
 
     it("never says Web-verified when no web search was set up", () => {
-      finishRun({ researchBasis: "externally_verified", researchLimited: true });
+      finishRun({ basis: "externally_verified", limited: true });
 
       expect(screen.queryByText("Web-verified")).not.toBeInTheDocument();
       expect(screen.getByText("Limited sources")).toHaveClass("limited");
@@ -90,14 +101,14 @@ describe("the research block", () => {
     });
 
     it("does not call a partly checked answer Partly verified either", () => {
-      finishRun({ researchBasis: "mixed", researchLimited: true });
+      finishRun({ basis: "mixed", limited: true });
 
       expect(screen.queryByText("Partly verified")).not.toBeInTheDocument();
       expect(screen.getByText("Limited sources")).toBeInTheDocument();
     });
 
     it("keeps saying Model knowledge, which is the stronger warning", () => {
-      finishRun({ researchBasis: "model_knowledge", researchLimited: true });
+      finishRun({ basis: "model_knowledge", limited: true });
 
       expect(screen.getByText("Model knowledge")).toBeInTheDocument();
       expect(screen.queryByText("Limited sources")).not.toBeInTheDocument();
@@ -106,9 +117,9 @@ describe("the research block", () => {
     it("gives the server's reason when a fallback search did run", () => {
       const reason = "No search profile is selected; using the built-in DuckDuckGo fallback.";
       finishRun({
-        researchBasis: "externally_verified",
-        researchLimited: true,
-        researchWarning: reason,
+        basis: "externally_verified",
+        limited: true,
+        warning: reason,
       });
 
       expect(screen.getByText("Limited sources")).toHaveAttribute("title", reason);
@@ -117,7 +128,7 @@ describe("the research block", () => {
     });
 
     it("still says Web-verified when a search profile was used", () => {
-      finishRun({ researchBasis: "externally_verified", researchLimited: false });
+      finishRun({ basis: "externally_verified", limited: false });
 
       expect(screen.getByText("Web-verified")).toBeInTheDocument();
       expect(screen.queryByText("Limited sources")).not.toBeInTheDocument();
@@ -191,7 +202,8 @@ describe("the research block", () => {
       sources: 3,
       report: false,
     });
-    act(() => useSession.setState({ busy: false, researchBasis: "externally_verified" }));
+    restOn({ basis: "externally_verified" });
+    act(() => useSession.setState({ busy: false }));
     render(<ResearchActivity />);
 
     const head = screen.getByRole("button", { name: /Research complete · 3 sources · 2 sites/ });
@@ -210,7 +222,7 @@ describe("the research block", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Is the Kerr metric tested by observations?" }),
     );
-    expect(sendPrompt).toHaveBeenCalledWith("Is the Kerr metric tested by observations?");
+    expect(askResearch).toHaveBeenCalledWith("Is the Kerr metric tested by observations?");
   });
 
   it("lists the user's own sources, and says which could not be read", () => {
@@ -251,6 +263,35 @@ describe("the research block", () => {
     expect(answer).toBe(block + 1);
   });
 
+  it("stays under its question when research is off and a normal turn follows", () => {
+    act(() => useResearchRun.getState().startRun("s1", QUESTION.id));
+    update("run", { mode: "standard" });
+    update("stage", { stage: "search", label: "Searching the web", elapsed_s: 3 });
+    act(() =>
+      useSession.setState({
+        mode: "work",
+        // Stopped, then a normal question, which is being answered now.
+        busy: true,
+        timeline: [QUESTION, { kind: "user", id: "u2", text: "Now draft the letter" }],
+      }),
+    );
+    const { container } = render(<Conversation />);
+    const texts = () =>
+      [...container.querySelectorAll(".virtual-transcript-row")].map((row) => row.textContent);
+
+    expect(texts()[1]).toContain("Research stopped · Standard");
+    expect(texts()[2]).toContain("Now draft the letter");
+    expect(texts().filter((text) => text?.includes("Standard"))).toHaveLength(1);
+    // It is not at work: the run that is belongs to the question below.
+    expect(screen.queryByRole("button", { name: "Write now" })).toBeNull();
+
+    act(() => useSession.setState({ busy: false }));
+    expect(texts()[1]).toContain("Research stopped · Standard");
+    // Asked in another version, that question is not the one it answered.
+    act(() => useSession.setState({ timeline: [{ kind: "user", id: "u3", text: "Else" }] }));
+    expect(screen.queryByText(/Research stopped/)).toBeNull();
+  });
+
   it("stays out of another conversation", () => {
     startStandard();
     act(() => useSession.setState({ sessionId: "s2" }));
@@ -262,14 +303,45 @@ describe("the research block", () => {
   it("offers an interrupted run again above the composer", () => {
     act(() => {
       useSession.setState({ busy: false, resumeResearch: vi.fn(() => true) });
-      useResearchRun.setState({
-        resumable: { run_id: "r1", stage: "research", question: "Kerr?", updated_at: 0 },
-      });
+      useResearchRun.setState({ resumable: OFFER });
     });
     render(<ResearchResume />);
 
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     expect(useSession.getState().resumeResearch).toHaveBeenCalledWith("r1");
+  });
+
+  it("makes that offer only while research is on, which it needs", () => {
+    act(() => {
+      useSession.setState({ busy: false, timeline: [QUESTION] });
+      useResearchRun.setState({ resumable: OFFER });
+    });
+    render(<Conversation />);
+    const offer = () => screen.queryByRole("region", { name: "Interrupted research" });
+    expect(offer()).toBeInTheDocument();
+
+    act(() => useSession.setState({ mode: "work" }));
+    expect(offer()).toBeNull();
+    act(() => useSession.setState({ mode: "research" }));
+    expect(offer()).toBeInTheDocument();
+  });
+
+  it("makes it in its own task alone: nothing else can go on with it", () => {
+    act(() => {
+      useSession.setState({ busy: false, timeline: [QUESTION] });
+      useResearchRun.setState({ resumable: OFFER });
+    });
+    render(<Conversation />);
+    const offer = () => screen.queryByRole("region", { name: "Interrupted research" });
+    expect(offer()).toBeInTheDocument();
+
+    // A new task with research on, which hears nothing from the server yet.
+    act(() => useSession.setState({ sessionId: null, timeline: [], connected: false }));
+    expect(offer()).toBeNull();
+    act(() => useSession.setState({ sessionId: "s2", connected: true }));
+    expect(offer()).toBeNull();
+    act(() => useSession.setState({ sessionId: "s1" }));
+    expect(offer()).toBeInTheDocument();
   });
 
   it("sums up a finished run by what it read, never by its clock", () => {

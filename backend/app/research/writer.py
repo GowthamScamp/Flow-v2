@@ -142,6 +142,17 @@ def ledger_text(ledger: list[Evidence], numbers: dict[int, int]) -> str:
     return "\n".join(lines)
 
 
+#: How an answer lists a page it read (Engine._sources_section).
+_LISTED_PAGE = re.compile(r"^\[\d+\] .* — .*<https?://[^\s<>]+>$", re.MULTILINE)
+
+
+def lists_pages(answer: str) -> bool:
+    """Whether an answer lists web pages as its sources, as research does."""
+
+    _, found, sources = answer.rpartition("## Sources\n")
+    return bool(found) and _LISTED_PAGE.search(sources) is not None
+
+
 def source_numbers(ledger: list[Evidence]) -> tuple[dict[int, int], list[str]]:
     """Each entry's citation number, and the cited URLs in number order: one
     number per source, in the order the ledger first reaches it."""

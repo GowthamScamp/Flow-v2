@@ -80,6 +80,7 @@ from .agent.budget import Budget
 from .agent.cancel import CancelToken, until_cancelled
 from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
 from .agent.content import ContentPart, content_text, parts_json
+from .agent.context import observation_chars
 from .agent.events import AgentEvent, ChatMessage, ToolResultEvent
 from .agent.factory import (
     apply_reading_mode,
@@ -90,7 +91,7 @@ from .agent.factory import (
 )
 from .agent.loop import AgentLoop
 from .api_chat import attachment_service
-from .attachments import AttachmentError
+from .attachments import REFERENCE_PREFIX, AttachmentError
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .checkpoints import CheckpointError, TurnCheckpoints, git_available
@@ -159,6 +160,7 @@ from .research.pipeline import (
 )
 from .research.presets import resolve as resolve_preset
 from .research.verify import citation_pairs, supporting_note
+from .research.writer import lists_pages
 from .rewind import checkpoint_to_restore, restore_checkpoint
 from .run_registry import (
     SHORT_RESERVATION_WAIT_S,
@@ -435,10 +437,27 @@ async def remember_what_was_read(
     task does not clear the mark either.
     """
 
-    if apps is None or apps.taint is None:
-        return
+    if apps is not None and apps.taint is not None:
+        await _mark_what_was_read(apps.taint, store, session_id)
+
+
+async def _mark_what_was_read(
+    taint: Taint, store: SessionStore, session_id: str
+) -> None:
     entries, _active = await store.export_tree(session_id)
-    apps.taint.restore(_tool_results(entry.message for entry in entries))
+    # The answers too: a run that was stopped, or a task that was imported, has no
+    # sources stored. A file the user attached is their own, as it is without Research.
+    researched = any(
+        not source.url.startswith(REFERENCE_PREFIX)
+        for source in await store.research_sources(session_id, 500)
+    ) or any(
+        entry.message.role == "assistant"
+        and lists_pages(content_text(entry.message.content))
+        for entry in entries
+    )
+    taint.restore(
+        _tool_results(entry.message for entry in entries), researched=researched
+    )
 
 
 def _tool_results(messages: Iterable[ChatMessage]) -> Iterator[tuple[str | None, str]]:
@@ -918,7 +937,7 @@ TITLE_WAIT_S = 60.0
 #: The window and the stored task could not be brought into step.
 #: The message was typed for rules this connection was not opened with.
 RULES_CHANGED = (
-    "How the agent may act here was changed meanwhile, so this was not sent. "
+    "How the agent works here was changed meanwhile, so this was not sent. "
     "Send it again."
 )
 
@@ -990,6 +1009,50 @@ async def _standing_instructions(
             "Instructions for this conversation:\n" + conversation.system_prompt.strip()
         )
     return "\n\n".join(sections)
+
+
+async def _model_messages(
+    store: SessionStore,
+    session_id: str,
+    path: list[PathEntry],
+    *,
+    mode: str,
+    window: int,
+) -> list[ChatMessage]:
+    """What the model reads of a task, with each research report whole.
+
+    A Deep report is in the report panel and only its summary in the chat, so "say
+    more about the second part" had nothing to go on once Research was off.
+    """
+
+    messages = _path_messages(path)
+    if mode != "chat":
+        return messages
+    last_of_run = {
+        entry.run_id: index
+        for index, entry in enumerate(path)
+        if entry.run_id
+        and entry.message.role == "assistant"
+        and not entry.message.tool_calls
+    }
+    for report in await store.artifacts(session_id) if last_of_run else []:
+        index = last_of_run.get(report.run_id or "")
+        if report.kind != "report" or index is None:
+            continue
+        answer = content_text(messages[index].content)
+        text = report.content.strip()
+        if text in answer:
+            continue
+        # One too large for the window would push out the summary with it.
+        most = observation_chars(window)
+        if len(text) > most:
+            text = text[:most].rstrip() + "\n[The rest is in the report panel.]"
+        messages[index] = replace(
+            messages[index],
+            content=f"{answer}\n\nThe whole report, as it is in the report panel:\n"
+            f"{text}",
+        )
+    return messages
 
 
 def _path_messages(path: list[PathEntry]) -> list[ChatMessage]:
@@ -1440,11 +1503,17 @@ class _Connection:
 
         if self._research_pipeline is None or self._store is None:
             return "This task cannot resume research. Ask the question again instead."
+        # Turns may have been added in another window since this one read the task.
+        await self.refresh_history_if_needed()
         row = await self._store.research_run(run_id)
         if row is None or row.session_id != self._session_id:
             return "That research run is no longer here. Ask the question again."
         if row.stage == "delivered":
             return "That research run already delivered its report. See Outputs."
+        [newest] = await self._store.research_runs(row.session_id, 1)
+        if newest.run_id != run_id:
+            # By another window: this one was still offering it.
+            return "That research was already continued. Its answer is in the task."
         notes: list[Note] = []
         if self._research_persistence is not None and self._research_notes is not None:
             persistent = {
@@ -1457,11 +1526,34 @@ class _Connection:
                 for note in self._research_notes.all()
                 if self._research_persistence.note_id(note.id) in persistent
             ]
-        self._research_resume = ({"stage": row.stage, "state": row.state}, notes)
-        await self.run_prompt(
-            str(row.state.get("question") or "Resume research"), announce=False
-        )
+        question = str(row.state.get("question") or "Resume research")
+        state = {"stage": row.stage, "state": row.state}
+        path = await self._store.path(row.session_id)
+        if path and path[-1].run_id == run_id:
+            self._research_resume = (state, notes)
+            await self.run_prompt(question, announce=False)
+            return None
+        # The task has gone on, or shows another version: the answer would stand
+        # under something else, so its question is asked once more.
+        self._research_resume = ({**state, "asked_again": True}, notes)
+        await self.run_prompt(question, await self._with_files(question, row.state))
         return None
+
+    async def _with_files(
+        self, question: str, state: dict[str, Any]
+    ) -> list[ContentPart] | None:
+        """A question with the files that came with it, if they are still here."""
+
+        files = state.get("user_files")
+        if not files or self._store is None or self._session_id is None:
+            return None
+        try:
+            return await attachment_service(self._store).prompt_parts(
+                question, [str(item) for item in files], session_id=self._session_id
+            )
+        except AttachmentError:
+            # The run says itself which of them it could not read.
+            return None
 
     def configure_verification(self, setup: VerifySetup | None) -> None:
         async def report(payload: dict[str, Any]) -> None:
@@ -1724,7 +1816,7 @@ class _Connection:
             ):
                 self._history_refresh_run_id = None
                 return False
-        self._show(await self._store.path(self._session_id))
+        await self._show(await self._store.path(self._session_id))
         self._history_refresh_run_id = None
         return True
 
@@ -1734,16 +1826,24 @@ class _Connection:
         self._leaf_known = True
         self._leaf_id = path[-1].id if path else None
 
-    def _show(self, path: list[PathEntry]) -> None:
+    async def _show(self, path: list[PathEntry]) -> None:
         """Make ``path`` what the model sees and what is already stored."""
 
-        self._loop.restore_history(_path_messages(path))
-        # The files it read may have been read in messages that are gone now.
-        self._loop.forget_tool_views()
+        assert self._store is not None and self._session_id is not None
+        messages = await _model_messages(
+            self._store,
+            self._session_id,
+            path,
+            mode=self._mode,
+            window=pipeline_context_window(self._loop),
+        )
         taint = self._loop.tool_context.taint
         if taint is not None:
             # Another window's run may have read a page since.
-            taint.restore(_tool_results(entry.message for entry in path))
+            await _mark_what_was_read(taint, self._store, self._session_id)
+        self._loop.restore_history(messages)
+        # The files it read may have been read in messages that are gone now.
+        self._loop.forget_tool_views()
         self._persisted = len(self._loop.history)
         self.note_leaf(path)
 
@@ -2263,7 +2363,7 @@ class _Connection:
 
         if self._store is None or self._session_id is None:
             raise BranchError(NOT_STORED)
-        self._show(await self._store.begin_branch(self._session_id, seq))
+        await self._show(await self._store.begin_branch(self._session_id, seq))
 
     async def select_branch(self, seq: int) -> None:
         """Switch to the branch through message ``seq`` and redraw the transcript."""
@@ -2271,7 +2371,7 @@ class _Connection:
         if self._store is None or self._session_id is None:
             raise BranchError(NOT_STORED)
         path = await self._store.select_branch(self._session_id, seq)
-        self._show(path)
+        await self._show(path)
         attachments = {
             row.id: row
             for row in await self._store.attachments(session_id=self._session_id)
@@ -2305,7 +2405,7 @@ class _Connection:
             said.append("No file changed since that message.")
         if conversation:
             path = await self._store.begin_branch(self._session_id, seq)
-            self._show(path)
+            await self._show(path)
             attachments = {
                 row.id: row
                 for row in await self._store.attachments(session_id=self._session_id)
@@ -2853,7 +2953,9 @@ class _Connection:
                     self._session_id,
                     run_id=self._identity.run_id,
                     kind="report",
-                    title=_report_title(report.markdown, self._turn_prompt),
+                    title=_report_title(
+                        report.markdown, report.question or self._turn_prompt
+                    ),
                     content=report.markdown,
                     metadata=metadata,
                 )
@@ -2867,7 +2969,9 @@ class _Connection:
                     session_id=self._session_id,
                     run_id=self._identity.run_id,
                     kind="report",
-                    title=_report_title(report.markdown, self._turn_prompt),
+                    title=_report_title(
+                        report.markdown, report.question or self._turn_prompt
+                    ),
                     content=report.markdown,
                     metadata={**metadata, "ephemeral": True},
                     created_at=now,
@@ -4025,8 +4129,16 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
         attached_run_id = active_session_run_id(session_id)
         if attached_task is None:
             restored_path = await store.path(session_id)
-            restored = _path_messages(restored_path)
-            loop.restore_history(restored)
+        loop.restore_history(
+            await _model_messages(
+                store,
+                session_id,
+                restored_path,
+                mode=mode,
+                window=run_budget.max_tokens,
+            )
+        )
+        if attached_task is None:
             # A run may have started while SQLite was being read. In that case
             # the refreshed history is the correct prefix and its live tail is
             # replayed below.
@@ -4963,13 +5075,15 @@ async def _serve_socket(ws: WebSocket, opening: _Opening) -> None:
 
 
 async def _rules_changed(store: SessionStore, opened: SessionRow | None) -> bool:
-    """Whether the task's permissions differ from those it was opened with."""
+    """Whether the task's permissions differ from those it was opened with, or
+    Research was turned on or off."""
 
     if opened is None:
         return False
     stored = await store.get_session(opened.id)
     return stored is not None and (
         stored.permission_snapshot != opened.permission_snapshot
+        or stored.mode != opened.mode
     )
 
 

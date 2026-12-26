@@ -81,8 +81,7 @@
 - **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search by title, select all and bulk delete. It loads the whole history, however long, and draws 200 rows at a time (**Show more**); **Select all** covers every match, drawn or not. A delete asks once for the batch and can be undone for a minute; a deleted task's unsent text, files and queue go with it and come back with the Undo. One line says after how many days an unused task is deleted, with a link to the setting.
 - **Extensions:** opens Settings → Extensions (§9).
 - **Projects** as today (ADR-041/059). A project holds its **instructions**, files and tasks (§8.4).
-  - **A row is an icon, the name and a faint count of its tasks.** The icon says which mode the project was made in: a folder for Work, a folder with code marks for Code, each in its mode's colour, softened. The tooltip and a screen reader say it in words. There is no badge: a boxed word on every row was seen before the names, and cut the long ones short.
-  - The heading shows how many projects there are only while the list is folded.
+  - **A row is an icon and the name,** with no number (ADR-084). The icon says which mode the project was made in: a folder for Work, a folder with code marks for Code, each in its mode's colour, softened. The tooltip and a screen reader say it in words. There is no badge: a boxed word on every row was seen before the names, and cut the long ones short.
 - **Recents.** Each row shows the title (research tasks carry a small flask mark) and a "⋯" at its end. Pointing at the row, tapping it or reaching it with the keyboard puts the four actions in the mark's place (pin, move to a project, rename, delete), with no menu in between. Something always shows at rest: with the actions only on hover, renaming and deleting looked missing. A screen without a pointer that hovers shows all four. The mode badges are gone: the switch already says which mode you are in.
   - **The status line** says what a task is doing, or how its latest run ended when it did not finish (`lib/runStatus.ts`; the Task Center uses the same words):
 
@@ -181,7 +180,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 - **Row:**
   - **＋** ("Add files and options") opens one panel, as built:
     - **Attach files**;
-    - **Research:** Off / Standard / Deep (choosing one closes the panel). Switching starts a new task and takes the typed text along. Attached files belong to the task they were added to, so they stay there, and the box says so;
+    - **Research:** Off / Standard / Deep (choosing one closes the panel). It sets how the next message is worked on, in the same task (ADR-084): messages, typed text, files and queue stay. While a run is under way, only the depth can be changed;
     - **Format** of the research report, in a research task;
     - **Web search:** Off / Ask / Auto (ADR-057);
     - **Thinking,** a switch, when the model supports it.

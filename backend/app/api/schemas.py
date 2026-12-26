@@ -58,6 +58,10 @@ class SessionCreate(StrictRequest):
 
 class SessionPatch(StrictRequest):
     title: str | None = Field(default=None, max_length=200)
+    #: Research on or off in a task. A coding session's kind is fixed.
+    mode: Annotated[
+        Literal["chat", "research"] | None, BeforeValidator(_work_is_chat)
+    ] = None
     provider_id: str | None = Field(default=None, max_length=64)
     workspace_id: str | None = Field(default=None, max_length=64)
     permission_mode: WorkspacePermissionMode | None = None

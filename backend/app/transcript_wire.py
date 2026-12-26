@@ -76,8 +76,9 @@ def message_wire(
         }
     if reasoning:
         wire["reasoning"] = reasoning
-    if run_id and message.role == "user":
-        # The run a prompt started; its answer shows that run's usage.
+    if run_id and message.role in ("user", "assistant"):
+        # The run a prompt started, whose usage its answer shows; and the run that
+        # wrote an answer, which is a later one when research was resumed.
         wire["run_id"] = run_id
     if message.role == "user":
         known = attachments or {}

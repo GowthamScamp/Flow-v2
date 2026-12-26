@@ -51,6 +51,7 @@ class ErrorCode(StrEnum):
     LOOPBACK_REQUIRED = "loopback_required"
     MEMORY_DEGRADED = "memory_degraded"
     MEMORY_UNAVAILABLE = "memory_unavailable"
+    MODE_FIXED = "mode_fixed"
     MODEL_INSPECTION_UNSUPPORTED = "model_inspection_unsupported"
     MODEL_MISSING = "model_missing"
     MODEL_OUT_OF_MEMORY = "model_out_of_memory"
@@ -202,6 +203,10 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
     ErrorCode.VALIDATION_ERROR: (
         "The request contains invalid values.",
         "Review the marked fields and try again.",
+    ),
+    ErrorCode.MODE_FIXED: (
+        "Only a task in Work can turn Research on or off.",
+        "Start a task in Work to research this.",
     ),
     ErrorCode.PERSISTENCE_ERROR: (
         "Your messages could not be saved.",

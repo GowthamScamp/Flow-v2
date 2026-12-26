@@ -65,7 +65,8 @@ export interface RestoredMessage {
   /** The thinking shown before this answer, kept with it (never replayed). */
   reasoning?: string;
   attachments?: AttachmentInfo[];
-  /** On a prompt: the run it started, whose usage its answer shows. */
+  /** On a prompt: the run it started, whose usage its answer shows. On an
+   * answer: the run that wrote it, another one after a resume. */
   run_id?: string;
 }
 
@@ -182,6 +183,8 @@ export interface TurnEndEvent {
   stopped: boolean;
   status?: "completed" | "failed" | "cancelled";
   error_code?: string | null;
+  /** The run that ended. */
+  runId?: string | null;
 }
 export interface PlanEvent {
   type: "plan";
@@ -260,6 +263,8 @@ export interface ResearchBasisEvent {
   basis: ResearchBasis;
   webSearchAvailable: boolean;
   limitedSources?: boolean;
+  /** The run that says it of itself. */
+  runId?: string | null;
 }
 
 /**
@@ -271,6 +276,8 @@ export interface ResearchUpdateEvent {
   type: "research_update";
   kind: string;
   data: Record<string, unknown>;
+  /** The run it is about. */
+  runId?: string | null;
 }
 
 export type RunProgressState =
@@ -967,6 +974,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         ? {
             type: "turn_end",
             stopped: payload.stopped ?? false,
+            runId: envelope.run_id,
             ...(payload.status ? { status: payload.status } : {}),
             ...(payload.error_code !== undefined ? { error_code: payload.error_code } : {}),
           }
@@ -1021,6 +1029,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         ? {
             type: "research_basis",
             basis: payload.basis,
+            runId: envelope.run_id,
             webSearchAvailable: payload.web_search_available,
             ...(payload.limited_sources !== undefined
               ? { limitedSources: payload.limited_sources }
@@ -1035,7 +1044,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       );
       if (!payload) return null;
       const { kind, ...data } = payload;
-      return { type: "research_update", kind, data };
+      return { type: "research_update", kind, data, runId: envelope.run_id };
     }
     case "run_snapshot": {
       const payload = decodePayload(

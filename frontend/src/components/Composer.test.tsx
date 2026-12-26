@@ -881,7 +881,7 @@ describe("Composer attachments", () => {
       sendPrompt,
       ensureSession: vi.fn().mockResolvedValue("s1"),
     });
-    useComposer.setState({ draft: "", files: {}, notice: null, setAside: null });
+    useComposer.setState({ draft: "", files: {}, setAside: null });
     vi.mocked(backend.addDocument)
       .mockReset()
       .mockResolvedValue({} as never);
@@ -1135,12 +1135,27 @@ describe("Composer attachments", () => {
       expect(box).toHaveValue("About this file");
     });
 
-    it("says what could not come along to a new task", () => {
-      render(<Composer />);
-      act(() => useComposer.setState({ notice: "Your attached files stay with the other task." }));
-      open("s2");
-      expect(screen.getByText("Your attached files stay with the other task.")).toBeInTheDocument();
-      expect(useComposer.getState().notice).toBeNull();
+    it("keeps text and files as research is turned on and off, here and on a new task", async () => {
+      const { container } = render(<Composer />);
+      act(() => useSession.setState({ mode: "work" }));
+      const box = screen.getByRole("textbox", { name: "Message" });
+      choose(container, file("notes.md", "text"));
+      await screen.findByText("notes.md");
+      fireEvent.change(box, { target: { value: "How do tides work?" } });
+      const setMode = (mode: "work" | "research") => act(() => useSession.setState({ mode }));
+
+      for (const mode of ["research", "work", "research"] as const) {
+        setMode(mode);
+        expect(box).toHaveValue("How do tides work?");
+        expect(screen.getByText("notes.md")).toBeInTheDocument();
+      }
+
+      act(() => useSession.setState({ sessionId: null, mode: "work" }));
+      fireEvent.change(box, { target: { value: "A new question" } });
+      setMode("research");
+      expect(box).toHaveValue("A new question");
+      setMode("work");
+      expect(box).toHaveValue("A new question");
     });
   });
 
@@ -1272,7 +1287,7 @@ describe("Composer attachments", () => {
 describe("carrying a draft into a new conversation", () => {
   it("keeps everything typed, up to the last keystroke", () => {
     act(() => {
-      useComposer.getState().setContext("draft:research");
+      useComposer.getState().setContext("draft:work");
       useComposer.getState().setDraft("What did the pilot");
     });
     // The conversation is created: the composer moves to its context, where
@@ -1280,11 +1295,11 @@ describe("carrying a draft into a new conversation", () => {
     act(() => {
       useComposer.getState().setContext("session:new");
       useComposer.getState().setDraft(" change?");
-      useComposer.getState().carryDraft("draft:research");
+      useComposer.getState().carryDraft("draft:work");
     });
     expect(useComposer.getState().draft).toBe("What did the pilot change?");
 
-    act(() => useComposer.getState().setContext("draft:research"));
+    act(() => useComposer.getState().setContext("draft:work"));
     expect(useComposer.getState().draft).toBe("");
   });
 });

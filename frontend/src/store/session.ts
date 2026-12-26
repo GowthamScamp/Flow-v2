@@ -5,7 +5,6 @@
 import { create } from "zustand";
 import { backend } from "../api/client";
 import type { ArtifactRecord, RunRecord, SessionSummary, UsageTotals } from "../api/types";
-import type { ResearchBasis } from "../api/types";
 import { ChatSocket, sessionMode, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
 import {
@@ -17,8 +16,14 @@ import {
 import { addToDraft, useComposer } from "./composer";
 import { useFollowups, type QueuedMessage } from "./followups";
 import { useProjects } from "./projects";
-import { useResearchRun, type ResearchRunView } from "./researchRun";
+import {
+  applyResearchUpdate,
+  EMPTY_RUN,
+  useResearchRun,
+  type ResearchRunView,
+} from "./researchRun";
 import { ACTIVE_RUN_STATUSES } from "./runs";
+import { useTaskLists } from "./taskLists";
 import { toast } from "./toasts";
 import { useApp } from "./app";
 import { isNotFound } from "../lib/apiErrors";
@@ -33,13 +38,13 @@ import type {
   NotificationEvent,
   PlanStep,
   RestoredMessage,
-  ResumableResearch,
   RunProgressState,
   ServerEvent,
   Usage,
   VerificationCheck,
   VerificationEvent,
 } from "../ws/events";
+import { normalizeServerEvent } from "../ws/events";
 
 export interface UserMessage {
   kind: "user";
@@ -76,7 +81,7 @@ export interface OutgoingPrompt {
   /** Came from the queue, and goes back to the front of it. */
   queued?: QueuedMessage;
   /** The research shown before this prompt cleared it. */
-  research?: { run: ResearchRunView; resumable: ResumableResearch | null };
+  research?: Pick<ReturnType<typeof useResearchRun.getState>, "run" | "resumable">;
   /** Another window's run started meanwhile: it goes on when this is refused. */
   overtaken?: boolean;
   /** When it was sent, in seconds, by the clock the server uses too. */
@@ -106,6 +111,9 @@ export interface AssistantMessage {
   streaming: boolean;
   incomplete?: boolean;
   errorCode?: string | null;
+  /** The run that wrote it: not its question's, when that one was cut off and
+   * resumed in place. */
+  runId?: string;
 }
 /**
  * A reasoning model's chain of thought for one turn.
@@ -368,9 +376,7 @@ export interface SessionState {
   /** What is on screen is more than the agent knows: with history off, a change
    * of its rules (reopenWith) ended what it remembered. */
   forgotAbove: boolean;
-  researchBasis: ResearchBasis;
   researchWebAvailable: boolean;
-  researchWarning: string | null;
   taskProgress: TaskProgress | null;
   /** What the local model is doing while this turn waits for it (ADR-036). */
   modelStatus: Omit<ModelStatusEvent, "type"> | null;
@@ -378,12 +384,15 @@ export interface SessionState {
   notifications: NotificationEvent[];
   /** Sources streamed during the current conversation, deduped by URL. */
   liveSources: LiveSource[];
+  /** Research kept sources here before this window opened the task. */
+  hasSources: boolean;
   liveDocuments: DocumentCitation[];
 
   connect: (mode?: Mode, sessionId?: string | null) => void;
   /**
    * Save a change that the open task's connection was fixed with -- how the
-   * agent may act -- and connect again for it, with the chat left on screen.
+   * agent may act, research on or off -- and connect again for it, with the
+   * chat left on screen.
    *
    * The old connection is closed before anything is saved, and a message sent
    * meanwhile waits for the new one, so nothing can run under the old rules.
@@ -394,10 +403,14 @@ export interface SessionState {
   dismissNotification: (index: number) => void;
   setTransportEnabled: (enabled: boolean) => void;
   /**
-   * Choose the mode for the conversation being started. Never discards an
-   * existing transcript — see `startConversation` for the explicit path.
+   * Turn research on or off for this Work task's next message. The task, its
+   * messages and what is in the box stay. The choice shows at once; when it
+   * cannot be saved, a toast says why and the one before comes back. True once
+   * it holds.
    */
-  setMode: (mode: Mode) => void;
+  setResearch: (on: boolean) => Promise<boolean>;
+  /** Ask this as research, turning research on for it when it is off. */
+  askResearch: (question: string) => Promise<boolean>;
   setDemo: (demo: boolean) => void;
   /** Reopen a past conversation by id (null starts a fresh one). */
   resumeSession: (sessionId: string | null) => void;
@@ -482,8 +495,6 @@ export interface SessionState {
   resumeResearch: (runId: string) => boolean;
   /** Send the first queued follow-up now (also un-pauses the queue). */
   sendNextQueued: () => Promise<boolean>;
-  /** Research: no configured web search provider (key-free sources only). */
-  researchLimited: boolean;
 }
 
 let socket: ChatSocket | null = null;
@@ -636,6 +647,7 @@ function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
           streaming: false,
           incomplete: m.incomplete,
           errorCode: m.error_code,
+          ...(m.run_id ? { runId: m.run_id } : {}),
         });
       }
       for (const tc of m.tool_calls) {
@@ -797,6 +809,47 @@ function turnStart(timeline: TimelineItem[]): number {
   return index;
 }
 
+/** What says which question a research run answers. */
+type RunPlace = Pick<ResearchRunView, "questionId" | "questionSeq" | "runId">;
+
+/**
+ * Where the question of this research run is, or -1 when it is not on screen
+ * (another version of it may be). A task holds normal turns too, so it need not
+ * be the last one; a run not placed yet belongs to that.
+ */
+export function researchQuestion(timeline: TimelineItem[], run: RunPlace): number {
+  if (!run.questionId && !run.runId) return turnStart(timeline);
+  return timeline.findIndex(
+    (item) =>
+      item.kind === "user" &&
+      (item.id === run.questionId ||
+        (item.seq !== undefined && item.seq === run.questionSeq) ||
+        (item.runId !== undefined && item.runId === run.runId)),
+  );
+}
+
+/** Whether the last turn is this research run's, not one that followed it. */
+export function isResearchTurn(timeline: TimelineItem[], run: RunPlace): boolean {
+  return researchQuestion(timeline, run) === turnStart(timeline);
+}
+
+/**
+ * What Outputs shows of research: the report it wrote and the sources it kept,
+ * whatever the next message will be. While research is on, both, for the first
+ * run has them still to come.
+ */
+export function researchViews(
+  state: Pick<SessionState, "mode" | "sessionId" | "artifacts" | "liveSources" | "hasSources">,
+): ("report" | "sources")[] {
+  const on = state.mode === "research" && state.sessionId !== null;
+  const views: ("report" | "sources")[] = [];
+  if (on || state.artifacts.some((item) => item.kind === "report")) views.push("report");
+  if (on || state.hasSources || state.liveSources.length) views.push("sources");
+  return views;
+}
+
+/** The most events of a run that the server sends at once. */
+const EVENTS_PAGE = 1_000;
 /** How long the server may take to store a finished turn before it is asked. */
 const STORED_PROMPT_WAIT_MS = 1_000;
 
@@ -850,6 +903,11 @@ export const useSession = create<SessionState>((set, get, api) => {
    * are always the last ones sent.
    */
   let researchSent: (string | null)[] = [];
+  /** What this connection can search, which holds for each run it starts. */
+  let researchSetup: Pick<ResearchRunView, "limited" | "warning"> = {
+    limited: false,
+    warning: null,
+  };
   /** Lost prompts being looked for, by their bubble, and whether their task was
    * left: nothing on screen then says what became of them. */
   const lookedFor = new Map<string, boolean>();
@@ -941,6 +999,81 @@ export const useSession = create<SessionState>((set, get, api) => {
     return { run, resumable };
   }
 
+  /** The question the turn on screen answers. */
+  function lastQuestion(): Pick<ResearchRunView, "questionId" | "questionSeq"> {
+    const { timeline } = get();
+    const item = timeline[turnStart(timeline)];
+    return {
+      questionId: item?.id ?? null,
+      questionSeq: item?.kind === "user" ? (item.seq ?? null) : null,
+    };
+  }
+
+  /** The question of the run on screen has its stored place now, by which it is
+   * found once the task is drawn again. */
+  function placeQuestion(): void {
+    const { run } = useResearchRun.getState();
+    const item = get().timeline.find((entry) => entry.id === run.questionId);
+    if (item?.kind !== "user" || item.seq === undefined) return;
+    useResearchRun.setState({ run: { ...run, questionSeq: item.seq } });
+  }
+
+  /** All that a run said, as it is stored, or null when it cannot be read. */
+  async function storedEvents(runId: string): Promise<ServerEvent[] | null> {
+    const events: ServerEvent[] = [];
+    let after = -1;
+    for (;;) {
+      const page = await backend.runEvents(runId, after).catch(() => null);
+      if (!page) return null;
+      for (const { frame } of page) {
+        const event = normalizeServerEvent(frame);
+        if (event) events.push(event);
+      }
+      if (page.length < EVENTS_PAGE) return events;
+      after = Number(page.at(-1)?.sequence);
+    }
+  }
+
+  /**
+   * The research on screen may have ended while another task was open. The server
+   * replays only a run that is going on, so the block stayed where this window had
+   * left it and called a finished run stopped. What the run said is stored: told
+   * from its start, the block is right about how it ended and what it read.
+   */
+  async function catchUpResearch(sessionId: string): Promise<void> {
+    const { run } = useResearchRun.getState();
+    if (run.sessionId !== sessionId || !run.runId || run.finished) return;
+    const events = await storedEvents(run.runId);
+    if (!events) return;
+    let next: ResearchRunView | null = null;
+    if (events.some((event) => event.type === "turn_end")) {
+      const { questionId, questionSeq, runId, limited, warning } = run;
+      next = { ...EMPTY_RUN, sessionId, questionId, questionSeq, runId, limited, warning };
+      for (const event of events) {
+        if (event.type === "research_update") {
+          next = applyResearchUpdate(next, event.kind, event.data);
+        } else if (event.type === "research_basis") {
+          next = { ...next, basis: event.basis, limited: event.limitedSources ?? next.limited };
+        }
+      }
+    } else {
+      // Still at work, or its events went as another run began. Then only how it
+      // ended is known, and a block without the rest would have to make it up.
+      const runs = await backend.runs().catch(() => []);
+      const ended = runs.find((item) => item.id === run.runId);
+      if (ended?.status === "completed") next = EMPTY_RUN;
+    }
+    if (next && useResearchRun.getState().run === run) useResearchRun.setState({ run: next });
+  }
+
+  /** Whether research kept sources in this task: an answer in the chat, unlike a
+   * report, leaves nothing else to tell by. */
+  async function lookForSources(sessionId: string): Promise<void> {
+    if (get().mode === "coding") return;
+    const sources = await backend.sources(sessionId).catch(() => []);
+    if (get().sessionId === sessionId) set({ hasSources: sources.length > 0 });
+  }
+
   function handleEvent(ev: ServerEvent): void {
     if (ev.type === "text_delta") {
       textDeltaBuffer += ev.delta;
@@ -978,14 +1111,15 @@ export const useSession = create<SessionState>((set, get, api) => {
     // Research updates feed the run block under the question.
     if (ev.type === "research_update") {
       const research = useResearchRun.getState();
-      // A run's first event. Coming back to a task replays its run from the
-      // start: onto another task's run it was never shown, and onto its own it
-      // counted everything twice.
-      if (
-        ev.kind === "run" &&
-        (research.run.sessionId !== get().sessionId || research.run.stages.length > 0)
-      ) {
-        research.startRun(get().sessionId);
+      if (ev.kind === "run") {
+        // A run's first event. Coming back to a task replays its run from the
+        // start: onto another task's run it was never shown, and onto its own it
+        // counted everything twice.
+        if (research.run.sessionId !== get().sessionId || research.run.stages.length > 0) {
+          research.startRun(get().sessionId);
+        }
+        // Resumed after other turns, its question was asked once more below them.
+        research.placeRun({ runId: ev.runId ?? null, ...lastQuestion(), ...researchSetup });
       }
       if (ev.kind === "steer" || ev.kind === "write_now") {
         const taken = ev.kind === "steer" ? String(ev.data.text ?? "") : null;
@@ -996,12 +1130,20 @@ export const useSession = create<SessionState>((set, get, api) => {
       useResearchRun.getState().apply(ev.kind, ev.data);
       return;
     }
-    if (ev.type === "ready" && ev.research) {
-      const resumable = ev.research.resumable ?? null;
-      // Its run was cut off, so nothing on screen belongs to it. A run left
-      // from another task counted as one going on, and hid the offer.
-      if (resumable) useResearchRun.getState().startRun(ev.session_id);
-      useResearchRun.getState().setResumable(resumable);
+    if (ev.type === "research_basis") {
+      // A normal turn whose own search failed says it too, of itself.
+      const { run } = useResearchRun.getState();
+      if (run.sessionId === get().sessionId && (!run.runId || run.runId === ev.runId)) {
+        const { basis, limitedSources = run.limited } = ev;
+        useResearchRun.setState({ run: { ...run, basis, limited: limitedSources } });
+      }
+    }
+    if (ev.type === "ready") {
+      researchSetup = {
+        limited: ev.research?.limited_sources ?? false,
+        warning: ev.research?.warning ?? null,
+      };
+      useResearchRun.getState().setResumable(ev.session_id, ev.research?.resumable ?? null);
     }
     if (ev.type === "error" && ev.code === "session_busy" && get().pendingSteers.length) {
       // A message sent to steer the run reached it too late to be read: it
@@ -1056,6 +1198,7 @@ export const useSession = create<SessionState>((set, get, api) => {
       const { history } = await backend.transcript(sessionId);
       if (generation !== connectionGeneration) return;
       set((state) => ({ timeline: withStoredPlaces(state.timeline, history) }));
+      placeQuestion();
     } catch {
       // Only those buttons wait; opening the task again brings them back.
     }
@@ -1303,6 +1446,8 @@ export const useSession = create<SessionState>((set, get, api) => {
         historyLoaded: true,
         timeline: rebuildTimeline(row.history),
       });
+      void lookForSources(sessionId);
+      void catchUpResearch(sessionId);
     } catch (error) {
       if (generation !== connectionGeneration) return;
       if (isNotFound(error)) {
@@ -1379,10 +1524,9 @@ export const useSession = create<SessionState>((set, get, api) => {
         if (!row) {
           resolvedSession = null;
         } else if (stored && stored !== mode) {
-          // A conversation carries the mode it was created in. Adopting it on
-          // resume keeps the badge, the prompt composition, and the tool
-          // registry in agreement with the transcript being reopened; a
-          // research task opened at /work/<id> runs the research pipeline.
+          // A task carries its mode. Adopting it on resume keeps the badge, the
+          // prompt composition, and the tool registry in agreement with what the
+          // server runs; one set to research, opened at /work/<id>, researches.
           mode = stored;
           set({ mode });
         }
@@ -1414,6 +1558,7 @@ export const useSession = create<SessionState>((set, get, api) => {
           : await backend.artifacts(resolvedSession).catch(() => []);
         if (generation !== connectionGeneration) return false;
         set({ sessionId: resolvedSession, artifacts });
+        if (!createdNow) void lookForSources(resolvedSession);
       }
     } catch (error) {
       if (generation !== connectionGeneration) return false;
@@ -1473,7 +1618,7 @@ export const useSession = create<SessionState>((set, get, api) => {
                   level: "info",
                   title: "The agent starts afresh here",
                   message:
-                    "History is off, so changing how it may act also ended what it remembers. " +
+                    "History is off, so this change also ended what it remembers. " +
                     "It no longer knows what is above.",
                 });
               }
@@ -1517,7 +1662,6 @@ export const useSession = create<SessionState>((set, get, api) => {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
               const research = mode === "research" ? shownResearch() : undefined;
-              if (research) useResearchRun.getState().startRun(get().sessionId);
               const sentAt = nowSeconds();
               const sent = nextSocket.send(
                 promptMessage(prompt, initialAttachments, undefined, mode),
@@ -1538,12 +1682,14 @@ export const useSession = create<SessionState>((set, get, api) => {
                     sentAt,
                   },
                 }));
+                if (research) useResearchRun.getState().startRun(get().sessionId, item.id);
               }
               finishOpen(sent);
             } else {
               finishOpen(true);
               const { sessionId: openId, outgoing, busy } = get();
               if (openId) void resumeQueue(openId);
+              if (openId) void catchUpResearch(openId);
               if (openId && outgoing) void findLost(openId, outgoing);
               else if (openId && busy) void confirmRun(openId);
             }
@@ -1606,6 +1752,9 @@ export const useSession = create<SessionState>((set, get, api) => {
 
   /** How many times `reopenWith` was asked: the newest one connects. */
   let reopenings = 0;
+  /** Research being turned on or off: what the task is stored as until that is
+   * saved, and how many times it was asked. */
+  let switching: { sessionId: string; stored: Mode; asked: number } | null = null;
 
   /**
    * Connect the task on screen again without blanking it. Shown as connected
@@ -1649,14 +1798,13 @@ export const useSession = create<SessionState>((set, get, api) => {
     connectionHalted: false,
     historyLoaded: false,
     forgotAbove: false,
-    researchBasis: "model_knowledge",
     researchWebAvailable: false,
-    researchWarning: null,
     taskProgress: null,
     modelStatus: null,
     capabilities: null,
     notifications: [],
     liveSources: [],
+    hasSources: false,
     liveDocuments: [],
 
     dismissNotification: (index) => {
@@ -1750,24 +1898,58 @@ export const useSession = create<SessionState>((set, get, api) => {
       }
     },
 
-    setMode: (mode) => {
-      if (mode === get().mode) return;
-      // Mode belongs to the conversation, so choosing one never discards a
-      // transcript. An untouched conversation is simply reopened in the new
-      // mode — there is nothing to lose, and the backend fixes mode at session
-      // creation. Once a turn exists, the choice applies to the next
-      // conversation and the caller must go through `startConversation`.
-      if (get().sessionId || get().timeline.length > 0) return;
-      forgetSession();
-      retireConnection();
-      set({
-        ...FRESH,
-        mode,
-        busy: false,
-        connected: false,
-        reconnectAttempt: 0,
-        sessionId: null,
-      });
+    setResearch: async (on) => {
+      const { sessionId, mode, busy, submitting } = get();
+      const next = on ? "research" : "work";
+      if (mode === next) return true;
+      if (mode !== "work" && mode !== "research") return false;
+      // Busy, or its first message is creating the task as it was then.
+      if (busy || (submitting && !sessionId)) {
+        toast({
+          level: "warning",
+          title: "Stop the current run first",
+          message: "Research is turned on and off between runs.",
+        });
+        return false;
+      }
+      set({ mode: next });
+      // Nothing is stored yet: its first message or file creates it like this.
+      if (!sessionId) return true;
+      if (switching?.sessionId !== sessionId) switching = { sessionId, stored: mode, asked: 0 };
+      const change = switching;
+      const turn = ++change.asked;
+      try {
+        await get().reopenWith(async () => {
+          try {
+            await backend.updateSession(sessionId, { mode: next });
+          } catch (cause) {
+            // Before it connects again, which can take a while without a server.
+            // A newer choice is on screen by now, and is settled by itself.
+            if (change.asked === turn) {
+              if (get().sessionId === sessionId) set({ mode: change.stored });
+              toast({
+                level: "error",
+                title: on ? "Could not turn research on" : "Could not turn research off",
+                message: cause instanceof Error ? cause.message : String(cause),
+              });
+            }
+            throw cause;
+          }
+          change.stored = next;
+          useTaskLists.getState().changed();
+        });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (switching === change && change.asked === turn) switching = null;
+      }
+    },
+
+    askResearch: (question) => {
+      // Sent once that is saved: a message waits for a change under way.
+      void get().setResearch(true);
+      return get().sendPrompt(question);
     },
 
     setDemo: (demo) => {
@@ -1840,7 +2022,6 @@ export const useSession = create<SessionState>((set, get, api) => {
         const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom, mode));
         if (!ok) return false;
         const research = mode === "research" ? shownResearch() : undefined;
-        if (research) useResearchRun.getState().startRun(get().sessionId);
         researchSent = [];
         lookAside();
         set((s) => {
@@ -1872,6 +2053,9 @@ export const useSession = create<SessionState>((set, get, api) => {
             },
           };
         });
+        if (research) {
+          useResearchRun.getState().startRun(get().sessionId, lastQuestion().questionId);
+        }
         return true;
       }
       // A branch is a change to a stored conversation; it needs its socket.
@@ -1966,11 +2150,12 @@ export const useSession = create<SessionState>((set, get, api) => {
       const current = get().sessionId;
       if (current) return current;
       if (!transportEnabled) return null;
+      const mode = get().mode;
       try {
         const created = await backend.createSession({
-          mode: get().mode,
+          mode,
           settings: settingsForNewConversation(),
-          ...permissionForNewConversation(get().mode),
+          ...permissionForNewConversation(mode),
           ...projectForNewConversation(),
         });
         noteProjectConversation(created);
@@ -1979,7 +2164,9 @@ export const useSession = create<SessionState>((set, get, api) => {
         if (get().sessionId) return created.id;
         adoptPendingThinking();
         rememberSession(created.id);
+        const chosen = get().mode;
         set({
+          mode,
           sessionId: created.id,
           createdSessionId: created.id,
           projectId: created.project_id ?? null,
@@ -1988,7 +2175,9 @@ export const useSession = create<SessionState>((set, get, api) => {
         });
         // Its first message is still being written: without a connection the
         // window said "Connecting…" and offered to retry until it was sent.
-        void openSocket(get().mode, get().demo, created.id);
+        void openSocket(mode, get().demo, created.id);
+        // Research was turned on or off while the task was being created.
+        if (chosen !== mode && chosen !== "coding") void get().setResearch(chosen === "research");
         return created.id;
       } catch {
         return null;
@@ -2095,8 +2284,6 @@ export const useSession = create<SessionState>((set, get, api) => {
       return sent;
     },
 
-    researchLimited: false,
-
     reconnectNow: () => {
       set({ reconnectAttempt: 0, connectionHalted: false });
       if (socket) {
@@ -2134,15 +2321,13 @@ const FRESH = {
   historyLoaded: false,
   forgotAbove: false,
   agentState: "idle" as AgentState,
-  researchBasis: "model_knowledge" as ResearchBasis,
   researchWebAvailable: false,
-  researchWarning: null as string | null,
-  researchLimited: false,
   taskProgress: null as TaskProgress | null,
   modelStatus: null as Omit<ModelStatusEvent, "type"> | null,
   capabilities: null as CapabilitySnapshot | null,
   notifications: [] as NotificationEvent[],
   liveSources: [] as LiveSource[],
+  hasSources: false,
   liveDocuments: [] as DocumentCitation[],
   sessionTitle: null as string | null,
   projectId: null as string | null,
@@ -2190,10 +2375,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         sessionId: ev.session_id,
         // A resumed session arrives with its history; redraw it as a timeline.
         timeline: ev.history?.length ? rebuildTimeline(ev.history) : s.timeline,
-        researchBasis: ev.research?.basis ?? s.researchBasis,
         researchWebAvailable: ev.research?.web_search_available ?? s.researchWebAvailable,
-        researchWarning: ev.research?.warning ?? null,
-        researchLimited: ev.research?.limited_sources ?? false,
       };
     }
 
@@ -2510,8 +2692,12 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return { plan: ev.steps };
 
     case "artifact_upserted": {
-      const artifacts = s.artifacts.filter((item) => item.id !== ev.artifact.id);
-      return { artifacts: [ev.artifact, ...artifacts] };
+      const known = s.artifacts.find((item) => item.id === ev.artifact.id);
+      const artifacts = s.artifacts.filter((item) => item !== known);
+      // An edited report comes back under whatever run was last here. It is still
+      // the report of the one that wrote it.
+      const run_id = known?.kind === "report" ? known.run_id : ev.artifact.run_id;
+      return { artifacts: [{ ...ev.artifact, run_id }, ...artifacts] };
     }
 
     case "approval_request":
@@ -2627,11 +2813,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     }
 
     case "research_basis":
-      return {
-        researchBasis: ev.basis,
-        researchWebAvailable: ev.webSearchAvailable,
-        ...(ev.limitedSources !== undefined ? { researchLimited: ev.limitedSources } : {}),
-      };
+      return { researchWebAvailable: ev.webSearchAvailable };
 
     case "turn_end": {
       // Told again to a window that came back: the end of the run before. That
@@ -2666,6 +2848,12 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           ? { ...item, status: "error" as const }
           : item,
       );
+      let wrote = timeline.length - 1;
+      while (wrote >= 0 && timeline[wrote].kind !== "assistant") wrote -= 1;
+      const answer = timeline[wrote];
+      if (ev.runId && answer?.kind === "assistant" && wrote > turnStart(timeline)) {
+        timeline[wrote] = { ...answer, runId: ev.runId };
+      }
       if (ev.stopped) {
         // Coded so the transcript can show it as the user's own action rather
         // than in the red of a failure.

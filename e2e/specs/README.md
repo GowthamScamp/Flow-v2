@@ -16,6 +16,7 @@ them in Chromium; the `electron` project runs `electron-shell.spec.ts` in the de
 | `streaming-reliability.spec.ts` | Streaming regressions: stopped and interrupted answers                                 |
 | `layout.spec.ts`                | The sidebar reads as one column; the answer column is centred with the chat box        |
 | `projects.spec.ts`              | Tasks and sessions started in a project stay in it; the top bar names the project      |
+| `research-switch.spec.ts`       | Research turned on and off in one task, with everything in it kept                     |
 | `responsive.spec.ts`            | Every main screen at six widths and three heights, with nothing clipped                |
 | `shortcuts.spec.ts`             | Every keyboard shortcut, pressed for real                                              |
 | `local-model.spec.ts`           | The local model's loading, Load and Unload, and waiting states                         |

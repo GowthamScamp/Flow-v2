@@ -60,6 +60,29 @@ describe("InterruptedRunBanner", () => {
     expect(screen.queryByText("The last run was interrupted")).not.toBeInTheDocument();
   });
 
+  it("takes up interrupted research as research, in a task set to normal since", async () => {
+    const setResearch = vi.fn(async () => true);
+    const resumeResearch = vi.fn(() => true);
+    useRuns.setState({ runs: [{ ...cut, snapshot: { mode: "research" } }] });
+    useSession.setState({ mode: "work", setResearch, resumeResearch });
+    render(<InterruptedRunBanner />);
+    const press = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+      });
+    await press();
+
+    expect(setResearch).toHaveBeenCalledWith(true);
+    expect(resumeResearch).toHaveBeenCalledExactlyOnceWith("r1");
+    expect(sendPrompt).not.toHaveBeenCalled();
+
+    // Research could not be turned on: nothing is resumed, and the offer stays.
+    setResearch.mockResolvedValue(false);
+    await press();
+    expect(resumeResearch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("The last run was interrupted")).toBeInTheDocument();
+  });
+
   it("speaks only of the latest run", () => {
     useRuns.setState({ runs: [cut, { ...cut, id: "r2", error_code: null, started_at: 9 }] });
     render(<InterruptedRunBanner />);

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   CheckCircle2,
   ChevronRight,
@@ -22,7 +23,7 @@ import type { Bootstrap } from "../api/types";
 import { sandboxTier } from "../lib/sandboxTier";
 import { TOOL_STATE_LABEL, toolVerb } from "../lib/toolLine";
 import { useApp, type ArtifactTab } from "../store/app";
-import { isProblem, useSession, type ToolCard } from "../store/session";
+import { isProblem, researchViews, useSession, type ToolCard } from "../store/session";
 import { requestFile } from "../store/workspaceFiles";
 import { CapabilityChips } from "./CapabilityChips";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
@@ -120,6 +121,7 @@ export function ArtifactPanel({
   const sessionId = useSession((state) => state.sessionId);
   const timeline = useSession((state) => state.timeline);
   const artifacts = useSession((state) => state.artifacts);
+  const research = useSession(useShallow(researchViews));
   const [sourceId, setSourceId] = useState<string | null>(null);
 
   const errors = useMemo(() => timeline.filter(isProblem), [timeline]);
@@ -133,12 +135,11 @@ export function ArtifactPanel({
 
   /** What this task has made, newest kind first. */
   const outputViews = useMemo(() => {
-    const list: OutputView[] = [];
-    if (mode === "research" && sessionId) list.push("report", "sources");
+    const list: OutputView[] = [...research];
     if (hasDocuments) list.push("documents");
     if (hasCanvas) list.push("canvas");
     return list;
-  }, [hasCanvas, hasDocuments, mode, sessionId]);
+  }, [hasCanvas, hasDocuments, research]);
 
   const groups = useMemo<RailGroup[]>(() => {
     const list: RailGroup[] = ["steps", "outputs", "inuse"];
@@ -181,13 +182,7 @@ export function ArtifactPanel({
           {groups.map((group) => {
             const Icon = GROUP_META[group].icon;
             const count =
-              group === "steps"
-                ? errors.length
-                : group === "changes"
-                  ? checkpoints.length
-                  : group === "outputs"
-                    ? outputViews.length
-                    : 0;
+              group === "steps" ? errors.length : group === "changes" ? checkpoints.length : 0;
             return (
               <button
                 key={group}

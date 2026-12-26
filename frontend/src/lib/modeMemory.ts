@@ -29,26 +29,21 @@ export const ITEM_NOUN: Record<AppMode, { one: string; many: string }> = {
   coding: { one: "session", many: "sessions" },
 };
 
-/** Asks the open workbench to start a new item (the /clear and Research path). */
+/** Asks the open workbench to start a new item (/clear). */
 const NEW_ITEM_EVENT = "flow:new-conversation";
 
 /**
  * Start a new item from somewhere that cannot navigate (the composer): the
- * workbench starts it in the project on screen. With no `kind`, the item is
- * of the mode on screen.
+ * workbench starts it in the mode and the project on screen.
  */
-export function requestNewItem(kind?: StartKind): void {
-  window.dispatchEvent(new CustomEvent(NEW_ITEM_EVENT, { detail: { kind } }));
+export function requestNewItem(): void {
+  window.dispatchEvent(new Event(NEW_ITEM_EVENT));
 }
 
 /** Listen for `requestNewItem`; returns the function that stops listening. */
-export function onNewItemRequest(handler: (kind: StartKind | undefined) => void): () => void {
-  const listener = (event: Event) => {
-    const kind = (event as CustomEvent<{ kind?: unknown } | null>).detail?.kind;
-    handler(kind === "work" || kind === "coding" || kind === "research" ? kind : undefined);
-  };
-  window.addEventListener(NEW_ITEM_EVENT, listener);
-  return () => window.removeEventListener(NEW_ITEM_EVENT, listener);
+export function onNewItemRequest(handler: () => void): () => void {
+  window.addEventListener(NEW_ITEM_EVENT, handler);
+  return () => window.removeEventListener(NEW_ITEM_EVENT, handler);
 }
 
 /** Route segments 2.x used for what is now Work; they redirect to `/work`. */

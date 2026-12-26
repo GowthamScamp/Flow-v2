@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useResearchRun } from "../store/researchRun";
 import { reduce, useSession } from "../store/session";
 import type { ServerEvent } from "../ws/events";
 
@@ -192,5 +193,21 @@ describe("what a run leaves behind when it is over", () => {
 
     expect(screen.getByText("Turn stopped.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
+  it("offers no Continue on stopped research once research is off, only on what follows", () => {
+    const { sessionId, timeline } = useSession.getState();
+    useResearchRun.getState().startRun(sessionId, timeline.at(-1)?.id);
+    useResearchRun.getState().apply("run", { mode: "standard" });
+    useSession.setState({ mode: "work" });
+    render(<Conversation />);
+    apply({ type: "turn_end", stopped: true, status: "cancelled" });
+    // A normal answer cannot take up what the research had found.
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+
+    apply({ type: "prompt_started", text: "Now draft the letter" });
+    apply({ type: "turn_end", stopped: true, status: "cancelled" });
+    expect(screen.getAllByRole("button", { name: "Continue" })).toHaveLength(1);
+    act(() => useResearchRun.getState().startRun(null));
   });
 });

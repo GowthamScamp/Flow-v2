@@ -129,7 +129,6 @@ test("the sidebar keeps one column: every row starts where the row icons do", as
         ).toBeLessThanOrEqual(1);
         const edge = right(await box(sidebar.locator(".sidebar-new kbd")));
         const ends = {
-          projectCount: right(await box(sidebar.locator(".project-row-count").first())),
           newProjectIcon: right(
             await box(sidebar.getByRole("button", { name: "New project" }).locator("svg")),
           ),

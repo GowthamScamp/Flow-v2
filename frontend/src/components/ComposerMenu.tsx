@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { FileText, FlaskConical, Globe, Lightbulb, Paperclip, Plus } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import type { MenuChoice } from "./ui/MenuButton";
 import { useResearchChoice } from "./research/ResearchChip";
 import { useResearchFormat } from "./research/ResearchOptions";
@@ -84,11 +84,21 @@ export function ComposerMenu({ onAttach }: { onAttach: () => void }) {
               value={research.value}
               choices={research.choices}
               onChange={(next) => {
-                // Turning research on or off can start a new task; the panel
-                // would otherwise stay open over the screen it leaves.
+                // The Format row comes and goes with research, which would move
+                // this one from under the pointer; the chip shows the choice.
                 if (next !== research.value) setOpen(false);
                 research.choose(next);
               }}
+              // Turning it on or off waits for the run to end. How deep it goes
+              // is for the next run, and can be chosen at any time.
+              locked={
+                research.locked === null
+                  ? undefined
+                  : {
+                      why: research.locked,
+                      choice: (next) => (next === "off") !== (research.value === "off"),
+                    }
+              }
             />
           )}
           {format.visible && (
@@ -147,6 +157,7 @@ function ChoiceRow<T extends string>({
   value,
   choices,
   onChange,
+  locked,
 }: {
   label: string;
   icon: ReactNode;
@@ -155,10 +166,19 @@ function ChoiceRow<T extends string>({
   value: T;
   choices: readonly MenuChoice<T>[];
   onChange: (value: T) => void;
+  /** Choices that cannot be made now, and why. */
+  locked?: { why: string; choice: (value: T) => boolean };
 }) {
+  const id = useId();
   const current = choices.find((choice) => choice.value === value);
+  const note = locked?.why ?? current?.hint;
   return (
-    <div className="composer-menu-row" role="group" aria-label={label}>
+    <div
+      className="composer-menu-row"
+      role="group"
+      aria-label={label}
+      aria-describedby={locked ? id : undefined}
+    >
       <span className={`composer-menu-icon${lit ? ` ${lit}` : ""}`}>{icon}</span>
       <span className="composer-menu-label">{label}</span>
       <div className="composer-menu-choices">
@@ -168,13 +188,14 @@ function ChoiceRow<T extends string>({
             type="button"
             aria-pressed={choice.value === value}
             title={choice.hint}
+            disabled={locked?.choice(choice.value)}
             onClick={() => onChange(choice.value)}
           >
             {choice.label}
           </button>
         ))}
       </div>
-      {current?.hint && <small>{current.hint}</small>}
+      {note && <small id={id}>{note}</small>}
     </div>
   );
 }

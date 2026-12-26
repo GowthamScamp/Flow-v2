@@ -30,16 +30,19 @@ export function reportForAnswer(
     // A later answer in the same turn carries the card instead.
     if (item.kind === "assistant") return null;
   }
-  let runId: string | undefined;
+  // Resumed in place, the answer is of another run than its question started.
+  const answer = timeline[at];
+  const runs = new Set(answer.kind === "assistant" && answer.runId ? [answer.runId] : []);
   for (let index = at - 1; index >= 0; index -= 1) {
     const item = timeline[index];
     if (item.kind === "user") {
-      runId = item.runId;
+      if (item.runId) runs.add(item.runId);
       break;
     }
   }
-  if (!runId) return null;
-  return artifacts.find((item) => item.kind === "report" && item.run_id === runId) ?? null;
+  return (
+    artifacts.find((item) => item.kind === "report" && item.run_id && runs.has(item.run_id)) ?? null
+  );
 }
 
 function reportSummary(report: ArtifactRecord): string {

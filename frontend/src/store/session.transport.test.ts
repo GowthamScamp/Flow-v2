@@ -19,6 +19,7 @@ vi.mock("../api/client", () => ({
     runEvents: api.runEvents,
     createSession: api.createSession,
     artifacts: api.artifacts,
+    sources: async () => [],
   },
 }));
 
@@ -1606,8 +1607,8 @@ describe("a task that could not be opened", () => {
     expect(useSession.getState()).toMatchObject({ connected: true, connectionHalted: false });
   });
 
-  it("offers to resume its cut-off research, whatever run another task showed", async () => {
-    useResearchRun.getState().startRun("another");
+  it("offers to resume its cut-off research, and leaves the run on screen", async () => {
+    useResearchRun.getState().startRun("a");
     useResearchRun.getState().apply("run", { mode: "deep" });
     useSession.getState().connect("coding", "a");
     await waitForSockets(1);
@@ -1626,9 +1627,9 @@ describe("a task that could not be opened", () => {
       session_id: "a",
     });
 
-    expect(useResearchRun.getState().resumable).toEqual(resumable);
-    // ResearchResume stands back while a run is on screen.
-    expect(useResearchRun.getState().run.mode).toBeNull();
+    expect(useResearchRun.getState().resumable).toEqual({ ...resumable, sessionId: "a" });
+    // Turning research on again says so too: the chat must not change for it.
+    expect(useResearchRun.getState().run.mode).toBe("deep");
   });
 });
 

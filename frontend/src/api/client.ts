@@ -508,6 +508,8 @@ export const backend = {
     id: string,
     value: {
       title?: string;
+      /** What a Work task's next message starts: a normal answer, or research. */
+      mode?: "work" | "research";
       provider_id?: string | null;
       workspace_id?: string | null;
       permission_mode?: PermissionMode;

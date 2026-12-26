@@ -3,7 +3,7 @@ import { backend } from "../api/client";
 import type { RunRecord } from "../api/types";
 import { isNotFound } from "../lib/apiErrors";
 import { appModeOf, sessionRoute } from "../lib/modeMemory";
-import { runState } from "../lib/runStatus";
+import { runMode, runState } from "../lib/runStatus";
 import { onRunTransition, useRunPolling } from "../store/runs";
 import { useSession } from "../store/session";
 import { toast, useToasts } from "../store/toasts";
@@ -35,7 +35,7 @@ export function needsYouMessage(title: string): { title: string; body: string } 
   };
 }
 
-/** What a finished run's notification says. `mode` is the mode the task is stored under. */
+/** What a finished run's notification says. `mode` is the mode it ran in. */
 export function runEndedMessage(
   mode: string,
   outcome: RunOutcome,
@@ -120,7 +120,7 @@ export function useRunNotifications(enabled: boolean, onOpen: (route: string) =>
         const message = needsYou
           ? needsYouMessage(task.title)
           : runEndedMessage(
-              task.mode,
+              runMode(run) ?? task.mode,
               state === "failed" ? "failed" : "finished",
               elapsedMs,
               task.title,

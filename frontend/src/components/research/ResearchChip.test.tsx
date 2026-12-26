@@ -1,23 +1,27 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { onNewItemRequest, type StartKind } from "../../lib/modeMemory";
-import { useComposer } from "../../store/composer";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { onNewItemRequest } from "../../lib/modeMemory";
 import { useResearchRun } from "../../store/researchRun";
 import { useSession } from "../../store/session";
+import { Composer } from "../Composer";
 import { ResearchChip } from "./ResearchChip";
 
+const setResearch = vi.fn(async () => true);
+
 describe("ResearchChip", () => {
-  const requested = vi.fn<(kind: StartKind | undefined) => void>();
-  let stop: () => void = () => undefined;
-
   beforeEach(() => {
-    requested.mockReset();
-    stop = onNewItemRequest(requested);
+    localStorage.clear();
+    setResearch.mockClear();
     useResearchRun.setState({ mode: null, format: null });
-    useSession.setState({ mode: "work", sessionId: null, timeline: [] });
+    useSession.setState({
+      mode: "work",
+      sessionId: "s1",
+      timeline: [{ kind: "user", id: "u1", text: "Hello" }],
+      busy: false,
+      submitting: false,
+      setResearch,
+    });
   });
-
-  afterEach(() => stop());
 
   function open(name: RegExp) {
     fireEvent.click(screen.getByRole("button", { name }));
@@ -34,116 +38,22 @@ describe("ResearchChip", () => {
     ]);
   });
 
-  it("turns research on for a new task, at the depth chosen", () => {
+  it("turns research on in the same task, at the depth chosen", () => {
+    const newItem = vi.fn();
+    const stop = onNewItemRequest(newItem);
     render(<ResearchChip />);
-    open(/^Research: Off$/);
+    const menu = open(/^Research: Off$/);
+    // Nothing starts over, so nothing says that it would.
+    expect(menu).not.toHaveTextContent(/new task|stay here/i);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Deep/ }));
 
     expect(useResearchRun.getState().mode).toBe("deep");
-    expect(requested).toHaveBeenCalledWith("research");
+    expect(setResearch).toHaveBeenCalledExactlyOnceWith(true);
+    expect(newItem).not.toHaveBeenCalled();
+    stop();
   });
 
-  it("takes the question being written along, on and off again", () => {
-    localStorage.clear();
-    useComposer.setState({ context: "draft:work", draft: "", files: {}, notice: null });
-    useComposer.getState().setDraft("How do tides work?");
-    render(<ResearchChip />);
-    open(/^Research: Off$/);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Standard/ }));
-
-    expect(useComposer.getState().draft).toBe("");
-    act(() => {
-      useComposer.getState().setContext("draft:research");
-      useSession.setState({ mode: "research" });
-    });
-    expect(useComposer.getState().draft).toBe("How do tides work?");
-
-    open(/^Research: Standard$/);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Off/ }));
-    act(() => useComposer.getState().setContext("draft:work"));
-    expect(useComposer.getState().draft).toBe("How do tides work?");
-    expect(useComposer.getState().notice).toBeNull();
-  });
-
-  it("loses neither text when the other new task's box has a draft of its own", () => {
-    localStorage.clear();
-    useComposer.setState({ context: "draft:research", draft: "", files: {}, notice: null });
-    useComposer.getState().setDraft("An older research question");
-    useComposer.getState().setContext("draft:work");
-    useComposer.getState().setDraft("How do tides work?");
-    render(<ResearchChip />);
-    open(/^Research: Off$/);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Standard/ }));
-    act(() => {
-      useComposer.getState().setContext("draft:research");
-      useSession.setState({ mode: "research" });
-    });
-    expect(useComposer.getState().draft).toBe("How do tides work?");
-    // The older one waits in the box this text came from.
-    act(() => useComposer.getState().setContext("draft:work"));
-    expect(useComposer.getState().draft).toBe("An older research question");
-
-    // Switched back, the two trade places again.
-    act(() => useComposer.getState().setContext("draft:research"));
-    open(/^Research: Standard$/);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Off/ }));
-    act(() => useComposer.getState().setContext("draft:work"));
-    expect(useComposer.getState().draft).toBe("How do tides work?");
-    act(() => useComposer.getState().setContext("draft:research"));
-    expect(useComposer.getState().draft).toBe("An older research question");
-  });
-
-  it("keeps an older draft below the text that comes from a task under way", () => {
-    localStorage.clear();
-    useComposer.setState({ context: "draft:research", draft: "", files: {}, notice: null });
-    useComposer.getState().setDraft("An older research question");
-    useComposer.getState().setContext("session:s1");
-    useComposer.getState().setDraft("How do tides work?");
-    useSession.setState({ sessionId: "s1" });
-    render(<ResearchChip />);
-    open(/^Research: Off$/);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Standard/ }));
-    // Nothing of another task's turns up in this one.
-    expect(useComposer.getState().draft).toBe("");
-    act(() => useComposer.getState().setContext("draft:research"));
-    expect(useComposer.getState().draft).toBe("How do tides work?\n\nAn older research question");
-  });
-
-  it("says before and after that attached files cannot come", () => {
-    const attached = {
-      id: "a1",
-      filename: "notes.md",
-      media_type: "text/plain",
-      kind: "text" as const,
-      byte_size: 4,
-    };
-    useComposer.setState({
-      context: "session:s1",
-      draft: "",
-      files: { "session:s1": [attached] },
-      notice: null,
-    });
-    useSession.setState({ sessionId: "s1" });
-    render(<ResearchChip />);
-    open(/^Research: Off$/);
-    const standard = screen.getByRole("menuitemradio", { name: /^Standard/ });
-    expect(standard).toHaveTextContent("attached files stay here");
-    fireEvent.click(standard);
-    expect(useComposer.getState().notice).toMatch(/Attach them again/);
-    // They are still in the task they belong to.
-    expect(useComposer.getState().files["session:s1"]).toHaveLength(1);
-  });
-
-  it("says a task under way is left for a new one", () => {
-    useSession.setState({ sessionId: "s1" });
-    render(<ResearchChip />);
-    open(/^Research: Off$/);
-    expect(screen.getByRole("menuitemradio", { name: /^Standard/ })).toHaveTextContent(
-      "Starts a new task.",
-    );
-  });
-
-  it("shows the depth in a research task, changes it in place, and Off leaves research", () => {
+  it("changes the depth of a task that researches", () => {
     useSession.setState({ mode: "research" });
     useResearchRun.setState({ mode: "standard" });
     render(<ResearchChip />);
@@ -151,11 +61,22 @@ describe("ResearchChip", () => {
     open(/^Research: Standard$/);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Deep/ }));
     expect(useResearchRun.getState().mode).toBe("deep");
-    expect(requested).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Research: Deep$/ })).toHaveFocus();
+  });
 
-    open(/^Research: Deep$/);
+  it("turns research off, and leaves the focus in the box as it goes", async () => {
+    useSession.setState({ mode: "research" });
+    setResearch.mockImplementationOnce(async () => {
+      useSession.setState({ mode: "work" });
+      return true;
+    });
+    render(<Composer />);
+
+    open(/^Research: Standard$/);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Off/ }));
-    expect(requested).toHaveBeenCalledWith("work");
+    expect(setResearch).toHaveBeenCalledExactlyOnceWith(false);
+    expect(screen.queryByRole("button", { name: /^Research:/ })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus());
   });
 
   it("is not shown in Code", () => {

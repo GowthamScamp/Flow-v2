@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, FolderOpen, Square } from "lucide-react";
 import { useLocation, useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
@@ -24,7 +25,7 @@ import { isNotFound } from "../lib/apiErrors";
 import { folderName, sameFolder } from "../lib/folderPath";
 import { useApp, type ArtifactTab } from "../store/app";
 import { useCodeGraphLive } from "../store/codeGraphLive";
-import { isProblem, useSession, type SessionState } from "../store/session";
+import { isProblem, researchViews, useSession, type SessionState } from "../store/session";
 import { PLAN_APPROVED_PROMPT, PlanApprovalCard } from "./PlanApprovalCard";
 import { toast } from "../store/toasts";
 import { ArtifactPanel } from "./ArtifactPanel";
@@ -131,8 +132,7 @@ export function Workbench({
   // `?view=tasks` shows every task in the main area, over the open one.
   const taskListOpen = !projectViewId && routeParams.get("view") === "tasks";
   const draftInProject = draft ? routeParams.get("in") : null;
-  // `/work/new?research=1`: a new Work task that researches. The server picks
-  // the research pipeline when the session is created, so it is asked for here.
+  // `/work/new?research=1`: a new Work task that researches.
   const draftResearch = draft && requestedMode === "work" && routeParams.get("research") === "1";
   const setDraftProject = useProjects((state) => state.setDraftProject);
   useEffect(() => {
@@ -342,6 +342,20 @@ export function Workbench({
     connect(draftResearch ? "research" : requestedMode, requestedSessionId);
   }, [connect, draftResearch, requestedMode, requestedSessionId]);
 
+  // Research turned on or off on a new task: its address says so, for a reload.
+  // In place of the old one, so that Back does not step through the choices.
+  useEffect(() => {
+    if (!draft || requestedMode !== "work") return;
+    // As it is now: `connect` above may just have changed it.
+    const open = useSession.getState();
+    if (open.sessionId || (open.mode === "research") === draftResearch) return;
+    const query = new URLSearchParams(location.search);
+    if (draftResearch) query.delete("research");
+    else query.set("research", "1");
+    const search = query.toString();
+    navigate(`${location.pathname}${search ? `?${search}` : ""}`, { replace: true });
+  }, [draft, draftResearch, location.pathname, location.search, mode, navigate, requestedMode]);
+
   useEffect(() => {
     if (!draft || !sessionId) return;
     // Only a conversation this draft created, which the store still holds.
@@ -371,7 +385,7 @@ export function Workbench({
   // middle of reading). Below the compact width it would cover the
   // conversation, so there it waits to be asked for.
   const plan = useSession((state) => state.plan);
-  // Only what Outputs shows: a canvas, or a research task's report. A task's
+  // Only what Outputs shows: a canvas, or a research report. A task's
   // history also holds file and turn checkpoints (Code's rollback points), and
   // counting those opened the panel on an empty Outputs tab.
   const outputs = useSession((state) =>
@@ -388,15 +402,15 @@ export function Workbench({
   const hasChanges = useSession((state) =>
     state.artifacts.some((item) => item.kind === "file_checkpoint"),
   );
+  const research = useSession(useShallow(researchViews));
   const panels = useMemo<ArtifactTab[]>(() => {
-    const list: ArtifactTab[] = ["plan", "output", "library"];
-    if (mode === "research" && sessionId) list.push("report", "sources");
+    const list: ArtifactTab[] = ["plan", "output", "library", ...research];
     if (hasDocuments) list.push("documents");
     if (hasCanvas) list.push("canvas");
     if (mode === "coding" && hasChanges) list.push("changes");
     if (mode === "coding" && workspace) list.push("files", "graph");
     return list;
-  }, [hasCanvas, hasChanges, hasDocuments, mode, sessionId, workspace]);
+  }, [hasCanvas, hasChanges, hasDocuments, mode, research, workspace]);
   const autoOpened = useRef(new Set<string>());
   // What the task had when its run began. A saved one has all it ever made,
   // and the panel opened on that at the next message, whatever it said.
@@ -749,6 +763,17 @@ export function Workbench({
     }
   }
 
+  /** This address with a page over the task, or with none. What it says of a new
+   * task (its project, research) stays: closing the page brings that task back. */
+  function withPage(name?: "project" | "view", value = ""): string {
+    const query = new URLSearchParams(location.search);
+    query.delete("project");
+    query.delete("view");
+    if (name) query.set(name, value);
+    const search = query.toString();
+    return `${location.pathname}${search ? `?${search}` : ""}`;
+  }
+
   function goto(route: string): void {
     if (route.startsWith("/settings")) {
       onOpenSettings(route.split("/")[2] || "providers");
@@ -758,23 +783,18 @@ export function Workbench({
     if (compact) setDrawerOpen(false);
   }
 
-  /**
-   * New task or session, /clear, the shortcut and the Research chip: inside
-   * this screen's project, if any. `kind` "research" starts a Work task that
-   * researches; only Work asks for it.
-   */
-  function newConversation(kind: StartKind = requestedMode): void {
-    const next: StartKind = kind === "research" && requestedMode !== "work" ? requestedMode : kind;
+  /** New task or session, and /clear: inside this screen's project, if any. */
+  function newConversation(): void {
     // The route first: starting the conversation clears the open one's project.
-    const route = newConversationRoute(next);
-    startConversation(next);
+    const route = newConversationRoute(requestedMode);
+    startConversation(requestedMode);
     goto(route);
   }
 
-  // /clear and the Research chip in the composer.
+  // /clear in the composer.
   const newConversationRef = useRef(newConversation);
   newConversationRef.current = newConversation;
-  useEffect(() => onNewItemRequest((kind) => newConversationRef.current(kind)), []);
+  useEffect(() => onNewItemRequest(() => newConversationRef.current()), []);
 
   const sidebar = (
     <ErrorBoundary panel name="The sidebar">
@@ -783,7 +803,7 @@ export function Workbench({
         mode={requestedMode}
         onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
         activeProjectId={projectViewId}
-        onOpenProject={(id) => goto(`${location.pathname}?project=${encodeURIComponent(id)}`)}
+        onOpenProject={(id) => goto(withPage("project", id))}
         // Both open the drawer over this screen. Audit used to navigate to
         // `/audit`, which matches no workbench route — so opening the activity log
         // from inside a conversation tore the workbench down, dropped the socket,
@@ -792,7 +812,7 @@ export function Workbench({
         onOpenSettings={() => onOpenSettings("providers")}
         onOpenAudit={() => onOpenSettings("audit")}
         onOpenExtensions={() => onOpenSettings("connectors")}
-        onOpenTaskList={() => goto(`${location.pathname}?view=tasks`)}
+        onOpenTaskList={() => goto(withPage("view", "tasks"))}
         taskListActive={taskListOpen}
         settingsActive={settingsSection !== null && settingsSection !== "audit"}
         auditActive={settingsSection === "audit"}
@@ -852,7 +872,7 @@ export function Workbench({
     <ProjectView
       projectId={projectViewId}
       mode={requestedMode}
-      onClose={() => navigate(location.pathname)}
+      onClose={() => navigate(withPage())}
     />
   ) : taskListOpen ? (
     <TaskListPage
@@ -860,7 +880,7 @@ export function Workbench({
       onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
       onNewConversation={() => newConversation()}
       onOpenSettings={onOpenSettings}
-      onClose={() => navigate(location.pathname)}
+      onClose={() => navigate(withPage())}
       onDeleted={(ids) => {
         for (const id of ids) forgetSession(id);
         const open = requestedSessionId ?? sessionId;
@@ -1021,7 +1041,7 @@ export function Workbench({
         project={contextProject ? { id: contextProject.id, name: contextProject.name } : undefined}
         conversationTitle={sessionId ? (conversationTitle ?? "") : null}
         projectPageOpen={Boolean(projectViewId)}
-        onOpenProject={(id) => goto(`${location.pathname}?project=${encodeURIComponent(id)}`)}
+        onOpenProject={(id) => goto(withPage("project", id))}
         paletteShortcut={formatShortcut(shortcuts, "command_palette")}
         onOpenPalette={() => setPalette(true)}
         onToggleSidebar={toggleSidebarForLayout}
@@ -1141,7 +1161,7 @@ export function Workbench({
         onArtifactTab={setArtifactTab}
         panels={panels}
         onOpenCodeMap={openCodeMap}
-        onOpenTaskList={() => goto(`${location.pathname}?view=tasks`)}
+        onOpenTaskList={() => goto(withPage("view", "tasks"))}
         currentMode={requestedMode}
         onShowShortcuts={() => setShortcutsOpen(true)}
         onStartConversation={(next) => {

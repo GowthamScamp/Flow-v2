@@ -33,7 +33,7 @@ import { formatShortcut, type ShortcutAction } from "../lib/shortcuts";
 import { modeRoute, sessionRoute, type AppMode, type StartKind } from "../lib/modeMemory";
 import { modeBadgeClass } from "./ProjectList";
 import { useReturnFocus } from "../lib/returnFocus";
-import { formatRelative, plural } from "../lib/time";
+import { formatRelative } from "../lib/time";
 import { SETTINGS_SECTIONS } from "./settingsSections";
 import type { ArtifactTab } from "../store/app";
 import { useActivityToggle } from "../store/activity";
@@ -381,7 +381,7 @@ export function CommandPalette({
         id: `session-${row.id}`,
         label: row.title,
         // The mode's name, not its CSS class ("work", "code").
-        detail: `${modeName(row.mode)} · ${plural(row.message_count, "message")}`,
+        detail: modeName(row.mode),
         keywords: [modeBadgeClass(row.mode), modeName(row.mode)],
         icon: MessageSquare,
         run: () => onNavigate(sessionRoute(row.mode, row.id)),

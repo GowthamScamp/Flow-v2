@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FolderClosed, FolderCode, Plus, X } from "lucide-react";
 import { appModeOf, type AppMode } from "../lib/modeMemory";
-import { plural } from "../lib/time";
 import { matchesProject, PROJECT_MODE_LABEL, useProjects } from "../store/projects";
 import { useFocusOnceDrawn } from "./rowFocus";
 import { Tip } from "./Tip";
@@ -116,10 +115,8 @@ export function ProjectList({
           onClick={toggle}
         >
           {/* The label leads, as RECENTS does, so both start on the sidebar's
-              column; the chevron follows the count. */}
+              column. */}
           <span id="sidebar-projects-heading">Projects</span>
-          {/* Open, the rows are their own count. */}
-          {!open && projects !== null && projects.length > 0 && <small>{projects.length}</small>}
           {open ? <ChevronDown aria-hidden size={13} /> : <ChevronRight aria-hidden size={13} />}
         </button>
         <Tip label="New project">
@@ -192,7 +189,7 @@ export function ProjectList({
               {shown.map((project) => {
                 const kind = projectBadgeClass(project.origin_mode);
                 const Icon = kind === "code" ? FolderCode : FolderClosed;
-                const about = `made in ${PROJECT_MODE_LABEL[appModeOf(project.origin_mode)]} · ${plural(project.session_count, "task or session", "tasks and sessions")}`;
+                const about = `made in ${PROJECT_MODE_LABEL[appModeOf(project.origin_mode)]}`;
                 return (
                   <li key={project.id}>
                     <button
@@ -205,11 +202,6 @@ export function ProjectList({
                       <Icon aria-hidden size={15} />
                       <span className="project-row-name">{project.name}</span>
                       <span className="sr-only"> · {about}</span>
-                      {project.session_count > 0 && (
-                        <small aria-hidden className="project-row-count">
-                          {project.session_count}
-                        </small>
-                      )}
                     </button>
                   </li>
                 );

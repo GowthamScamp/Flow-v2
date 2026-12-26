@@ -5,7 +5,7 @@ import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import type { SessionSummary } from "../api/types";
 import { appModeOf, draftRoute, ITEM_NOUN, sessionRoute, type AppMode } from "../lib/modeMemory";
-import { formatRelative, plural } from "../lib/time";
+import { formatRelative } from "../lib/time";
 import { PROJECT_MODE_LABEL, useProjects } from "../store/projects";
 import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
@@ -290,8 +290,7 @@ export function ProjectView({
             <span className={`mode-badge ${projectBadgeClass(project.origin_mode)}`}>
               {PROJECT_MODE_LABEL[appModeOf(project.origin_mode)].toLowerCase()}
             </span>{" "}
-            · {plural(project.session_count, "task or session", "tasks and sessions")} · updated{" "}
-            {formatRelative(project.updated_at)}
+            · updated {formatRelative(project.updated_at)}
           </p>
         </div>
         <div className="project-view-actions">

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ResearchBasis } from "../api/types";
 import type { ResearchRunOptions, ResumableResearch } from "../ws/events";
 import { useApp } from "./app";
 
@@ -101,6 +102,19 @@ export interface TimingView {
 export interface ResearchRunView {
   /** The conversation the run belongs to. */
   sessionId: string | null;
+  /** The question it answers, by its row and by its stored place. Other turns
+   * may follow it, and its place is still under this one. */
+  questionId: string | null;
+  questionSeq: number | null;
+  /** This run. Stored with its question too, unless it was resumed in place:
+   * then the question keeps the run that was cut off. */
+  runId: string | null;
+  /** What its answer rests on; null until the server says so. */
+  basis: ResearchBasis | null;
+  /** It had no web search provider set up: key-free sources only. */
+  limited: boolean;
+  /** Why its web search was not the one chosen, if it was not. */
+  warning: string | null;
   mode: ResearchMode | null;
   format: string | null;
   budgetS: number;
@@ -130,8 +144,14 @@ export interface ResearchRunView {
   followUps: string[];
 }
 
-const EMPTY_RUN: ResearchRunView = {
+export const EMPTY_RUN: ResearchRunView = {
   sessionId: null,
+  questionId: null,
+  questionSeq: null,
+  runId: null,
+  basis: null,
+  limited: false,
+  warning: null,
   mode: null,
   format: null,
   budgetS: 0,
@@ -341,14 +361,21 @@ interface ResearchRunState {
   mode: ResearchMode | null;
   format: ResearchFormat | null;
   run: ResearchRunView;
-  resumable: ResumableResearch | null;
+  /** Research that was cut off, and the task it belongs to: only there can it
+   * go on. */
+  resumable: (ResumableResearch & { sessionId: string }) | null;
   setMode: (mode: ResearchMode) => void;
   setFormat: (format: ResearchFormat) => void;
   /** Settings -> Research changed the default mode: the menu follows it. */
   followDefaults: () => void;
   apply: (kind: string, data: Record<string, unknown>) => void;
-  startRun: (sessionId: string | null) => void;
-  setResumable: (value: ResumableResearch | null) => void;
+  startRun: (sessionId: string | null, questionId?: string | null) => void;
+  /** The server began the run on screen: which it is, what it answers, and what
+   * it can search. One that was cut off is not offered again once another has begun. */
+  placeRun: (
+    place: Pick<ResearchRunView, "runId" | "questionId" | "questionSeq" | "limited" | "warning">,
+  ) => void;
+  setResumable: (sessionId: string | null, value: ResumableResearch | null) => void;
   /** The mode and format the next prompt carries. */
   options: () => ResearchRunOptions;
 }
@@ -376,8 +403,11 @@ export const useResearchRun = create<ResearchRunState>((set, get) => ({
     saveChoice({ mode: null, format: get().format });
   },
   apply: (kind, data) => set((state) => ({ run: applyResearchUpdate(state.run, kind, data) })),
-  startRun: (sessionId) => set({ run: { ...EMPTY_RUN, sessionId }, resumable: null }),
-  setResumable: (resumable) => set({ resumable }),
+  startRun: (sessionId, questionId = null) =>
+    set({ run: { ...EMPTY_RUN, sessionId, questionId }, resumable: null }),
+  placeRun: (place) => set((state) => ({ run: { ...state.run, ...place }, resumable: null })),
+  setResumable: (sessionId, value) =>
+    set({ resumable: sessionId && value ? { ...value, sessionId } : null }),
   options: () => {
     const { mode, format } = effectiveChoice(get());
     return { preset: mode, style: format };

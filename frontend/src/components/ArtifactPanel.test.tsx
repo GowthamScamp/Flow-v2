@@ -51,6 +51,8 @@ describe("ArtifactPanel", () => {
     localStorage.clear();
     useApp.setState({ artifactTab: "plan", artifactOpen: true });
     useSession.setState({
+      mode: "work",
+      hasSources: false,
       sessionId: null,
       timeline: [],
       artifacts: [],
@@ -79,19 +81,36 @@ describe("ArtifactPanel", () => {
     expect(screen.getByText("1")).toBeInTheDocument();
   });
 
-  it("puts a research task's report and sources under Outputs", () => {
-    useSession.setState({ sessionId: "s1" });
+  it("puts research's report and sources under Outputs, and keeps them once it is off", () => {
+    useSession.setState({ sessionId: "s1", mode: "work" });
     useApp.setState({ artifactTab: "report" });
-    const { unmount } = render(<ArtifactPanel workspace={undefined} mode="coding" />);
+    const { unmount } = render(<ArtifactPanel workspace={undefined} mode="work" />);
     expect(screen.queryByRole("tablist", { name: "Outputs" })).toBeNull();
     unmount();
 
-    render(
+    const panel = (mode: string) => (
       <ConfirmProvider>
-        <ArtifactPanel workspace={undefined} mode="research" />
-      </ConfirmProvider>,
+        <ArtifactPanel workspace={undefined} mode={mode} />
+      </ConfirmProvider>
     );
+    useSession.setState({ mode: "research" });
+    const { rerender } = render(panel("research"));
     expect(screen.getByRole("tab", { name: /Outputs/ })).toHaveAttribute("aria-selected", "true");
+    expect(tabNames("Outputs")).toEqual(["Report", "Sources"]);
+
+    // Its report is still in the task, and so are the sources it rests on.
+    const report = {
+      id: "p1",
+      session_id: "s1",
+      kind: "report",
+      title: "Tides",
+      content: "# Tides",
+      metadata: { ephemeral: true },
+    };
+    act(() =>
+      useSession.setState({ mode: "work", hasSources: true, artifacts: [report] as never }),
+    );
+    rerender(panel("work"));
     expect(tabNames("Outputs")).toEqual(["Report", "Sources"]);
   });
 

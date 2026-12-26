@@ -9,7 +9,25 @@ released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
 
 Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
-ADR-062 to ADR-083 and the [threat model](docs/v3/THREAT_MODEL.md).
+ADR-062 to ADR-084 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### Research in the same chat (2026-12-26)
+
+- **Research turns on and off in the task you are in (ADR-084).** It used to start a new task. Your messages, what is
+  typed in the box, attached files and queued messages stay, and it works in both directions as often as you like.
+- **Research understands the chat above it.** "Research this further" used to be searched for as those three words. The
+  question is now written out in full first. Its searches can therefore hold words from earlier messages; with web
+  search on Ask you see them before they are sent.
+- **After a Deep report, ask about any part of it.** With research off, the model reads the whole report, not only the
+  summary in the chat.
+- The report, its sources and the research steps stay where they were when research is turned off, also after a restart.
+- What research read on the web makes Flow as careful with your apps afterwards as reading a page in its own browser.
+- A new task with research on is still that after you look at All tasks or a project.
+- Research that finished while you were in another task no longer says "Research stopped" when you come back.
+- Research that was resumed after a restart shows its report card, and an edited report stays with its own answer.
+- "Resume" for interrupted research shows only in the task it belongs to.
+- **No more numbers beside names:** projects in the sidebar, a project's page, the search (Ctrl+K), All tasks and the
+  Outputs tab.
 
 ### Safer, faster, open source (2026-12-25)
 

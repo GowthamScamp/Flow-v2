@@ -13,8 +13,7 @@ export function composeDraft(text: string): void {
 }
 /**
  * Put ``text`` in the draft of another context, for the composer to find when
- * it gets there: a new task's research idea writes the research draft, then
- * switches to it. In the current context this is `setDraft`.
+ * it gets there. In the current context this is `setDraft`.
  */
 export function draftFor(context: string, text: string): void {
   const state = useComposer.getState();
@@ -30,25 +29,6 @@ export function addToDraft(context: string, text: string): void {
   const older = readDraft(context);
   if (older === text || older.startsWith(`${text}\n`)) return;
   draftFor(context, older.trim() ? `${text}\n\n${older}` : text);
-}
-
-/**
- * Take what is typed here along to ``next``, the box of a new task. A draft
- * waiting there is somebody's text too: between two new tasks they trade
- * places, and one that comes from a task under way goes ahead of it, since that
- * task's box is no place for a draft of another.
- */
-export function takeDraftTo(next: string): void {
-  const { context, draft, setDraft, clearDraft } = useComposer.getState();
-  if (context === next || !draft.trim()) return;
-  const older = readDraft(next);
-  if (context.startsWith("draft:") && older.trim()) {
-    persistDraft(next, draft);
-    setDraft(older === draft ? "" : older);
-    return;
-  }
-  addToDraft(next, draft);
-  clearDraft(context);
 }
 
 const DEFAULT_CONTEXT = "draft:coding";
@@ -144,8 +124,6 @@ interface ComposerState {
   ) => void;
   /** Kept here, not in the box, which is gone while a project page is open. */
   setAside: SetAside | null;
-  /** Said once by the box when the next task opens (what could not come along). */
-  notice: string | null;
   setContext: (context: string) => void;
   setDraft: (draft: string) => void;
   /**
@@ -195,7 +173,6 @@ export const useComposer = create<ComposerState>((set, get) => ({
   },
   files: {},
   setAside: null,
-  notice: null,
   setFiles: (context, next) =>
     set((state) => {
       const value = typeof next === "function" ? next(state.files[context] ?? NO_FILES) : next;

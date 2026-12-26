@@ -7,12 +7,18 @@ import {
   draftRoute,
   ITEM_NOUN,
   rememberScroll,
-  requestNewItem,
   savedScroll,
   type StartKind,
 } from "../lib/modeMemory";
-import { isNotice, useSession, type RetryItem, type TimelineItem } from "../store/session";
-import { addToDraft, useComposer } from "../store/composer";
+import {
+  isNotice,
+  isResearchTurn,
+  researchQuestion,
+  useSession,
+  type RetryItem,
+  type TimelineItem,
+} from "../store/session";
+import { addToDraft, FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { useProjects } from "../store/projects";
 import { useApp } from "../store/app";
@@ -47,7 +53,7 @@ interface Starter {
   title: string;
   /** What choosing it puts in the composer, to edit before sending. */
   prompt: string;
-  /** Starts a Work task that researches, with sources. */
+  /** Turns research on for it. */
   research?: boolean;
 }
 
@@ -143,13 +149,21 @@ export function Conversation({
 }) {
   // Rows, not items: a reply's thinking, searching and reading share one row,
   // and a research run's progress is one row under its question.
-  const researchFor = useResearchRun((state) => (state.run.mode ? state.run.sessionId : undefined));
+  const research = useResearchRun(
+    useShallow(({ run }) => ({
+      sessionId: run.mode ? run.sessionId : undefined,
+      questionId: run.questionId,
+      questionSeq: run.questionSeq,
+      runId: run.runId,
+    })),
+  );
   const rowKeys = useSession(
     useShallow((state) =>
       withResearchRow(
         transcriptRowKeys(state.timeline),
-        state.timeline,
-        state.mode === "research" && researchFor === state.sessionId,
+        research.sessionId === state.sessionId
+          ? state.timeline[researchQuestion(state.timeline, research)]?.id
+          : undefined,
       ),
     ),
   );
@@ -565,14 +579,6 @@ function EmptyState({
 }) {
   const mode = useSession((state) => state.mode);
   const sessionId = useSession((state) => state.sessionId);
-  const researchWebAvailable = useSession((state) => state.researchWebAvailable);
-  const settings = useApp((state) => state.bootstrap?.settings);
-  // A connected task hears from the server whether it can search the web. A new
-  // one is not connected until its first message, and the store's "false" there
-  // only means "not told yet": it showed "No web search is set up" with Tavily
-  // configured. Before the first message the settings answer instead.
-  const capability = !sessionId && settings ? researchCapability(settings) : null;
-  const webSearch = capability ? capability.tone : researchWebAvailable ? "verified" : "";
   const inProject = useProjects((state) =>
     state.draftProjectId
       ? state.projects?.find((project) => project.id === state.draftProjectId)
@@ -599,35 +605,50 @@ function EmptyState({
           <StartOutsideProject mode={kind} />
         </p>
       )}
-      {kind === "research" && (
-        <div className="research-empty">
-          <p>
-            <FlaskConical aria-hidden size={13} />
-            <strong>Standard</strong> searches the web and answers with citations;{" "}
-            <strong>Deep</strong> plans the question, reads sources in full and writes a cited
-            report.
-          </p>
-          {webSearch !== "verified" && (
-            <p className="research-empty-setup">
-              {webSearch === "fallback" && capability
-                ? capability.detail
-                : "No web search is set up, so research reads only key-free scholarly and reference sources."}
-              {onOpenSettings && (
-                <button type="button" onClick={() => onOpenSettings("research")}>
-                  Set up web search
-                </button>
-              )}
-            </p>
+      {/* On a new task it is under the box (HomeSuggestions). */}
+      {kind === "research" && sessionId && <ResearchNote onOpenSettings={onOpenSettings} />}
+    </div>
+  );
+}
+
+/** What Standard and Deep do, and what is missing to search the web. */
+function ResearchNote({ onOpenSettings }: { onOpenSettings?: (section?: string) => void }) {
+  const sessionId = useSession((state) => state.sessionId);
+  const researchWebAvailable = useSession((state) => state.researchWebAvailable);
+  const settings = useApp((state) => state.bootstrap?.settings);
+  // A connected task hears from the server whether it can search the web. A new
+  // one is not connected until its first message, and the store's "false" there
+  // only means "not told yet": it showed "No web search is set up" with Tavily
+  // configured. Before the first message the settings answer instead.
+  const capability = !sessionId && settings ? researchCapability(settings) : null;
+  const webSearch = capability ? capability.tone : researchWebAvailable ? "verified" : "";
+  return (
+    <div className="research-empty">
+      <p>
+        <FlaskConical aria-hidden size={13} />
+        <strong>Standard</strong> searches the web and answers with citations; <strong>Deep</strong>{" "}
+        plans the question, reads sources in full and writes a cited report.
+      </p>
+      {webSearch !== "verified" && (
+        <p className="research-empty-setup">
+          {webSearch === "fallback" && capability
+            ? capability.detail
+            : "No web search is set up, so research reads only key-free scholarly and reference sources."}
+          {onOpenSettings && (
+            <button type="button" onClick={() => onOpenSettings("research")}>
+              Set up web search
+            </button>
           )}
-        </div>
+        </p>
       )}
     </div>
   );
 }
 
 /**
- * Under the composer of a new task: where it will work, then ideas to start
- * from -- or, with no model ready, the one thing to do about that.
+ * Under the composer of a new task: where it will work, or what research does,
+ * then ideas to start from -- or, with no model ready, the one thing to do about
+ * that. What changes with research is here, so that the box stays where it is.
  */
 function HomeSuggestions({
   ready,
@@ -639,6 +660,7 @@ function HomeSuggestions({
   onOpenSettings?: (section?: string) => void;
 }) {
   const mode = useSession((state) => state.mode);
+  const setResearch = useSession((state) => state.setResearch);
   const setDraft = useComposer((state) => state.setDraft);
   const kind: StartKind = mode === "research" || mode === "work" ? mode : "coding";
 
@@ -653,17 +675,19 @@ function HomeSuggestions({
   return (
     <div className="home-below">
       {workingIn}
+      {kind === "research" && <ResearchNote onOpenSettings={onOpenSettings} />}
       <div className="starter-chips" aria-label="Ideas to start from">
         {STARTERS[kind].map((item) => (
           <button
             key={item.title}
             title={item.prompt}
             onClick={() => {
-              if (item.research && kind === "work") {
-                // Research is a kind of Work task, started on its own route
-                // with a draft of its own: write that one, then go there.
-                addToDraft("draft:research", item.prompt);
-                requestNewItem("research");
+              if (item.research) {
+                // Ahead of anything typed: that may be the topic. The ideas
+                // change with research, and would take the focus with them.
+                addToDraft(useComposer.getState().context, item.prompt);
+                void setResearch(true);
+                window.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT));
               } else {
                 setDraft(item.prompt);
               }
@@ -678,18 +702,9 @@ function HomeSuggestions({
   );
 }
 
-/** The research block's row, right after the last question: the run on
- * screen answers it. */
-function withResearchRow(keys: string[], timeline: TimelineItem[], show: boolean): string[] {
-  if (!show) return keys;
-  let last: string | undefined;
-  for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    if (timeline[index].kind === "user") {
-      last = timeline[index].id;
-      break;
-    }
-  }
-  const at = last === undefined ? -1 : keys.indexOf(last);
+/** The research block's row, right after the question that run answers. */
+function withResearchRow(keys: string[], question: string | undefined): string[] {
+  const at = question === undefined ? -1 : keys.indexOf(question);
   if (at < 0) return keys;
   return [...keys.slice(0, at + 1), RESEARCH_ROW, ...keys.slice(at + 1)];
 }
@@ -722,13 +737,17 @@ export const CONTINUE_PROMPT =
 
 /**
  * A turn the user stopped, with the way to carry on: on the last turn only,
- * where "go on" means this one. Research has its own offer above the composer;
- * asked as a question, these words would start a run about themselves.
+ * where "go on" means this one. Not with research on: asked as a question, these
+ * words would start a run about themselves. Nor for research that was stopped,
+ * which only a research run can take up again.
  */
 function StoppedNotice({ id, message }: { id: string; message: string }) {
   const sendPrompt = useSession((state) => state.sendPrompt);
+  const run = useResearchRun((state) => state.run);
   const canContinue = useSession((state) => {
     if (state.busy || state.submitting || !state.connected || state.mode === "research")
+      return false;
+    if (run.mode && run.sessionId === state.sessionId && isResearchTurn(state.timeline, run))
       return false;
     const at = state.timeline.findIndex((entry) => entry.id === id);
     return at >= 0 && !state.timeline.slice(at + 1).some((entry) => entry.kind === "user");

@@ -1795,3 +1795,30 @@ Short ADR-style records of significant choices made during the production overha
   have to be shared with it first, and a copy that drifts would warm the wrong text (ADR-036).
 - **Consequences:** a long task on a local model is shortened earlier than before; a larger limit is one setting away. The
   cloud parts were tested against scripted servers only.
+
+## ADR-084 — Research is how the next message is worked on, in the same task
+
+- **Status:** Implemented (2026-12-26). Amends ADR-063 and ADR-074; builds on ADR-083.
+- **Context:** the server picks a task's loop when it connects, by the mode the task is stored with, and that was fixed
+  when it was created. Turning research on in a conversation therefore started a new, empty task. The owner asked for it
+  to happen in the chat they are in, both ways.
+- **Decision:** `PATCH /sessions/{id}` changes a Work task's stored mode between `chat` and `research`; a Code session's
+  is fixed (`mode_fixed`). The window does it as it changes Ask, Plan, Edit or Auto (`reopenWith`): it disconnects,
+  saves and connects again with the chat left on screen, a message sent meanwhile waits, and the server refuses one sent
+  over a connection of the other mode. Not during a run.
+- **Decision:** what a past turn was stays with that turn. Usage, recovery and notifications read the mode each run had
+  (its snapshot; for a private run, a note in its usage). The report, sources and research steps stay with their question.
+- **Decision:** a research question is written out in full before the first stage (`research/earlier.py`), from what was
+  said and answered, never from tool results, and only when it points back at something. A cloud model does it in the
+  routing call; a local one gets one short call. Only the task's own model reads the chat: with another "Model for
+  research workers", which may be another service, that one gets the finished question. What a model writes is used only
+  while it keeps the user's words and draws on the chat, since a small one may answer or stray; else the last question
+  that names a subject goes in front.
+- **Decision:** a normal turn reads a Deep report whole, up to a quarter of the window. It is added for the model only.
+- **Decision:** pages that research read mark the task as having read outside content (ADR-065), since the task can now
+  go on with tools. An interrupted run that other turns have followed is asked again below them, with its evidence.
+- **Consequences:** search queries can hold words of the chat above; with web search on Ask they are shown first. With
+  history off, a switch ends what the agent remembers, as a change of permissions does, and the window says so. Only the
+  newest research run shows its steps.
+- **Also:** numbers beside names are gone from the sidebar, project pages, search, All tasks and the Outputs tab (the
+  owner's review). Those that say what needs a look stay: changed files and problems.

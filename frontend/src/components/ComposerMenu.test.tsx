@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
 import { useConversationModel } from "../store/conversationModel";
+import { useResearchRun } from "../store/researchRun";
 import { useSession } from "../store/session";
 import { ComposerMenu } from "./ComposerMenu";
 
@@ -25,7 +26,13 @@ function open() {
 
 describe("the composer's ＋", () => {
   beforeEach(() => {
-    useSession.setState({ mode: "work", sessionId: null, timeline: [] });
+    useSession.setState({
+      mode: "work",
+      sessionId: null,
+      timeline: [],
+      busy: false,
+      submitting: false,
+    });
     useConversationModel.setState({ canThink: false, settings: null, pendingThinking: null });
     withSettings("ask");
   });
@@ -84,19 +91,40 @@ describe("the composer's ＋", () => {
     );
   });
 
-  it("turns research on by starting a research task, and closes", () => {
-    const requested = vi.fn();
-    window.addEventListener("flow:new-conversation", requested);
-    try {
-      render(<ComposerMenu onAttach={vi.fn()} />);
-      const research = within(open()).getByRole("group", { name: "Research" });
-      fireEvent.click(within(research).getByRole("button", { name: "Deep" }));
+  it("turns research on where it is, closes, and gives ＋ the focus back", async () => {
+    render(<ComposerMenu onAttach={vi.fn()} />);
+    const research = within(open()).getByRole("group", { name: "Research" });
+    fireEvent.click(within(research).getByRole("button", { name: "Deep" }));
 
-      expect((requested.mock.calls[0][0] as CustomEvent).detail).toEqual({ kind: "research" });
-      expect(screen.queryByRole("dialog")).toBeNull();
-    } finally {
-      window.removeEventListener("flow:new-conversation", requested);
-    }
+    expect(useSession.getState().mode).toBe("research");
+    expect(useResearchRun.getState().mode).toBe("deep");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add files and options" })).toHaveFocus(),
+    );
+  });
+
+  it("says to stop the run first, and still offers how deep the next one goes", () => {
+    useSession.setState({ sessionId: "s1", busy: true });
+    render(<ComposerMenu onAttach={vi.fn()} />);
+    const research = within(open()).getByRole("group", { name: "Research" });
+    const choice = (name: string) => within(research).getByRole("button", { name });
+    expect(choice("Off")).toBeEnabled();
+    expect(choice("Standard")).toBeDisabled();
+    expect(choice("Deep")).toBeDisabled();
+    expect(research).toHaveAccessibleDescription("Stop the current run first to turn research on.");
+
+    act(() => useSession.setState({ mode: "research" }));
+    expect(choice("Off")).toBeDisabled();
+    expect(choice("Standard")).toBeEnabled();
+    expect(choice("Deep")).toBeEnabled();
+    expect(research).toHaveAccessibleDescription(
+      "Stop the current run first to turn research off.",
+    );
+
+    act(() => useSession.setState({ busy: false }));
+    expect(choice("Off")).toBeEnabled();
+    expect(research).not.toHaveAccessibleDescription();
   });
 
   it("offers the research format on a research task", () => {

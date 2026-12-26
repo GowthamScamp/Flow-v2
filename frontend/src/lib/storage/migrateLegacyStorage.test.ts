@@ -13,7 +13,7 @@ describe("migrateLegacyStorage", () => {
     expect(localStorage.getItem("flow:theme")).toBe("dark");
     expect(localStorage.getItem("flow:last-session")).toBe("session-1");
     expect(localStorage.getItem("code-chat:theme")).toBe("dark");
-    expect(localStorage.getItem("flow:storage-schema")).toBe("3");
+    expect(localStorage.getItem("flow:storage-schema")).toBe("4");
   });
 
   it("upgrades preferences from the Orion release", () => {
@@ -60,15 +60,28 @@ describe("migrateLegacyStorage", () => {
   });
 
   it("carries over per-session composer drafts, which cannot be listed by name", () => {
-    localStorage.setItem("orion:prompt-draft:draft%3Aresearch", "half-written question");
+    localStorage.setItem("orion:prompt-draft:draft%3Awork", "half-written question");
     localStorage.setItem("orion:prompt-draft:session-4", "unsent message");
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("flow:prompt-draft:draft%3Aresearch")).toBe(
-      "half-written question",
-    );
+    expect(localStorage.getItem("flow:prompt-draft:draft%3Awork")).toBe("half-written question");
     expect(localStorage.getItem("flow:prompt-draft:session-4")).toBe("unsent message");
+  });
+
+  it("moves the box a new research task had into Work's, below what is there, once", () => {
+    localStorage.setItem("flow:storage-schema", "3");
+    localStorage.setItem("friday:prompt-draft:draft%3Aresearch", "Why is the sea salty?");
+    localStorage.setItem("flow:prompt-draft:draft%3Awork", "Tidy my notes");
+
+    migrateLegacyStorage();
+    const box = () => localStorage.getItem("flow:prompt-draft:draft%3Awork");
+    expect(box()).toBe("Tidy my notes\n\nWhy is the sea salty?");
+
+    // Sent since. The older copy, kept for a rollback, must not bring it back.
+    localStorage.removeItem("flow:prompt-draft:draft%3Awork");
+    migrateLegacyStorage();
+    expect(box()).toBeNull();
   });
 
   it("never overwrites a Flow preference", () => {

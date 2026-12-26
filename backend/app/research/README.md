@@ -12,6 +12,7 @@ and writes a sectioned report. The clock is only a ceiling for a slow local mode
 | `engine.py`    | The staged engine for Standard and Deep                                          |
 | `presets.py`   | What each mode does, and the second each stage must end by                       |
 | `clock.py`     | The run's clock and `run_stage`, which gives every stage a fallback              |
+| `earlier.py`   | The chat above a question, so that "research this further" is understood         |
 | `router.py`    | Intake and routing, and Deep's plan                                              |
 | `gate.py`      | The web gate and ranking, without a model                                        |
 | `evidence.py`  | Evidence as a ledger of claims tied to numbered sentences                        |
@@ -23,5 +24,12 @@ and writes a sectioned report. The clock is only a ceiling for a slow local mode
 | `scholarly.py` | Key-free sources: arXiv, OpenAlex, Semantic Scholar and Wikipedia                |
 | `web.py`       | Reading the web politely: identity, pacing, robots.txt and a cache               |
 | `prompts.py`   | The prompts the stages share                                                     |
+
+Research is turned on and off in the middle of a task, so a question may lean on any turn before
+it. The stages see one question and no conversation: the router first writes it out in full, from
+the words of the chat (never from its tool results), and only when it points back at something. The
+task's own model does that; a separate worker model never sees the chat. What it writes is checked
+against the user's words (`is_still_asked`), since a small model may answer or stray. The run keeps
+both: what the user typed, and the question in full.
 
 The tools research uses are in `../tools/research/`; search providers are in `../search/`.

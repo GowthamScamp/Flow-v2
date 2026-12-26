@@ -1,7 +1,6 @@
 import { FlaskConical } from "lucide-react";
-import { requestNewItem } from "../../lib/modeMemory";
 import { useApp } from "../../store/app";
-import { takeDraftTo, useComposer } from "../../store/composer";
+import { FOCUS_COMPOSER_EVENT } from "../../store/composer";
 import { effectiveChoice, isMode, MODES, useResearchRun } from "../../store/researchRun";
 import { useSession } from "../../store/session";
 import { MenuButton, type MenuChoice } from "../ui/MenuButton";
@@ -9,42 +8,23 @@ import { MenuButton, type MenuChoice } from "../ui/MenuButton";
 export type ResearchChoice = "off" | "standard" | "deep";
 
 /**
- * Turn research on or off by starting the new task that needs, taking what was
- * typed along: the choice is made while writing the question, and the new
- * task's empty box read as the question being lost. Attached files belong to
- * the task they were uploaded to (attachments.py checks), so they stay, and
- * the new task's box says so.
- */
-function startWith(kind: "work" | "research"): void {
-  const { context, files } = useComposer.getState();
-  takeDraftTo(`draft:${kind}`);
-  if (files[context]?.length) {
-    useComposer.setState({
-      notice: "Your attached files stay with the other task. Attach them again to use them here.",
-    });
-  }
-  requestNewItem(kind);
-}
-
-/**
  * Research in Work's composer row: Off, Standard or Deep (UX.md §4.2).
  * Research is something a Work task does, not a mode, so this is the one
- * place it is turned on.
- *
- * The server picks a task's loop when the task is created, so turning
- * research on or off starts a new task in the same project: on an empty
- * draft that is simply this task changing; with a conversation under way the
- * menu says so first.
+ * place it is turned on. It says how the next message is worked on, in the same
+ * task: what was answered before stays as it is.
  */
-/** Research's choice (Off, Standard, Deep) and how to change it. */
 export function useResearchChoice(): {
   visible: boolean;
   value: ResearchChoice;
   choices: MenuChoice<ResearchChoice>[];
   choose: (next: ResearchChoice) => void;
+  /** Why research cannot be turned on or off now, or null. How deep it goes can
+   * always be chosen: that is for the next run. */
+  locked: string | null;
 } {
   const mode = useSession((state) => state.mode);
-  const started = useSession((state) => state.sessionId !== null || state.timeline.length > 0);
+  const locked = useSession((state) => state.busy || (state.submitting && !state.sessionId));
+  const setResearch = useSession((state) => state.setResearch);
   const chosen = useResearchRun((state) => state.mode);
   const format = useResearchRun((state) => state.format);
   const setMode = useResearchRun((state) => state.setMode);
@@ -54,35 +34,26 @@ export function useResearchChoice(): {
     { mode: chosen, format },
     isMode(defaultMode) ? defaultMode : "standard",
   ).mode;
-  const value: ResearchChoice = mode === "research" ? depth : "off";
-  const hasFiles = useComposer((state) => Boolean(state.files[state.context]?.length));
-  const switching = started
-    ? ` Starts a new task. Your text comes along${hasFiles ? "; attached files stay here" : ""}.`
-    : "";
+  const on = mode === "research";
+  const value: ResearchChoice = on ? depth : "off";
   const choices: MenuChoice<ResearchChoice>[] = [
-    {
-      value: "off",
-      label: "Off",
-      hint: `Works on the task without a research run.${mode === "research" ? switching : ""}`,
-    },
-    ...MODES.map((item) => ({
-      value: item.value,
-      label: item.label,
-      hint: `${item.hint}.${mode === "work" ? switching : ""}`,
-    })),
+    { value: "off", label: "Off", hint: "Answers your next message without a research run." },
+    ...MODES.map((item) => ({ value: item.value, label: item.label, hint: `${item.hint}.` })),
   ];
 
   function choose(next: ResearchChoice) {
     if (next === value) return;
-    if (next === "off") {
-      startWith("work");
-      return;
-    }
-    setMode(next);
-    if (mode === "work") startWith("research");
+    if (next !== "off") setMode(next);
+    void setResearch(next !== "off");
   }
 
-  return { visible: mode === "work" || mode === "research", value, choices, choose };
+  return {
+    visible: mode === "work" || on,
+    value,
+    choices,
+    choose,
+    locked: locked ? `Stop the current run first to turn research ${on ? "off" : "on"}.` : null,
+  };
 }
 
 /** The Research chip beside ＋, on a task that researches. */
@@ -95,7 +66,11 @@ export function ResearchChip() {
       label="Research"
       value={value}
       choices={choices}
-      onChange={choose}
+      onChange={(next) => {
+        choose(next);
+        // The chip goes with research, and would take the focus with it.
+        if (next === "off") window.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT));
+      }}
       icon={<FlaskConical aria-hidden size={14} />}
       className={`research-chip ${value === "off" ? "" : "on"}`}
     />

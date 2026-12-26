@@ -48,6 +48,23 @@ test("the card belongs to the last answer of the run that stored the report", ()
   expect(reportForAnswer(TIMELINE, [report({ kind: "canvas" })], "a1")).toBeNull();
 });
 
+test("each answer keeps its own card, one resumed in place too", () => {
+  // Resumed, the answer is another run's than the one its question started.
+  const resumed: TimelineItem[] = [
+    TIMELINE[0],
+    { kind: "assistant", id: "a1", text: "Roy Kerr.", streaming: false, runId: "run-1b" },
+    TIMELINE[2],
+    { kind: "assistant", id: "a2", text: "Later work.", streaming: false, runId: "run-2" },
+  ];
+  const artifacts = [
+    report({ id: "rep-2", run_id: "run-2" }),
+    report({ id: "rep-1", run_id: "run-1b" }),
+  ];
+  expect(reportForAnswer(resumed, artifacts, "a1")?.id).toBe("rep-1");
+  expect(reportForAnswer(resumed, artifacts, "a2")?.id).toBe("rep-2");
+  expect(reportForAnswer(resumed, artifacts.slice(0, 1), "a1")).toBeNull();
+});
+
 test("shows the title, the sources and the basis, and opens the report", () => {
   useSession.setState({ timeline: TIMELINE, artifacts: [report()] });
   render(<ResearchReportCard answerId="a1" />);

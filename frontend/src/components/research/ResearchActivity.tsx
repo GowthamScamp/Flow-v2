@@ -24,7 +24,7 @@ import {
   type ResearchRunView,
   type UserSourceView,
 } from "../../store/researchRun";
-import { useSession } from "../../store/session";
+import { isResearchTurn, useSession } from "../../store/session";
 import { safeHref } from "../SourceCard";
 import { Favicon } from "../ui/Favicon";
 import { MarkdownMessage } from "../MarkdownMessage";
@@ -76,14 +76,14 @@ export function researchSummary(run: ResearchRunView): string {
 export function ResearchActivity() {
   const run = useResearchRun((state) => state.run);
   const busy = useSession((state) => state.busy);
+  // A run stopped earlier is not at work while a later turn is.
+  const working = useSession((state) => state.busy && isResearchTurn(state.timeline, run));
   const stop = useSession((state) => state.stop);
   const writeNow = useSession((state) => state.writeNowResearch);
   const [hurried, setHurried] = useState(false);
-  const sendPrompt = useSession((state) => state.sendPrompt);
-  const warning = useSession((state) => state.researchWarning);
-  const basis = useSession((state) => state.researchBasis);
-  const limited = useSession((state) => state.researchLimited);
-  const live = busy && !run.finished;
+  const askResearch = useSession((state) => state.askResearch);
+  const { basis, limited, warning } = run;
+  const live = working && !run.finished;
   // "Write now" is for this run only; the next one starts with it offered again.
   useEffect(() => {
     if (!live) setHurried(false);
@@ -190,6 +190,7 @@ export function ResearchActivity() {
           </button>
         )}
         {run.finished &&
+          basis &&
           (limited && (basis === "externally_verified" || basis === "mixed") ? (
             <span className="research-basis-chip limited" title={note ?? undefined}>
               Limited sources
@@ -305,7 +306,7 @@ export function ResearchActivity() {
           <ul aria-label="Suggested follow-up research">
             {run.followUps.map((question) => (
               <li key={question}>
-                <button type="button" disabled={busy} onClick={() => void sendPrompt(question)}>
+                <button type="button" disabled={busy} onClick={() => void askResearch(question)}>
                   <Search aria-hidden size={12} />
                   <span>{question}</span>
                 </button>
@@ -435,10 +436,10 @@ function UserSources({ sources }: { sources: UserSourceView[] }) {
 /** Research cut off by closing the app, offered again above the composer. */
 export function ResearchResume() {
   const resumable = useResearchRun((state) => state.resumable);
-  const running = useResearchRun((state) => Boolean(state.run.mode));
+  const sessionId = useSession((state) => state.sessionId);
   const busy = useSession((state) => state.busy);
   const resume = useSession((state) => state.resumeResearch);
-  if (!resumable || busy || running) return null;
+  if (!resumable || resumable.sessionId !== sessionId || busy) return null;
   return (
     <section className="research-resume" aria-label="Interrupted research">
       <AlertTriangle aria-hidden size={14} />

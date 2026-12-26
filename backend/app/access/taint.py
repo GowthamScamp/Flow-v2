@@ -88,9 +88,17 @@ class Taint:
             self.sources.append(entry)
             del self.sources[:-20]
 
-    def restore(self, results: Iterable[tuple[str | None, str]]) -> None:
-        """Mark what a stored conversation has read: its tools' names and results."""
+    def restore(
+        self, results: Iterable[tuple[str | None, str]], *, researched: bool = False
+    ) -> None:
+        """Mark what a stored conversation has read: its tools' names and results.
 
+        ``researched``: research has read web pages for it. That calls no tool the
+        conversation shows, but its answers quote the pages.
+        """
+
+        if researched and all(known != "page" for known, _detail in self.sources):
+            self.mark("page")
         for name, text in results:
             source = _READ_BY.get(name or "")
             # "ERROR:" is a call that did not work, so there was nothing to read.

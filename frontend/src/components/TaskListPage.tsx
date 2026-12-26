@@ -282,7 +282,6 @@ export function TaskListPage({
                       Research ·{" "}
                     </>
                   )}
-                  {plural(session.message_count, "message")} ·{" "}
                   <time title={formatAbsolute(session.updated_at)}>
                     {formatRelative(session.updated_at)}
                   </time>

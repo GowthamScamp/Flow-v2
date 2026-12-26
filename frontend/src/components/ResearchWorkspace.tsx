@@ -101,7 +101,7 @@ function ReportEditor({
     (item) => item.kind === "report" && item.session_id === sessionId,
   );
   const updateArtifact = useSession((state) => state.updateArtifact);
-  const sendPrompt = useSession((state) => state.sendPrompt);
+  const askResearch = useSession((state) => state.askResearch);
   const busy = useSession((state) => state.busy);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -477,7 +477,7 @@ function ReportEditor({
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void sendPrompt(question)}
+                        onClick={() => void askResearch(question)}
                       >
                         <Search aria-hidden size={12} />
                         <span>{question}</span>

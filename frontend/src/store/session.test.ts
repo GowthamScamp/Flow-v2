@@ -76,29 +76,6 @@ describe("incomplete answers", () => {
 describe("reopening a conversation", () => {
   const adapters = { llm: "fixture", search: "none", sandbox: "none", memory: "sqlite" };
 
-  it("restores the basis the research run actually used", () => {
-    // B-044: a web-verified run reopened as "Model knowledge", because the
-    // label came from the session's current capability, not from the run.
-    const fresh = { ...useSession.getState(), researchBasis: "model_knowledge" as const };
-    const next = reduce(fresh, {
-      type: "ready",
-      mode: "research",
-      demo: false,
-      session_id: "verified-run",
-      history: [],
-      adapters,
-      research: {
-        basis: "externally_verified",
-        web_search_available: false,
-        search_profile_id: null,
-        warning: null,
-        limited_sources: false,
-      },
-    });
-    expect(next.researchBasis).toBe("externally_verified");
-    expect(next.researchLimited).toBe(false);
-  });
-
   it("brings back the kept thinking, collapsed above its answer", () => {
     // B-041: reasoning was shown live but never stored, so reopening a
     // conversation lost the thinking display.
@@ -258,12 +235,10 @@ describe("conversation mode", () => {
     useSession.setState({ sessionId: null, mode: "coding", timeline: [] });
   });
 
-  // The header toggle used to call setMode, which reset the store and nulled
-  // sessionId — silently destroying an in-progress conversation.
-  it("keeps an existing conversation in its immutable mode", () => {
+  it("keeps a Code session in Code: research is a Work task's", async () => {
     seedConversation();
 
-    useSession.getState().setMode("research");
+    expect(await useSession.getState().setResearch(true)).toBe(false);
 
     const state = useSession.getState();
     expect(state.mode).toBe("coding");
@@ -271,14 +246,14 @@ describe("conversation mode", () => {
     expect(state.timeline).toHaveLength(2);
   });
 
-  it("does not retarget an already-persisted empty conversation", () => {
-    useSession.setState({ sessionId: "empty-session", mode: "coding", timeline: [] });
+  it("turns research on and off on a new task without starting another", async () => {
+    useSession.setState({ sessionId: null, mode: "work", historyLoaded: true });
 
-    useSession.getState().setMode("research");
-
-    const state = useSession.getState();
-    expect(state.mode).toBe("coding");
-    expect(state.sessionId).toBe("empty-session");
+    expect(await useSession.getState().setResearch(true)).toBe(true);
+    expect(useSession.getState()).toMatchObject({ mode: "research", sessionId: null });
+    expect(await useSession.getState().setResearch(false)).toBe(true);
+    // The same page, not a fresh one.
+    expect(useSession.getState()).toMatchObject({ mode: "work", historyLoaded: true });
   });
 
   it("only clears the transcript through the explicit startConversation path", () => {

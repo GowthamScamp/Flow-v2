@@ -41,10 +41,10 @@ describe("ProjectList", () => {
 
     // 2.x research and chat projects are both Work's now.
     const work = await screen.findByRole("button", {
-      name: "Black holes · made in Work · 3 tasks and sessions",
+      name: "Black holes · made in Work",
     });
     expect(work).toHaveAttribute("aria-current", "page");
-    expect(work).toHaveAttribute("title", "Black holes · made in Work · 3 tasks and sessions");
+    expect(work).toHaveAttribute("title", "Black holes · made in Work");
     const code = screen.getByRole("button", { name: /^flow app · made in code/i });
     expect(screen.getByRole("button", { name: /^notes · made in work/i })).toBeInTheDocument();
 
@@ -53,25 +53,22 @@ describe("ProjectList", () => {
     expect(code.querySelector("svg")).toHaveClass("lucide-folder-code");
   });
 
-  it("keeps a row to an icon, a name and a count, and leaves out a count of none", async () => {
+  it("keeps a row to an icon and a name, with no number", async () => {
     render(<ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />);
 
     const row = await screen.findByRole("button", { name: /black holes/i });
     expect(row.querySelector(".mode-badge")).toBeNull();
-    expect(row.querySelector(".project-row-count")).toHaveTextContent("3");
-    expect(
-      screen.getByRole("button", { name: /flow app/i }).querySelector(".project-row-count"),
-    ).toBeNull();
+    expect(row).not.toHaveTextContent(/\d/);
   });
 
-  it("counts the projects in the heading only while they are folded away", async () => {
+  it("shows no number in the heading, open or folded away", async () => {
     render(<ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />);
     await screen.findByRole("button", { name: /black holes/i });
 
     const heading = screen.getByRole("button", { name: /^projects/i });
     expect(heading).toHaveTextContent(/^Projects$/);
     fireEvent.click(heading);
-    expect(heading).toHaveTextContent(/^Projects3$/);
+    expect(heading).toHaveTextContent(/^Projects$/);
   });
 
   it("keeps the projects whose name or instructions match the search", async () => {

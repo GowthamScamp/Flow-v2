@@ -56,6 +56,8 @@ vi.mock("./SessionSidebar", () => ({
     onOpenSettings,
     onOpenAudit,
     onSessionDeleted,
+    onOpenTaskList,
+    onOpenProject,
     settingsActive,
     auditActive,
     onClose,
@@ -64,6 +66,8 @@ vi.mock("./SessionSidebar", () => ({
     onOpenSettings: () => void;
     onOpenAudit: () => void;
     onSessionDeleted?: (id: string) => void;
+    onOpenTaskList: () => void;
+    onOpenProject: (id: string) => void;
     settingsActive: boolean;
     auditActive: boolean;
     onClose?: () => void;
@@ -74,11 +78,23 @@ vi.mock("./SessionSidebar", () => ({
       <span data-testid="close-shortcut">{closeShortcut}</span>
       <button onClick={onOpenSettings}>stub settings</button>
       <button onClick={onOpenAudit}>stub audit</button>
+      <button onClick={onOpenTaskList}>stub all tasks</button>
+      <button onClick={() => onOpenProject("p2")}>stub project</button>
       <button onClick={() => onSessionDeleted?.("open-session")}>stub delete open</button>
       <button onClick={() => onSessionDeleted?.("other-session")}>stub delete other</button>
       <span data-testid="settings-active">{String(settingsActive)}</span>
       <span data-testid="audit-active">{String(auditActive)}</span>
     </div>
+  ),
+}));
+vi.mock("./TaskListPage", () => ({
+  TaskListPage: ({ onClose }: { onClose: () => void }) => (
+    <button onClick={onClose}>stub close page</button>
+  ),
+}));
+vi.mock("./ProjectView", () => ({
+  ProjectView: ({ onClose }: { onClose: () => void }) => (
+    <button onClick={onClose}>stub close page</button>
   ),
 }));
 vi.mock("./TopBar", () => ({
@@ -978,6 +994,69 @@ function renderRouted(path: string, value?: Bootstrap) {
     </MemoryNavigationProvider>,
   );
 }
+
+describe("Workbench: research on a new task", () => {
+  const { connect, startConversation: startReal } = useSession.getInitialState();
+
+  beforeEach(() => {
+    // The dialogs that earlier tests left open keep the shortcuts off.
+    document.body.replaceChildren();
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    useSession.setState({
+      connect,
+      startConversation: startReal,
+      setTransportEnabled: vi.fn(),
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      mode: "coding",
+      sessionId: null,
+      connected: false,
+      busy: false,
+      submitting: false,
+    });
+  });
+  const address = () => screen.getByTestId("path").textContent;
+
+  it("follows the choice in its address, and keeps the project", async () => {
+    renderRouted("/work/new?in=p1");
+    expect(useSession.getState().mode).toBe("work");
+    expect(address()).toBe("/work/new?in=p1");
+
+    await act(async () => void useSession.getState().setResearch(true));
+    expect(address()).toBe("/work/new?in=p1&research=1");
+    expect(useSession.getState().mode).toBe("research");
+
+    await act(async () => void useSession.getState().setResearch(false));
+    expect(address()).toBe("/work/new?in=p1");
+    expect(useSession.getState().mode).toBe("work");
+  });
+
+  it("opens an address that asks for research as it is", () => {
+    renderRouted("/work/new?research=1");
+    expect(address()).toBe("/work/new?research=1");
+    expect(useSession.getState().mode).toBe("research");
+  });
+
+  it.each(["stub all tasks", "stub project"])(
+    "is the same new task again after %s was opened over it and closed",
+    (page) => {
+      renderRouted("/work/new?in=p1&research=1");
+      fireEvent.click(screen.getByText(page));
+      expect(address()).toMatch(/view=tasks|project=p2/);
+      fireEvent.click(screen.getByText("stub close page"));
+      expect(address()).toBe("/work/new?in=p1&research=1");
+      expect(useSession.getState().mode).toBe("research");
+    },
+  );
+
+  it("starts New task as a normal one", () => {
+    renderRouted("/work/new?research=1");
+    fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    expect(address()).toBe("/work/new");
+    expect(useSession.getState().mode).toBe("work");
+  });
+});
 
 describe("Workbench: which task an address opens", () => {
   beforeEach(() => {

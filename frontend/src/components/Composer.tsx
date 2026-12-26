@@ -3,7 +3,7 @@ import { ArrowUp, FileCode, Library, Loader2, Paperclip, Pencil, Square } from "
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
-import { requestNewItem } from "../lib/modeMemory";
+import { appModeOf, requestNewItem } from "../lib/modeMemory";
 import { ResearchOptions } from "./research/ResearchOptions";
 import { ResearchChip } from "./research/ResearchChip";
 import { draftFor, FOCUS_COMPOSER_EVENT, NO_FILES, useComposer } from "../store/composer";
@@ -151,7 +151,8 @@ export function Composer({
   const sessionId = useSession((s) => s.sessionId);
   const transportEnabled = useSession((s) => s.transportEnabled);
   const mode = useSession((s) => s.mode);
-  const draftContext = sessionId ? `session:${sessionId}` : `draft:${mode}`;
+  // One box for a new task, research on or off.
+  const draftContext = sessionId ? `session:${sessionId}` : `draft:${appModeOf(mode)}`;
   const draftContextRef = useRef(draftContext);
   draftContextRef.current = draftContext;
   const attachments = useComposer((state) => state.files[draftContext] ?? NO_FILES);
@@ -376,9 +377,7 @@ export function Composer({
     sendQueuedRef.current = false;
     setSendQueued(false);
     setLibraryCandidates([]);
-    const { notice } = useComposer.getState();
-    setAttachmentStatus(notice ?? "");
-    if (notice) useComposer.setState({ notice: null });
+    setAttachmentStatus("");
   }, [creating, draftContext, setDraftContext, carryDraft]);
 
   // Another surface (the code map's "Ask in chat") filled the draft: take

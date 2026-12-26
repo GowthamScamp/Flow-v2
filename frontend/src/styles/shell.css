@@ -327,11 +327,6 @@
   color: var(--text);
 }
 
-.sidebar-section-toggle small {
-  font-size: inherit;
-  font-weight: 500;
-}
-
 /* The + glyph (14px in a 24px button) ends where New conversation's shortcut does. */
 .sidebar-section-head .icon-button {
   width: var(--row-2xs);
@@ -432,13 +427,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.project-row-count {
-  flex: 0 0 auto;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 .sidebar-empty-line {

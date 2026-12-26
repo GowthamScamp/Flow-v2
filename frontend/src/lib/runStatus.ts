@@ -28,6 +28,15 @@ export const TASK_STATE_LABEL: Record<TaskState, string> = {
   done: "Done",
 };
 
+/**
+ * What a run was ("chat", "research", "coding"), or null when it was not kept.
+ * Its task can hold runs of both of Work's kinds, and be set to the other since.
+ */
+export function runMode(run: Pick<RunRecord, "snapshot">): string | null {
+  const mode = run.snapshot?.mode;
+  return typeof mode === "string" ? mode : null;
+}
+
 /** One run's state, as the Task Center lists runs one by one. */
 export function runState(run: Pick<RunRecord, "status" | "outcome" | "error_code">): TaskState {
   if (run.status === "awaiting_approval") return "needs-you";

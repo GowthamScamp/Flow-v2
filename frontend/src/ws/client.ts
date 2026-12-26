@@ -11,10 +11,10 @@ import { normalizeServerEvent, type ClientMessage, type ServerEvent } from "./ev
 /**
  * The mode a conversation runs in, as the server names it.
  *
- * `work` is Work's general agent; `research` is a Work task that runs the
- * research pipeline (the server picks the loop when the session is created, so
- * a research task needs a session of its own). `coding` is Code. 2.x stored
- * Work's conversations as `chat`, which `sessionMode` reads as `work`.
+ * `work` is Work's general agent; `research` is a Work task whose next message
+ * runs the research pipeline. The server picks the loop as the task connects, so
+ * going from one to the other connects again (`setResearch`). `coding` is Code.
+ * 2.x stored Work's conversations as `chat`, which `sessionMode` reads as `work`.
  */
 export type Mode = "skeleton" | "coding" | "work" | "research";
 

@@ -323,9 +323,21 @@
    as in a running task -- only the layout around it changes -- so typing and
    focus carry straight into the first message. */
 .conversation-home {
-  justify-content: center;
   /* Sit a little above centre, where the eye lands first. */
   padding-bottom: 8vh;
+}
+
+/* The free space is shared above and below. What is under the box counts as
+   two rows of ideas however much it is, so the box stays where it is as
+   research is turned on and off. */
+.conversation-home::before {
+  flex: 1 1 0;
+  content: "";
+}
+
+.conversation-home .home-below {
+  flex: 1 1 5rem;
+  align-content: start;
 }
 
 /* Only its size changes. Its overflow stays as it is in a running task: the
@@ -3000,6 +3012,7 @@
   display: grid;
   gap: var(--flow-space-2);
   justify-items: center;
+  text-align: center;
 }
 
 .research-empty p {

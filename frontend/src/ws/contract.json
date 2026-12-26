@@ -280,7 +280,8 @@
             }
           ],
           "seq": 1,
-          "reasoning": "Let me see."
+          "reasoning": "Let me see.",
+          "run_id": "run-1"
         },
         {
           "role": "tool",
@@ -312,7 +313,8 @@
           "tool_call_id": null,
           "tool_calls": [],
           "seq": 4,
-          "reasoning": "Let me see."
+          "reasoning": "Let me see.",
+          "run_id": "run-1"
         }
       ],
       "context_summary": null,
@@ -374,7 +376,8 @@
             }
           ],
           "seq": 1,
-          "reasoning": "Let me see."
+          "reasoning": "Let me see.",
+          "run_id": "run-1"
         },
         {
           "role": "tool",
@@ -406,7 +409,8 @@
           "tool_call_id": null,
           "tool_calls": [],
           "seq": 4,
-          "reasoning": "Let me see."
+          "reasoning": "Let me see.",
+          "run_id": "run-1"
         }
       ]
     }
@@ -505,7 +509,8 @@
               "arguments": "{}"
             }
           ],
-          "seq": 1
+          "seq": 1,
+          "run_id": "id-1"
         },
         {
           "role": "tool",
@@ -525,7 +530,8 @@
           "error_code": null,
           "tool_call_id": null,
           "tool_calls": [],
-          "seq": 3
+          "seq": 3,
+          "run_id": "id-1"
         },
         {
           "role": "user",
@@ -546,7 +552,8 @@
           "error_code": null,
           "tool_call_id": null,
           "tool_calls": [],
-          "seq": 5
+          "seq": 5,
+          "run_id": "id-1"
         },
         {
           "role": "user",
@@ -567,7 +574,8 @@
           "error_code": null,
           "tool_call_id": null,
           "tool_calls": [],
-          "seq": 7
+          "seq": 7,
+          "run_id": "id-1"
         },
         {
           "role": "user",
@@ -588,7 +596,8 @@
           "error_code": null,
           "tool_call_id": null,
           "tool_calls": [],
-          "seq": 9
+          "seq": 9,
+          "run_id": "id-1"
         }
       ],
       "context_summary": null,

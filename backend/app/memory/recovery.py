@@ -201,9 +201,11 @@ def _goes_on_with_research(conn: sqlite3.Connection, run: sqlite3.Row) -> bool:
     the run before it left unfinished."""
 
     leaf = conn.execute(
-        "SELECT m.incomplete FROM sessions AS s JOIN messages AS m "
-        "ON m.id = s.active_leaf_id WHERE s.id = ? AND s.mode = 'research'",
-        (run["session_id"],),
+        "SELECT m.incomplete FROM runs AS r JOIN sessions AS s ON s.id = r.session_id "
+        "JOIN messages AS m ON m.id = s.active_leaf_id WHERE r.id = ? "
+        # The task may be in the other mode by now.
+        "AND coalesce(json_extract(r.snapshot_json, '$.mode'), s.mode) = 'research'",
+        (run["id"],),
     ).fetchone()
     return leaf is not None and bool(leaf["incomplete"])
 

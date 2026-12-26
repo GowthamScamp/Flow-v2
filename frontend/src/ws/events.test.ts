@@ -172,7 +172,7 @@ describe("normalizeServerEvent", () => {
           stopped: true,
         }),
       ),
-    ).toEqual({ type: "turn_end", stopped: true, status: "cancelled" });
+    ).toEqual({ type: "turn_end", stopped: true, status: "cancelled", runId: "run-1" });
   });
 
   it("rejects malformed values without throwing", () => {
