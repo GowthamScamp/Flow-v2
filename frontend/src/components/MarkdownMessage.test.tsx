@@ -40,6 +40,7 @@ describe("MarkdownMessage", () => {
   });
 
   it("debounces highlighting the live fence without losing arriving text", async () => {
+    useTheme.setState({ theme: "dark" });
     vi.useFakeTimers();
     const highlight = vi.spyOn(syntax, "highlightCode").mockResolvedValue(null);
     try {
@@ -129,7 +130,10 @@ describe("MarkdownMessage", () => {
       },
     }));
     render(<MarkdownMessage text={"```mermaid\ngraph TD; A--\n```"} />);
-    expect(await screen.findByText(/could not be drawn/)).toBeInTheDocument();
+    // The diagram component loads on first use: about 0.8 s alone, more in the suite.
+    expect(
+      await screen.findByText(/could not be drawn/, {}, { timeout: 10_000 }),
+    ).toBeInTheDocument();
     expect(screen.getByText("graph TD; A--")).toBeInTheDocument();
     vi.doUnmock("mermaid");
   });
@@ -200,5 +204,18 @@ describe("MarkdownMessage", () => {
     // prefix/tail split.
     expect(container.querySelector(".shiki-line")).not.toBeNull();
     expect(container.querySelector("code")?.textContent).toBe("x = 1\ny = 2");
+  });
+
+  it("recolours a code block when the theme changes", async () => {
+    // It was drawn for a dark page always, black on a light one.
+    const firstColour = () =>
+      (container.querySelector(".shiki-line span") as HTMLElement | null)?.style.color;
+    useTheme.setState({ theme: "dark" });
+    const { container } = render(<MarkdownMessage text={"```python\n# weighted sum\n```"} />);
+    await waitFor(() => expect(firstColour()).toBe("rgb(139, 148, 158)"), { timeout: 10_000 });
+
+    act(() => useTheme.setState({ theme: "light" }));
+
+    await waitFor(() => expect(firstColour()).toBe("rgb(106, 115, 125)"), { timeout: 10_000 });
   });
 });

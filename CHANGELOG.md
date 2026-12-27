@@ -9,7 +9,16 @@ released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
 
 Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
-ADR-062 to ADR-085 and the [threat model](docs/v3/THREAT_MODEL.md).
+ADR-062 to ADR-086 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### Softer light and dark (2026-12-27)
+
+- **New default colours (ADR-086):** warm paper in light and a soft warm grey in dark, instead of near-black. If you use
+  another theme family, choose **Flow** in Settings → Appearance to see them.
+- **Code boxes follow the theme.** They were blue-black in light mode too. The words in them are coloured to match, and
+  comments are easier to read in dark.
+- **Diagrams are drawn for the dark page** in dark mode. They stood on a bright box.
+- The message box no longer sits on a band of another shade.
 
 ### A message sent while Flow is writing (2026-12-26)
 

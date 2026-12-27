@@ -12,6 +12,7 @@ import {
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { useDarkTheme } from "../hooks/useDarkTheme";
 import { openInCanvas } from "../lib/canvas";
 import { normalizeMath, useMathPlugins } from "../lib/markdownMath";
 import { highlightCode, type HighlightedLine } from "../lib/syntaxHighlight";
@@ -202,6 +203,8 @@ function CodeBlock({
   const [wrap, setWrap] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const diagram = language === "mermaid" && !streaming;
+  // The colours of the words go with the box, which follows the page's theme.
+  const dark = useDarkTheme();
   // The highlighted text is kept beside the tokens. Highlighting is async, so
   // by the time it lands `value` may already have grown; rendering those tokens
   // would silently drop the characters that arrived in between.
@@ -214,12 +217,9 @@ function CodeBlock({
   useEffect(() => {
     let active = true;
     // Deliberately *not* cleared first — see the prefix logic below.
-    // Always the dark palette: `.code-block` paints a fixed dark ground in both
-    // themes, and light-theme tokens drawn on it (dark blue, dark grey) left
-    // parameters and strings almost invisible in the light theme.
     const highlightNow = () => {
       highlightedAt.current = Date.now();
-      void highlightCode(value, language, true)
+      void highlightCode(value, language, dark)
         .then((lines) => {
           // `null` means the language has no grammar — render it as plain text.
           if (active) setHighlight(lines ? { text: value, lines } : null);
@@ -238,7 +238,7 @@ function CodeBlock({
       active = false;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [language, value, streaming]);
+  }, [language, value, streaming, dark]);
 
   // Highlighting is async and a streaming block grows under it, so the settled
   // tokens always describe an older, shorter `value`. Streaming only ever

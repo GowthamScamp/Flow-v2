@@ -32,19 +32,19 @@
    Appearance → accent setting reaches the entire interface. */
 
 :root {
-  /* The calm default (2026-12-20): an off-white canvas with the sidebar a
-     shade deeper, hairline borders and quiet greys, so the conversation and
-     the composer carry the page. The 3.0-beta palette is "Flow classic"
-     (themes.css). Every text step clears 5.7:1 on every surface here. */
-  --ground: #f8f8f6;
-  --surface: #fcfcfb;
+  /* The default (2026-12-27, ADR-086): warm paper in light, warm grey in dark. The
+     sidebar is a shade deeper than the page, a raised box a shade lighter, and
+     lines are quiet, so the conversation carries the page. The 3.0-beta palette
+     is "Flow classic" (themes.css). */
+  --ground: #f5f4ed;
+  --surface: #faf9f5;
   --surface-raised: #ffffff;
-  --surface-subtle: #efefec;
-  --line: #e3e3df;
-  --line-strong: #cbcbc5;
-  --text: #1d1d20;
-  --text-soft: #56575d;
-  --text-faint: #5b5c61;
+  --surface-subtle: #f0eee6;
+  --line: #dfddd5;
+  --line-strong: #c6c4bb;
+  --text: #141413;
+  --text-soft: #3d3d3a;
+  --text-faint: #5e5d59;
   --accent: var(--flow-accent-600);
   --accent-soft: color-mix(in srgb, var(--flow-accent-600) 12%, transparent);
   --success: #1f674a;
@@ -101,16 +101,16 @@
 }
 
 .dark {
-  /* Warm charcoal rather than blue-black: easier on the eyes for long tasks. */
-  --ground: #1a1a19;
-  --surface: #1f1f1e;
-  --surface-raised: #262625;
-  --surface-subtle: #2b2b2a;
-  --line: #353533;
-  --line-strong: #474744;
-  --text: #ededeb;
-  --text-soft: #b5b4af;
-  --text-faint: #a9a8a3;
+  /* A soft warm grey, not black: easy on the eyes for long tasks. */
+  --ground: #1f1e1d;
+  --surface: #262624;
+  --surface-raised: #30302e;
+  --surface-subtle: #343431;
+  --line: #3d3c39;
+  --line-strong: #54534e;
+  --text: #faf9f5;
+  --text-soft: #c2c0b6;
+  --text-faint: #a8a69e;
   --accent: var(--flow-accent-400);
   --accent-soft: color-mix(in srgb, var(--flow-accent-400) 14%, transparent);
   --success: #57ba8b;

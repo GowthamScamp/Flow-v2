@@ -32,7 +32,7 @@ export const THEME_ACCENTS: { id: ThemeAccent; label: string }[] = [
 ];
 
 export const THEME_FAMILIES: { id: ThemeFamily; label: string; blurb: string }[] = [
-  { id: "flow", label: "Flow", blurb: "The default: calm off-white, warm charcoal in dark." },
+  { id: "flow", label: "Flow", blurb: "The default: warm paper, a soft warm grey in dark." },
   { id: "classic", label: "Flow classic", blurb: "The 3.0 beta palette, cooler and crisper." },
   { id: "aurora", label: "Aurora", blurb: "Cool blue-violet with higher contrast." },
   { id: "forest", label: "Forest", blurb: "Muted greens, low glare for long sessions." },

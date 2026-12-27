@@ -76,8 +76,8 @@ describe("mode colours", () => {
     // lightest of each.
     const light = [
       "#ffffff",
-      "#fcfcfb",
-      "#efefec",
+      "#faf9f5",
+      "#f0eee6",
       "#fbfbfa",
       "#eeeeeb",
       "#e9ecf7",
@@ -86,8 +86,8 @@ describe("mode colours", () => {
       "#ebebeb",
     ];
     const darkGrounds = [
-      "#1a1a19",
-      "#2b2b2a",
+      "#1f1e1d",
+      "#343431",
       "#0e1018",
       "#111214",
       "#222429",

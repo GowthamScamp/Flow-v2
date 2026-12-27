@@ -511,7 +511,7 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 ## 11. Look and trade dress
 
 - **Flow's own design:** its tokens and theme families (ADR-056), its mode colours (ADR-060), and the Inter / JetBrains Mono pairing it ships.
-- **The default palette is calm and neutral** (ADR-074): an off-white ground (#f8f8f6) and near-white surfaces in light, warm charcoal (#1a1a19) in dark, hairline borders, a softer composer shadow and Flow's indigo accent. The palette before 3.0 stays selectable as **Flow classic** (Settings → Appearance), beside Aurora, Forest, Sand and Mono.
+- **The default palette is calm and warm** (ADR-086): in light a paper page (#faf9f5) with the sidebar a shade deeper (#f5f4ed), in dark a warm grey page (#262624) with a darker sidebar (#1f1e1d), quiet borders, a soft composer shadow and Flow's indigo accent. Code boxes are a shade lighter than the page and follow its theme; the user's own shell stays dark. The palette before 3.0 stays selectable as **Flow classic** (Settings → Appearance), beside Aurora, Forest, Sand and Mono.
 - **The user's own message** is a soft bubble on the right; the assistant's text has no box. The conversation column is at most 760 px, centred.
 - **The research colour** marks research activity (the chip, the card), not a mode.
 - **Not used:**

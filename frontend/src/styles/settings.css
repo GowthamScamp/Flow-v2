@@ -710,6 +710,11 @@
   line-height: var(--leading-snug);
 }
 
+/* On the tint of the chosen card the faintest text is too faint. */
+.theme-family-card.active small {
+  color: var(--text-soft);
+}
+
 .theme-family-swatches {
   display: flex;
   gap: 3px;

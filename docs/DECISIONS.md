@@ -1839,3 +1839,19 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** Enter does not interrupt an answer: Stop does. Alt+Enter still waits for the whole task. The golden
   traces `steering` and `steering_overflow` have the new event. A run rebuilt after a crash places the message at the
   next model call, as before.
+
+## ADR-086 — The default colours: warm paper and warm grey
+
+- **Status:** Implemented (2026-12-27). Amends the palette of ADR-074.
+- **Context:** the owner found the dark mode too close to black and asked for the greys of claude.ai, in light as well. They
+  chose its published dark over the darker grey of a picture they had sent, from both shown side by side in Flow.
+- **Decision:** the "Flow" family takes the background, text and border greys published in Anthropic's design guidelines for
+  apps shown inside Claude: page, sidebar and raised box are #faf9f5, #f5f4ed and #ffffff in light, #262624, #1f1e1d and
+  #30302e in dark. Two steps are Flow's own, because every text must clear 4.5:1 on every surface
+  (`palette-contrast.test.ts`, all families): the faintest text, and in dark the user's own bubble.
+- **Decision:** only greys. The accent stays Flow's indigo, and the limits of docs/v3/UX.md §11 stand: no clay or orange,
+  no typefaces, marks or words of another product.
+- **Decision:** code boxes, their highlighting and diagrams follow the page's theme, in every family. The user's own shell
+  stays dark, since programs choose their colours for that.
+- **Consequences:** a family someone chose is not changed for them. "Flow classic" is still there; the default of
+  2026-12-20, a little cooler in light and darker in dark, is not.

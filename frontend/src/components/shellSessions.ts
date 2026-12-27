@@ -44,9 +44,9 @@ function cssColor(name: string, fallback: string): string {
 
 function theme() {
   return {
-    background: cssColor("--code-ground", "#121419"),
-    foreground: cssColor("--code-ink", "#e4e6eb"),
-    cursor: cssColor("--code-ink", "#e4e6eb"),
+    background: cssColor("--terminal-ground", "#1f1e1d"),
+    foreground: cssColor("--terminal-ink", "#faf9f5"),
+    cursor: cssColor("--terminal-ink", "#faf9f5"),
   };
 }
 

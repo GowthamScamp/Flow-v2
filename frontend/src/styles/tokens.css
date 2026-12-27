@@ -77,7 +77,7 @@
   /* Accent ramp. themes.css overrides these per accent choice; every component
      must reach colour through here (or the semantic aliases in styles.css) so the
      Appearance → accent setting actually takes effect. */
-  --flow-accent-400: #818cf8;
+  --flow-accent-400: #8e98fa; /* the accent of the dark mode: 4.5:1 on every dark surface */
   --flow-accent-500: #6366f1;
   --flow-accent-600: #4f46e5;
 
@@ -121,16 +121,22 @@
      shadow included, may show through. */
   --z-title-bar: 110;
 
-  /* Code blocks paint a fixed dark ground in both themes (light-theme token
-     colours on it were unreadable), so their palette is fixed too. */
-  --code-ground: #121419;
-  --code-ink: #e4e6eb;
-  --code-ink-soft: #d7dae2;
-  --code-rule: #292c33;
-  --code-label: #9297a3;
-  --code-chip: #242730;
-  --code-chip-ink: #bec1ca;
-  --code-chip-hover: #2f333e;
+  /* Code: a box a shade lighter than the page, with a quiet line around it, in
+     the colours of the theme. Its words are highlighted for the same theme
+     (MarkdownMessage.tsx). It was one fixed blue-black, also on a light page. */
+  --code-ground: var(--surface-raised);
+  --code-ink: var(--text);
+  --code-ink-soft: var(--text-soft);
+  --code-rule: var(--line);
+  --code-label: var(--text-faint);
+  --code-chip: var(--surface-subtle);
+  --code-chip-ink: var(--text-soft);
+  --code-chip-hover: color-mix(in srgb, var(--text) 10%, var(--surface-subtle));
+
+  /* The user's own shell stays dark in both themes: programs choose their
+     colours for that. Plain hex, because the terminal reads these itself. */
+  --terminal-ground: #1f1e1d;
+  --terminal-ink: #faf9f5;
 
   /* The deep ink the onboarding hero mixes its accent into. */
   --ink-deep: #15172a;
@@ -139,6 +145,10 @@
   --shadow-drawer-left: 20px 0 40px rgb(var(--shadow-ink) / var(--shadow-cast));
   --shadow-drawer-right: -20px 0 40px rgb(var(--shadow-ink) / var(--shadow-cast));
   --shadow-drawer-up: 0 -20px 40px rgb(var(--shadow-ink) / var(--shadow-cast));
+}
+
+.dark {
+  --code-ground: color-mix(in srgb, var(--surface) 99%, #ffffff);
 }
 
 /* Breakpoints — two tiers, and only two.

@@ -3629,7 +3629,7 @@ button.topbar-crumb-project:hover {
   flex: 1;
   min-height: 0;
   padding: var(--flow-space-1);
-  background: var(--code-ground);
+  background: var(--terminal-ground);
 }
 
 .terminal-status {

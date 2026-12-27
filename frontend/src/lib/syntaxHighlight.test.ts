@@ -38,6 +38,15 @@ describe("syntaxHighlight", () => {
     expect(lines?.flat().some((token) => Boolean(token.color))).toBe(true);
   });
 
+  it("colours the words for the page's theme, comments readable in both", async () => {
+    const comment = async (dark: boolean) =>
+      (await highlightCode("# weighted sum", "python", dark))?.[0][0].color?.toLowerCase();
+
+    // GitHub's own dark comment (#6a737d) was about 3.7:1 on a code box.
+    expect(await comment(true)).toBe("#8b949e");
+    expect(await comment(false)).toBe("#6a737d");
+  });
+
   it("leaves a very long line plain, whole, and highlights the rest", async () => {
     const long = `const packed = "${"x".repeat(20_000)}";`;
     const started = performance.now();

@@ -817,13 +817,12 @@
   text-decoration: underline;
 }
 
-/* Fenced code. Dark in both themes — code reads better against a fixed ground,
-   and it matches the terminal output pane. */
+/* Fenced code, in the page's own theme. */
 .code-block {
   margin: var(--flow-space-3) 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-sm);
+  border: 1px solid var(--code-rule);
+  border-radius: var(--flow-radius-md);
   background: var(--code-ground);
   color: var(--code-ink);
 }
@@ -890,7 +889,7 @@
   position: relative;
   padding: var(--flow-space-2) calc(clamp(16px, 3vw, 32px) + var(--scroll-gutter, 0px))
     var(--flow-space-4);
-  background: var(--ground);
+  background: var(--surface);
 }
 
 .composer::before {
@@ -899,7 +898,7 @@
   bottom: 100%;
   left: 0;
   height: var(--flow-space-4);
-  background: linear-gradient(to bottom, transparent, var(--ground));
+  background: linear-gradient(to bottom, transparent, var(--surface));
   content: "";
   pointer-events: none;
 }
@@ -2260,7 +2259,7 @@
 
 .mermaid-figure {
   padding: var(--flow-space-3);
-  background: var(--code-ink);
+  background: var(--code-ground);
 }
 
 .mermaid-diagram {

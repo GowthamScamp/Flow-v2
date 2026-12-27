@@ -1,10 +1,25 @@
 import { useEffect, useId, useState } from "react";
+import { useDarkTheme } from "../hooks/useDarkTheme";
 
 /** The width Mermaid drew it at. Its SVG only says "100%" and the shape. */
 function drawnWidth(svg: string): number | null {
   const box = /^<svg[^>]*\sviewBox="[-\d.]+[ ,]+[-\d.]+[ ,]+([\d.]+)[ ,]+[\d.]+"/.exec(svg);
   return box ? Math.ceil(Number(box[1])) : null;
 }
+
+/** Quiet boxes for a dark page; the diagram is an image, so no page colours reach it. */
+const DARK_DIAGRAM = {
+  dropShadow: "none",
+  useGradient: false,
+  mainBkg: "#343431",
+  nodeBorder: "#7a7972",
+  lineColor: "#c2c0b6",
+  textColor: "#faf9f5",
+  nodeTextColor: "#faf9f5",
+  edgeLabelBackground: "#30302e",
+  clusterBkg: "#2b2b29",
+  clusterBorder: "#54534e",
+};
 
 /**
  * A Mermaid diagram from model output, shown as an image.
@@ -18,17 +33,19 @@ export default function MermaidDiagram({ code }: { code: string }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [drawn, setDrawn] = useState<{ url: string; width: number | null } | null>(null);
   const [failed, setFailed] = useState(false);
+  const dark = useDarkTheme();
 
   useEffect(() => {
     let active = true;
     setFailed(false);
     void (async () => {
       const { default: mermaid } = await import("mermaid");
-      const dark = document.documentElement.dataset.theme === "dark";
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
         theme: dark ? "dark" : "default",
+        // Its own dark theme puts a white glow around every box and lets the border fade.
+        ...(dark && { themeVariables: DARK_DIAGRAM }),
         htmlLabels: false,
         flowchart: { htmlLabels: false },
         // Mermaid's default is ELK, a separate 1.4 MiB engine this build leaves
@@ -60,7 +77,7 @@ export default function MermaidDiagram({ code }: { code: string }) {
     return () => {
       active = false;
     };
-  }, [code, id]);
+  }, [code, dark, id]);
 
   if (failed) {
     return (

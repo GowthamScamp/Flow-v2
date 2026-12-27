@@ -111,6 +111,8 @@ export async function highlightCode(
       lang: resolvedLanguage,
       theme: dark ? "github-dark" : "github-light",
       tokenizeMaxLineLength: MAX_LINE_CHARACTERS,
+      // Comments in the dark palette were about 3.7:1 on a code box.
+      ...(dark && { colorReplacements: { "#6a737d": "#8b949e" } }),
     }).tokens;
   } catch {
     // Highlighting is presentation-only. A grammar or engine failure must never
