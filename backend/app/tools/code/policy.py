@@ -725,16 +725,49 @@ def _decided_elsewhere(parsed: ParsedCommand) -> str | None:
     return None
 
 
-_QUOTED = re.compile(r"""['"`]([^'"`\s]{1,200})['"`]""")
+_NAME_IN_CODE = r"""['"`]([^'"`\s]{1,200})['"`]"""
+_QUOTED = re.compile(_NAME_IN_CODE)
+#: ``open('x', 'w')``, ``writeFileSync('x', ...)``, ``Path('x').write_text(...)``.
+_WRITTEN_IN_CODE = re.compile(
+    rf"""\bopen\w*\(\s*{_NAME_IN_CODE}\s*,\s*(?:mode\s*=\s*)?['"`]\w*[wax+]"""
+    rf"""|(?:write|append)\w*\(\s*{_NAME_IN_CODE}|file_put_contents\(\s*{_NAME_IN_CODE}"""
+    rf"""|\({_NAME_IN_CODE}\)\s*\.(?:write_|open\(\s*['"`]\w*[wax+])""",
+    re.IGNORECASE,
+)
+#: The folder itself, by name, is what a walk through the project leaves out.
+_LOST_IN_CODE = re.compile(
+    rf"\b(?:rmtree|rm|rmsync|rmdir\w*|removedirs|rename\w*|move)\(\s*{_NAME_IN_CODE}",
+    re.IGNORECASE,
+)
+
+
+def _protected_in_code(code: str) -> str | None:
+    """The same questions for what inline code names, as far as it can be told."""
+
+    for name in _QUOTED.findall(code):
+        if is_secret_path(name):
+            return f"touching {name}, which may hold secrets"
+        *folders, _ = name.replace("\\", "/").rstrip("/").split("/")
+        if _VCS_PARTS.intersection(_parts("/".join(folders))):
+            return "touching version control's own files"
+    for name in _LOST_IN_CODE.findall(code):
+        if _VCS_PARTS.intersection(_parts(name)):
+            return "touching version control's own files"
+    for names in _WRITTEN_IN_CODE.findall(code):
+        name = next(filter(None, names))
+        reason = ask_before_write(posixpath.normpath(name.replace("\\", "/")))
+        if reason:
+            return f"writing {name}: {reason}"
+    return None
 
 
 def _touches_protected(parsed: ParsedCommand) -> str | None:
     """What a command does that is asked about in every mode, or None."""
 
     for code in commands_as_code(parsed):
-        for name in _QUOTED.findall(code):
-            if is_secret_path(name):
-                return f"touching {name}, which may hold secrets"
+        found = _protected_in_code(code)
+        if found:
+            return found
     folder = ""
     for item in parsed.commands:
         if item.written:

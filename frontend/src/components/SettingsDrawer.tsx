@@ -60,6 +60,14 @@ export function SettingsDrawer({
               event.preventDefault();
             }
           }}
+          onInteractOutside={(event) => {
+            // A notice lies above Settings, and answering it is not leaving. Radix
+            // asks after the click, when an answered one has left the page already.
+            const target = event.detail.originalEvent.target;
+            if (target instanceof Element) {
+              if (!target.isConnected || target.closest(".toast-stack")) event.preventDefault();
+            }
+          }}
           {...returnFocus}
         >
           <header className="settings-drawer-head">

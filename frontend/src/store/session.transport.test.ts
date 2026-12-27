@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   runEvents: vi.fn<(id: string) => Promise<Record<string, unknown>[]>>(async () => []),
   createSession: vi.fn(async () => ({ id: "new-session" })),
   artifacts: vi.fn(async () => []),
+  cancelRun: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
@@ -19,15 +20,18 @@ vi.mock("../api/client", () => ({
     runEvents: api.runEvents,
     createSession: api.createSession,
     artifacts: api.artifacts,
+    cancelRun: api.cancelRun,
     sources: async () => [],
   },
 }));
 
+import type { RunRecord } from "../api/types";
 import { useApp } from "./app";
 import { useComposer } from "./composer";
 import { useConversationModel } from "./conversationModel";
 import { useFollowups } from "./followups";
 import { useResearchRun } from "./researchRun";
+import { useRuns } from "./runs";
 import { useSession } from "./session";
 import { useToasts } from "./toasts";
 
@@ -1064,6 +1068,50 @@ describe("a message the server does not take", () => {
       expect(useComposer.getState().draft).toBe("in metres");
       expect(useSession.getState().waitingMessages).toEqual([]);
       expect(shown().filter((line) => line.includes("in metres"))).toEqual([]);
+    });
+
+    it("goes back in the box after a look at another task as well", async () => {
+      // The events are played again then, as another window's would be (B-323).
+      const socket = await working();
+      const { sessionId } = useSession.getState();
+      useSession.getState().steerAgent("in metres");
+      const taken = run("steer_accepted", { text: "in metres" }, 2);
+      socket.message(taken);
+      useSession.setState({ pendingSteers: [], waitingMessages: [] });
+      socket.message(run("steer_accepted", { text: "in metres" }, 3));
+      expect(useSession.getState().waitingMessages).toMatchObject([{ own: true }]);
+
+      socket.message(run("run_completed", { status: "cancelled", stopped: true }, 4));
+      expect(useComposer.getState().draft).toBe("in metres");
+      expect(useSession.getState().sessionId).toBe(sessionId);
+
+      // Only once: the same words from another window later are not this one's.
+      socket.message(run("prompt_started", { text: "Fourth" }, 5));
+      socket.message(run("steer_accepted", { text: "in metres" }, 6));
+      expect(useSession.getState().waitingMessages).toMatchObject([{ own: false }]);
+    });
+
+    it("is stopped another way while the connection is down (B-330)", async () => {
+      const socket = await working();
+      socket.readyState = FakeWebSocket.CLOSED;
+      const sent = socket.sent.length;
+      const known = { id: "run-9", session_id: "a", status: "running" } as RunRecord;
+      api.cancelRun.mockResolvedValue({ accepted: true, status: "cancelled", run_id: "run-9" });
+
+      // Nothing is known of the run yet: the button says so instead of nothing.
+      useSession.getState().stop();
+      await vi.waitFor(() =>
+        expect(useToasts.getState().toasts.at(-1)?.title).toBe("Not stopped yet"),
+      );
+      expect(useSession.getState()).toMatchObject({ busy: true, stopping: false });
+
+      useRuns.setState({ runs: [{ ...known, session_id: "b" }, known] });
+      useSession.getState().stop();
+      await vi.waitFor(() => expect(useSession.getState().stopping).toBe(true));
+      expect(api.cancelRun).toHaveBeenCalledExactlyOnceWith("run-9");
+      expect(socket.sent).toHaveLength(sent);
+      useRuns.setState({ runs: [] });
+      useToasts.setState({ toasts: [] });
     });
 
     it("is not put back once it was read", async () => {

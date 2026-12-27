@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Bootstrap } from "../api/types";
+import { useApp } from "./app";
 import { addToDraft, useComposer } from "./composer";
+import { useFollowups } from "./followups";
 
 describe("composer drafts", () => {
   beforeEach(() => {
@@ -62,5 +65,48 @@ describe("composer drafts", () => {
     addToDraft("draft:research", "An");
     useComposer.getState().setContext("draft:research");
     expect(useComposer.getState().draft).toBe("An\n\nAn idea\n\nmy own question");
+  });
+});
+
+describe("with history off (B-325)", () => {
+  const history = (retain_history: boolean) =>
+    useApp.setState({ bootstrap: { settings: { privacy: { retain_history } } } as Bootstrap });
+
+  beforeEach(() => {
+    localStorage.clear();
+    history(true);
+    useComposer.setState({ context: "draft:coding", draft: "" });
+  });
+  afterEach(() => useApp.setState({ bootstrap: null }));
+
+  it("stores no draft, and keeps each task's for this window", () => {
+    history(false);
+    useComposer.getState().setDraft("typed here");
+    useComposer.getState().setContext("session:other");
+    useComposer.getState().setDraft("and there");
+    expect(localStorage).toHaveLength(0);
+    useComposer.getState().setContext("draft:coding");
+    expect(useComposer.getState().draft).toBe("typed here");
+    useComposer.getState().clearDraft();
+    useComposer.getState().setContext("session:other");
+    useComposer.getState().setContext("draft:coding");
+    expect(useComposer.getState().draft).toBe("");
+  });
+
+  it("takes stored drafts and queues away when it is switched off", () => {
+    useComposer.getState().setDraft("typed before");
+    useComposer.getState().setContext("session:s 1");
+    useFollowups.getState().enqueue("s 1", "then this");
+    localStorage.setItem("flow:theme", "dark");
+    expect(localStorage).toHaveLength(3);
+
+    history(false);
+
+    expect(Object.keys(localStorage)).toEqual(["flow:theme"]);
+    useComposer.getState().setContext("draft:coding");
+    expect(useComposer.getState().draft).toBe("typed before");
+    expect(useFollowups.getState().hydrate("s 1")).toMatchObject([{ text: "then this" }]);
+    useFollowups.getState().enqueue("s 1", "and that");
+    expect(Object.keys(localStorage)).toEqual(["flow:theme"]);
   });
 });

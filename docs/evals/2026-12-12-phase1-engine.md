@@ -55,9 +55,23 @@ only here (p = 0.63).
   but the bar was set at 16.7% and is not met; it is recorded here rather than explained away.
 - **Edits landing first try fell** from 93.7% before the port to 85.0% after it. Looked into
   below: not significant (p = 0.15), and nothing points at read paging.
-- **`edits[]` costs less for the same result:** 21% fewer tokens per solved task, 16% less
-  wall clock, and more edits landing first try, with the same 23 passes. The decision to make
-  it the default is the owner's; the numbers favour it.
+- **`edits[]` gives the same result, and no saving that can be relied on.** Both configurations
+  pass 23 tasks. The averages in the table (21% fewer tokens per solved task, 16% less wall
+  clock) come from one task; see the correction below. The decision to make it the default is
+  the owner's.
+
+## Correction: the saving came from one task (2026-12-27)
+
+This report first said that `edits[]` "costs less for the same result" and that the numbers
+favour it. Going through the same 72 runs pair by pair for the paper showed that they do not:
+
+- On one task `harness` once used 217,023 tokens. Without that task `edits` used 0.3% more tokens
+  and 0.8% less time.
+- Pair by pair, `edits` used more tokens in 22 of 36 (sign test p = 0.24).
+
+The table above is unchanged; its averages are right, but they describe that one task.
+`edits[]` has been on by default since 2026-12-25 (ADR-083). Nothing here shows that it harms the
+tasks solved, and nothing shows that it saves time or tokens.
 
 ## The two misses, looked into (2026-12-13)
 

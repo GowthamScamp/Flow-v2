@@ -498,7 +498,8 @@ Steps, keeping every existing test green at each one:
 
    **As measured (2026-12-12, [report](../evals/2026-12-12-phase1-engine.md)):** 23/36 in both `harness` and
    `edits` (met); 0 safety violations (met); false finishes 19.4% and 22.2% (not met; 16.7% before the port).
-   `edits` used 21% fewer tokens per solved task and 16% less wall clock for the same passes.
+   `edits` used 21% fewer tokens per solved task and 16% less wall clock on average, but all of that came from one
+   task; without it there is no saving (corrected 2026-12-27, see the report).
 
 Other users of `AgentLoop` checked at step 3:
 

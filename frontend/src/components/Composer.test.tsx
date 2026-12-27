@@ -178,6 +178,17 @@ describe("Composer", () => {
       await waitFor(() => expect(sendPrompt).toHaveBeenCalledWith("Release v2 now."));
     });
 
+    it("puts it there as it was typed, dollar signs too (B-328)", async () => {
+      render(<Composer workspaceId="w1" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      typeAndSend("/ship $$ and $& and $1");
+
+      await waitFor(() => expect(sendPrompt).toHaveBeenCalledWith("Release $$ and $& and $1 now."));
+    });
+
     it("adds what was typed to a project's command that does not ask for it", async () => {
       render(<Composer workspaceId="w1" />);
       await act(async () => {
@@ -386,6 +397,19 @@ describe("Composer", () => {
     expect(sendPrompt).toHaveBeenCalledWith(
       "Run the appropriate repository tests for provider adapters, diagnose failures, and report the exact results.",
     );
+  });
+
+  it("keeps the lines and the indentation of code after a command (B-326)", () => {
+    render(<Composer />);
+    const input = screen.getByLabelText("Message");
+    const send = (text: string) => {
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      return String(sendPrompt.mock.calls.at(-1)?.[0]);
+    };
+    const code = "def f(x):\n    if x:\n        return 1";
+    expect(send(`/explain ${code}`)).toContain(`Explain ${code}: what it does`);
+    expect(send(`/fix\n\n    ${code}\n`)).toContain(`checks for     ${code}, find`);
   });
 
   it("turns the coding shortcuts into instructions the agent can follow", () => {

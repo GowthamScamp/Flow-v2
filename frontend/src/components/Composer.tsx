@@ -1098,9 +1098,10 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
   work: [],
 };
 
-/** A project's own command, with what was typed after it put where it asks. */
+/** A project's own command, with what was typed after it put where it asks. As a
+ * function: in a replacement text `$$` and `$&` mean something else. */
 function expandCustomCommand(body: string, request: string): string {
-  if (body.includes("$ARGUMENTS")) return body.replaceAll("$ARGUMENTS", request);
+  if (body.includes("$ARGUMENTS")) return body.replaceAll("$ARGUMENTS", () => request);
   return request ? `${body}\n\n${request}` : body;
 }
 
@@ -1109,9 +1110,13 @@ function expandSlashCommand(
   available: readonly (readonly [string, string])[],
   custom: readonly CustomCommand[] = [],
 ): string {
-  const [command, ...rest] = value.split(/\s+/);
+  const command = /^\S*/.exec(value)?.[0] ?? "";
   if (!available.some(([name]) => name === command)) return value;
-  const request = rest.join(" ").trim();
+  // As it was typed: code pasted after a command keeps its lines and its indentation.
+  const request = value
+    .slice(command.length)
+    .trimEnd()
+    .replace(/^\s*\n|^\s+/, "");
   if (command === "/init")
     return `Read this project, then write CODE_CHAT.md at its root${request ? `, focusing on ${request}` : ""}: how to build, test and run it, how its main parts fit together, and the conventions someone new would not guess. Keep it under 60 lines, and if it already exists, improve it. Future runs read it first.`;
   const own = custom.find((item) => `/${item.name}` === command);

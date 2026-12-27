@@ -530,7 +530,7 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 - **The keyboard path** reaches every approval: Alt+A or Alt+D, or Tab to the buttons. They all wait 0.4 seconds, so a sentence being typed never answers one (§4.3).
 - **Shortcuts follow the key, not the letter,** so they work on a keyboard with another alphabet.
 - **Focus** returns to the composer after an approval.
-- **Contrast:** 4.5:1 for text and 3:1 for icons and borders, in every theme.
+- **Contrast:** 4.5:1 for text and links and 3:1 for icons and borders, in every theme and with every accent.
 - **Reduced motion:** no animated progress, only text. The code map's camera follows it too, whether it is set in Windows or in Flow.
 - **A Windows contrast theme** keeps an outline on focus and on the selected, current or pressed item.
 - **After a row is deleted, removed or moved out with the keyboard,** focus goes to the next row itself, or the row before, or the list when none is left. It never lands on a button that deletes, and a key held down deletes once. When an edit is closed, focus goes back to the button that opened it. After a mouse click, focus is left alone.

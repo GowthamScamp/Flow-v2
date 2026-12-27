@@ -242,7 +242,8 @@ describe("the user's own shell", () => {
   it("ends the shell of a workspace that was removed", async () => {
     render(panel());
     const socket = await startShell();
-    act(() => useApp.setState({ bootstrap: { workspaces: [] } as unknown as Bootstrap }));
+    const bootstrap = { workspaces: [], settings: {} } as unknown as Bootstrap;
+    act(() => useApp.setState({ bootstrap }));
     expect(socket.close).toHaveBeenCalled();
     expect(useShells.getState().shells).toEqual({});
     useApp.setState({ bootstrap: null });

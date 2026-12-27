@@ -1773,6 +1773,9 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** Full auto and Auto ask more often, for example about `rm -rf "$OUT"`. A script or test the agent
   writes and then runs is still not seen into, and encoded or older values are not masked: only Docker isolates
   commands, and the app and the guides say so.
+- **Extended (2026-12-27):** a command that inline code gives to a shell in one string is read like the line's own (B-314),
+  inline code asks before it touches `.git` or writes a protected file (B-315), closing programs by name asks (B-317), and
+  `edit_file` never quotes a secret file (B-313).
 
 ## ADR-083 — Local models get a limit of their own, and a change of mode keeps the chat
 
@@ -1784,8 +1787,11 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** a change of Ask, Plan, Edit or Auto shows at once and keeps the chat on screen (`reopenWith`). The old
   connection closes before the change is saved, a message sent meanwhile waits for the new one, and the server refuses a
   prompt whose task has other rules stored than its connection was opened with.
-- **Decision:** `edit_file` takes several edits in one call by default. In the evaluation of 2026-12-12 that took 16%
-  less time and 21% fewer tokens for the same 23 of 36 tasks; false finishes were 8 against 7 of 36.
+- **Decision:** `edit_file` takes several edits in one call by default. In the evaluation of 2026-12-12 it passed the
+  same 23 of 36 tasks, with false finishes 8 against 7 of 36.
+  - **Corrected 2026-12-27:** this decision counted on 16% less time and 21% fewer tokens. Both came from one task, on
+    which the other configuration once used 217,023 tokens. Without that task the differences are -0.8% and +0.3%, so
+    the evaluation shows no saving. The default stays: it shows no harm to the tasks solved either.
 - **Decision:** smaller waits: the database connection stays open during a run (a write takes 0.5 ms instead of 7),
   Work does not wait for Docker, recall is skipped while the whole conversation is in view, and cloud connections stay
   open for two minutes. On OpenRouter each task sends a hashed `session_id`, so it stays with one provider, and Claude

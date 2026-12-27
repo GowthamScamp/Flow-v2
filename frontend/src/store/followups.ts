@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { keepsHistory } from "../lib/keepsHistory";
+import { useApp } from "./app";
 
 /**
  * Messages queued to run after the current task, per conversation (3.0,
@@ -9,7 +11,8 @@ import { create } from "zustand";
  *
  * The queue lives in the window, beside the draft: it can be edited and
  * cleared, and it survives a reload, while a run's lifecycle on the server
- * stays one prompt, one run.
+ * stays one prompt, one run. With history off (Settings, Privacy) it is not
+ * stored, and lasts as long as the window.
  */
 export interface QueuedMessage {
   id: string;
@@ -44,9 +47,14 @@ function read(sessionId: string): QueuedMessage[] {
   }
 }
 
+function mayStore(): boolean {
+  return keepsHistory(useApp.getState().bootstrap);
+}
+
 function persist(sessionId: string, queue: QueuedMessage[]): void {
   try {
-    if (queue.length) localStorage.setItem(storageKey(sessionId), JSON.stringify(queue));
+    if (queue.length && mayStore())
+      localStorage.setItem(storageKey(sessionId), JSON.stringify(queue));
     else localStorage.removeItem(storageKey(sessionId));
   } catch {
     // Storage can be unavailable (private mode, policy, or quota); the queue
@@ -125,4 +133,19 @@ export const useFollowups = create<FollowupState>((set, get) => {
       get().setPaused(sessionId, false);
     },
   };
+});
+
+// Switching history off takes away what is already stored; the queues stay here.
+useApp.subscribe((state, previous) => {
+  if (state.bootstrap === previous.bootstrap || mayStore()) return;
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(PREFIX)) continue;
+      const sessionId = decodeURIComponent(key.slice(PREFIX.length));
+      useFollowups.getState().hydrate(sessionId);
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage is blocked: there is nothing in it to take out.
+  }
 });

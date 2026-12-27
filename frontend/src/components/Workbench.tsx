@@ -514,6 +514,8 @@ export function Workbench({
         !event.altKey &&
         event.key.toLowerCase() === "c"
       ) {
+        // In the user's own shell this is the key to copy from it.
+        if (event.target instanceof Element && event.target.closest(".terminal-host")) return;
         event.preventDefault();
         void copyLastResponse();
         return;

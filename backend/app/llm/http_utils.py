@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -262,6 +263,7 @@ class ToolCallAccumulator:
         #: The slot each wire index is filling now.
         self._open: dict[int, tuple[int, int]] = {}
         self._id_prefix = id_prefix
+        self._reply = secrets.token_hex(4)
         self._max_calls = max(1, max_calls)
         self._max_argument_chars = max(1_024, max_argument_chars)
         self._argument_chars = 0
@@ -346,8 +348,10 @@ class ToolCallAccumulator:
                 )
             calls.append(
                 ToolCall(
+                    # One of our own names the reply it came in too: every reply has
+                    # a first call, and their outputs are kept by this id (B-318).
                     id=state.id
-                    or f"{self._id_prefix}_{index + 1}"
+                    or f"{self._id_prefix}_{self._reply}_{index + 1}"
                     + (f"_{repeat + 1}" if repeat else ""),
                     name=state.name,
                     arguments=arguments,

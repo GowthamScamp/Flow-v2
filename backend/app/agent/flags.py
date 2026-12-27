@@ -34,8 +34,9 @@ class HarnessFlags:
     revisits: bool = True
     #: edit_file also takes edits[], several replacements each matched against
     #: the file as it was (3.0, after Pi's edit tool). On since 2026-12-25, the
-    #: owner's decision: the same 23 of 36 tasks passed in 16% less time and 21%
-    #: fewer tokens, with one more false finish
+    #: owner's decision. It passed the same 23 of 36 tasks, with one more false
+    #: finish. The 16% less time and 21% fewer tokens first reported came from
+    #: one task: without it there is no saving
     #: (docs/evals/2026-12-12-phase1-engine.md).
     multi_edit: bool = True
 

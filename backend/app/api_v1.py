@@ -1191,7 +1191,13 @@ async def rename_workspace_entry(
     root = await asyncio.to_thread(_workspace_root, workspace_id)
     source = await asyncio.to_thread(_explorer_target, root, request.path)
     destination = await asyncio.to_thread(_explorer_target, root, request.new_path)
-    if source == destination:
+    # Windows calls ``readme.md`` and ``README.md`` one file, and its paths come back
+    # spelled as on the disk: what is new is the spelling that was asked for.
+    asked = PurePosixPath(request.new_path.replace("\\", "/")).name
+    respelled = source == destination and source.name != asked
+    if respelled:
+        destination = source.with_name(asked)
+    elif source == destination:
         return {
             "path": await asyncio.to_thread(_workspace_relative, root, source),
             "renamed": False,
@@ -1203,7 +1209,7 @@ async def rename_workspace_entry(
         # `os.rename` silently replaces an existing destination on POSIX, so the
         # no-clobber rule is enforced here rather than relying on the syscall.
         # The remaining window is one local user racing themselves.
-        if destination.exists():
+        if destination.exists() and not respelled:
             raise FileExistsError(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         os.rename(source, destination)

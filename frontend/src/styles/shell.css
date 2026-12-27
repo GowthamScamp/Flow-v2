@@ -3424,7 +3424,9 @@ button.topbar-crumb-project:hover {
      composer's Send/Stop button sits, and an error toast never auto-expires,
      so a toast there hid the one control needed to continue the conversation. */
   top: calc(var(--window-top) + var(--flow-space-4) + 2.75rem);
-  z-index: var(--z-popover);
+  z-index: var(--z-notice);
+  /* An open dialog takes the pointer from everything outside it. */
+  pointer-events: auto;
   display: grid;
   gap: var(--flow-space-2);
   width: min(23rem, calc(100vw - 2 * var(--flow-space-4)));
@@ -3432,6 +3434,12 @@ button.topbar-crumb-project:hover {
      build a stack taller than the window with no way to reach the top one. */
   max-height: calc(100vh - 6rem);
   overflow-y: auto;
+}
+
+/* Over Settings the top right corner is its Close button. */
+body:has(.settings-drawer) .toast-stack {
+  top: auto;
+  bottom: calc(4vh + var(--flow-space-4));
 }
 
 .toast {

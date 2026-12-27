@@ -22,7 +22,7 @@ import {
   useResearchRun,
   type ResearchRunView,
 } from "./researchRun";
-import { ACTIVE_RUN_STATUSES } from "./runs";
+import { ACTIVE_RUN_STATUSES, useRuns } from "./runs";
 import { useTaskLists } from "./taskLists";
 import { toast } from "./toasts";
 import { useApp } from "./app";
@@ -512,6 +512,13 @@ export interface SessionState {
   sendNextQueued: () => Promise<boolean>;
 }
 
+/**
+ * What this window sent to the run of each task that is going on. Coming back to a
+ * task plays its events again, and without this its own waiting messages looked like
+ * another window's, so Stop did not put them back in the box (B-323).
+ */
+const steersOf = new Map<string, string[]>();
+
 let socket: ChatSocket | null = null;
 let connectionGeneration = 0;
 let transportEnabled = false;
@@ -768,10 +775,14 @@ function refusedSteers(s: SessionState, ev: ErrorEvent): string[] {
   return [s.pendingSteers.reduce((a, b) => (b.length > a.length ? b : a))];
 }
 
+/** The end of the run before, told again to a window that came back. */
+function endedBefore(s: SessionState): boolean {
+  return Boolean(s.outgoing?.lost && !s.outgoing.overtaken);
+}
+
 /** Sent from here to a run that now ends without having read them. */
 function unreadMessages(s: SessionState): string[] {
-  // The end of the run before, told again to a window that came back.
-  if (s.outgoing?.lost && !s.outgoing.overtaken) return [];
+  if (endedBefore(s)) return [];
   return s.waitingMessages.flatMap((message) => (message.own ? [message.text] : []));
 }
 
@@ -1190,6 +1201,7 @@ export const useSession = create<SessionState>((set, get, api) => {
       const { sessionId } = get();
       const unread = unreadMessages(get());
       if (unread.length && sessionId) addToDraft(`session:${sessionId}`, unread.join("\n\n"));
+      if (sessionId && !endedBefore(get())) steersOf.delete(sessionId);
     }
     set((s) => reduce(s, ev));
     if (
@@ -2250,6 +2262,7 @@ export const useSession = create<SessionState>((set, get, api) => {
       // down, send() returns false and setting `stopping` would disable the
       // button forever with no turn_end coming to clear it.
       if (socket?.send({ type: "cancel" })) set({ stopping: true });
+      else void stopWithoutSocket();
     },
 
     updateArtifact: (artifactId, content) =>
@@ -2273,6 +2286,8 @@ export const useSession = create<SessionState>((set, get, api) => {
       const trimmed = text.trim();
       if (!trimmed || !get().busy) return false;
       if (!socket?.send({ type: "prompt", text: trimmed })) return false;
+      const { sessionId } = get();
+      if (sessionId) steersOf.set(sessionId, [...(steersOf.get(sessionId) ?? []), trimmed]);
       // Shown, as waiting, when the server says the agent took it.
       set((state) => ({ pendingSteers: [...state.pendingSteers, trimmed] }));
       return true;
@@ -2372,6 +2387,29 @@ async function storedSession(id: string): Promise<SessionSummary | null> {
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
+  }
+}
+
+/**
+ * Stop while the connection is down: the run goes on in the backend, which can be
+ * asked another way. The button did nothing then, and said nothing (B-330).
+ */
+async function stopWithoutSocket(): Promise<void> {
+  const { sessionId } = useSession.getState();
+  const run = useRuns
+    .getState()
+    .runs.find((item) => item.session_id === sessionId && ACTIVE_RUN_STATUSES.has(item.status));
+  try {
+    if (!run) throw new Error("no run is known for this task");
+    await backend.cancelRun(run.id);
+    // It ends once the connection is back and says so.
+    if (useSession.getState().sessionId === sessionId) useSession.setState({ stopping: true });
+  } catch {
+    toast({
+      level: "warning",
+      title: "Not stopped yet",
+      message: "Flow is reconnecting. Press Stop again in a moment.",
+    });
   }
 }
 
@@ -2487,13 +2525,14 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       // Sent from here as a prompt, and read by another window's run instead.
       const read = s.outgoing?.text === ev.text ? s.outgoing : null;
       const timeline = read ? withoutRefused(s.timeline, read) : s.timeline;
+      const own =
+        index >= 0 ||
+        read !== null ||
+        Boolean(s.sessionId && steersOf.get(s.sessionId)?.includes(ev.text));
       return {
         ...(read ? { outgoing: null } : {}),
         pendingSteers: index < 0 ? s.pendingSteers : s.pendingSteers.filter((_, i) => i !== index),
-        waitingMessages: [
-          ...s.waitingMessages,
-          { id: nextId(), text: ev.text, own: index >= 0 || read !== null },
-        ],
+        waitingMessages: [...s.waitingMessages, { id: nextId(), text: ev.text, own }],
         timeline,
       };
     }

@@ -686,6 +686,52 @@ async def test_a_freshness_window_never_leaves_no_sources():
     assert [item.url for item in result.rejected] == ["https://site3.org/p"]
 
 
+async def test_the_gate_keeps_everything_the_user_gave():
+    # A cover page scored below ten results and a linked page was "too old": the
+    # user's own sources left the run without a word (B-316, ADR-034).
+    class Reranker:
+        ready = True
+
+        async def scores(self, query: str, documents: list[str]) -> list[float]:
+            return [0.0 if "Contents" in text else 0.9 for text in documents]
+
+    mine = [
+        Candidate("attachment:f1", "report.pdf", "Contents 1 2 3", origin="user"),
+        Candidate(
+            "https://example.org/mine",
+            "Mine",
+            "Contents of an old page",
+            published="2019-03-01",
+            origin="user",
+        ),
+    ]
+    found = [
+        Candidate(f"https://site{n}.org/p", f"P{n}", f"text number {n}")
+        for n in range(30)
+    ]
+
+    for reranker in (Reranker(), None):
+        result = await gate(
+            "the latest numbers",
+            [*mine, *found],
+            keep=10,
+            freshness_days=30,
+            reranker=reranker,
+        )
+        assert [item.url for item in result.kept[:2]] == [item.url for item in mine]
+        assert len(result.kept) == 10
+
+    # More files than places: the user's all stay, and the web gets none.
+    files = [
+        Candidate(f"attachment:f{n}", f"{n}.pdf", f"file {n}", origin="user")
+        for n in range(12)
+    ]
+    result = await gate(
+        "q", [*files, *found], keep=10, freshness_days=None, reranker=None
+    )
+    assert len(result.kept) == 12
+
+
 def test_the_router_reads_the_model_or_falls_back_to_heuristics():
     route = parse_route(
         '```json\n{"mode":"research","intent":"news","fresh":"week",'

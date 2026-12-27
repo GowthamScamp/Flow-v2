@@ -19,6 +19,7 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import mimetypes
 import re
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -330,6 +331,10 @@ def _build_spa_csp(index_html: Path) -> str:
     * `style-src` needs 'unsafe-inline' because React sets inline style
       attributes for the context meter and plan progress bars. No equivalent
       allowance is made for script.
+    * `img-src` needs `blob:` because an attachment's bytes are fetched with the
+      token, which an <img> cannot send, and shown from memory. Without it no
+      picture showed, the one on the approval card included (B-319). Only this
+      page's own scripts can make such an address.
     * `font-src` needs `data:` because Vite inlines small font subsets as data
       URIs at build time; those bytes ship inside our own bundle.
     * `connect-src 'self'` also authorises the chat WebSocket: under CSP3 scheme
@@ -343,7 +348,7 @@ def _build_spa_csp(index_html: Path) -> str:
         "default-src 'self'; "
         f"script-src {script_src}; "
         "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; "
+        "img-src 'self' data: blob:; "
         "font-src 'self' data:; "
         "connect-src 'self'; "
         "object-src 'none'; "
@@ -352,6 +357,21 @@ def _build_spa_csp(index_html: Path) -> str:
         "frame-ancestors 'none'"
     )
 
+
+# On Windows, Python takes a file's type from the registry, where another program may
+# have called `.js` plain text. The page's own scripts were then refused, and the
+# window stayed empty (B-320).
+for _suffix, _type in {
+    ".css": "text/css",
+    ".html": "text/html",
+    ".js": "text/javascript",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+    ".ttf": "font/ttf",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+}.items():
+    mimetypes.add_type(_type, _suffix)
 
 _SPA_HEADERS: dict[str, str] = {}
 if _FRONTEND is not None:

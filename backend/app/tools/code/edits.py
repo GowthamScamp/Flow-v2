@@ -28,8 +28,18 @@ class Applied:
     fuzzy: int
 
 
-def apply_edits(content: str, edits: Sequence[object], *, exact: bool) -> Applied | str:
-    """Apply ``edits`` to ``content``; a message for the model when one cannot."""
+#: In place of the closest lines, for a file the user is asked about before it is read.
+NOT_QUOTED = (
+    "It may hold secrets, so its lines are not quoted here. Read it with read_file, "
+    "which asks the user, and copy old_string from it."
+)
+
+
+def apply_edits(
+    content: str, edits: Sequence[object], *, exact: bool, quote: bool = True
+) -> Applied | str:
+    """Apply ``edits`` to ``content``; a message for the model when one cannot, which
+    quotes the file's closest lines unless ``quote`` is off."""
 
     if not edits:
         return "edits is empty: give at least one old_string and new_string."
@@ -65,7 +75,8 @@ def apply_edits(content: str, edits: Sequence[object], *, exact: bool) -> Applie
         if not isinstance(outcome, Found):
             return (
                 f"edit {number}: old_string not found. Each edit is matched against "
-                f"the file as it was before any of them. {outcome.hint}"
+                "the file as it was before any of them. "
+                f"{outcome.hint if quote else NOT_QUOTED}"
             )
         fuzzy += 1
         spans.append((outcome.start, outcome.end, outcome.replacement, number))

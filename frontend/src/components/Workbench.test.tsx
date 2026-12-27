@@ -279,6 +279,19 @@ describe("Workbench keyboard shortcuts", () => {
     expect(startConversation).toHaveBeenCalledWith("coding");
   });
 
+  it("leaves Ctrl Shift C to the user's own shell (B-329)", () => {
+    // There it copies from the terminal; it put the last answer on the clipboard.
+    renderWorkbench();
+    const page = document.body.appendChild(document.createElement("div"));
+    page.innerHTML = '<div class="terminal-host"><textarea></textarea></div><p></p>';
+    // fireEvent says whether the page left the key alone.
+    const left = (selector: string) =>
+      fireEvent.keyDown(page.querySelector(selector)!, { key: "C", ctrlKey: true, shiftKey: true });
+    expect(left("textarea")).toBe(true);
+    expect(left("p")).toBe(false);
+    page.remove();
+  });
+
   it("stops the run on Esc from the message box, never from another field", () => {
     renderWorkbench();
     const stop = vi.fn();

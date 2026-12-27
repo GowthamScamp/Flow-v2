@@ -331,3 +331,57 @@ def test_the_coding_loop_offers_edits_only_with_the_flag(tmp_path: Path) -> None
     assert '"edits"' not in schema(HarnessFlags(multi_edit=False))
     # The app names no flags, and gets what ships.
     assert '"edits"' in schema(None)
+
+
+SECRETS = "STRIPE_SECRET_KEY=sk_live_abc123\nDB_PASSWORD=hunter2\nPORT=3000\n"
+#: Close enough for the file's own lines to be quoted back.
+NEARLY = "STRIPE_SECRET_KEY=\nDB_PASSWORD=\nPORT="
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"old_string": NEARLY, "new_string": "x"},
+        {"edits": [_pair(NEARLY, "x")]},
+        {"old_string": NEARLY, "new_string": "x", "replace_all": True},
+    ],
+)
+async def test_a_miss_in_a_secret_file_quotes_none_of_it(
+    tmp_path: Path, arguments: dict[str, Any]
+) -> None:
+    # The user is asked before read_file shows one; a failed edit showed it (B-313).
+    (tmp_path / ".env").write_text(SECRETS, encoding="utf-8")
+    (tmp_path / "plain.txt").write_text(SECRETS, encoding="utf-8")
+
+    secret = await _edit(_registry(tmp_path), file_path=".env", **arguments)
+    plain = await _edit(_registry(tmp_path), file_path="plain.txt", **arguments)
+
+    assert not secret.ok and not plain.ok
+    assert "sk_live" not in str(secret) and "hunter2" not in str(secret)
+    if "replace_all" not in arguments:
+        assert "read_file" in (secret.error or "")
+        assert "sk_live" in (plain.error or "")
+
+
+@pytest.mark.asyncio
+async def test_an_allowed_edit_of_a_secret_file_shows_no_other_line(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".env").write_text(SECRETS, encoding="utf-8")
+    registry = _registry(tmp_path)
+    asked: list[ApprovalRequest] = []
+
+    async def allow(request: ApprovalRequest) -> ApprovalDecision:
+        asked.append(request)
+        return ApprovalDecision(approved=True)
+
+    registry.context.approve = allow
+    result = await _edit(
+        registry, file_path=".env", old_string="PORT=3000", new_string="PORT=8080"
+    )
+
+    assert result.ok, result.error
+    assert len(asked) == 1
+    assert "PORT=8080" in (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "sk_live" not in str(result) and "hunter2" not in str(result)

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
-from ...sandbox.protected import write_rule
+from ...sandbox.protected import read_refusal_reason, write_rule
 from ..base import Tool, ToolContext, ToolResult
 from .diff import (
     WriteConflictError,
@@ -18,7 +18,7 @@ from .diff import (
     record_file_checkpoint,
     unified_diff,
 )
-from .edits import apply_edits
+from .edits import NOT_QUOTED, apply_edits
 from .gate import gate_write
 from .match import Found, locate, region_after, several_places
 from .workspace_files import (
@@ -122,6 +122,9 @@ class EditFileTool(Tool):
                 return ToolResult.failure(stale)
 
         content = snapshot.content
+        # Being allowed to change a file is not being allowed to read it: what is
+        # quoted below goes to the model, and read_file asks before it does (B-313).
+        unseen = read_refusal_reason(path, Path(ctx.workspace_dir or ".")) is not None
         #: Where the new text went, to show it: (start, length) for each change.
         #: None for replace_all.
         changed: list[tuple[int, int]] | None
@@ -136,6 +139,7 @@ class EditFileTool(Tool):
                 content,
                 edits if isinstance(edits, list) else [],
                 exact=ctx.exact_edits_only,
+                quote=not unseen,
             )
             if isinstance(applied, str):
                 return ToolResult.failure(f"{applied} {rel} was not changed.")
@@ -162,9 +166,8 @@ class EditFileTool(Tool):
             if count == 0:
                 outcome = await asyncio.to_thread(locate, content, old, new)
                 if not isinstance(outcome, Found):
-                    return ToolResult.failure(
-                        f"old_string not found in {rel}. {outcome.hint}"
-                    )
+                    hint = NOT_QUOTED if unseen else outcome.hint
+                    return ToolResult.failure(f"old_string not found in {rel}. {hint}")
                 updated = (
                     content[: outcome.start]
                     + outcome.replacement
@@ -270,11 +273,16 @@ class EditFileTool(Tool):
             + "\n\n".join(
                 region_after(updated, start, length) for start, length in changed
             )
-            if changed
+            if changed and not unseen
             else ""
         )
         summary = f"Edited {rel} ({where} replaced, sha256 {new_hash})."
-        if theirs:
+        if theirs and unseen:
+            summary = (
+                f"Edited {rel} (sha256 {new_hash}). {USERS_VERSION} It may hold "
+                "secrets, so what changed is not shown."
+            )
+        elif theirs:
             summary = (
                 f"Edited {rel} (sha256 {new_hash}). {USERS_VERSION} This is what "
                 f"changed, and nothing else did:\n{theirs}"

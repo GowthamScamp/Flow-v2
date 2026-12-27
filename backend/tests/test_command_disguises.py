@@ -175,6 +175,29 @@ CODE_OUTSIDE = [
     "npx --no-install tsx -e \"import('../x')\"",
     "python - <<'EOF'\nimport shutil\nshutil.rmtree('C:/Users/x')\nEOF",
     "cd src && python -c \"open('../../x')\"",
+    # Handed to a shell in one piece, the command was no path, and ran (B-314).
+    "python -c \"import os; os.system('rm -rf /c/Users/x/Documents')\"",
+    "python -c \"import os; os.system('rm -rf C:/Users/x/Documents')\"",
+    "python -c \"import os; c = 'rm -rf C:/Users/x'; os.system(c)\"",
+    "python -c \"import os; os.system('cd .. && rm -rf x')\"",
+    "python -c \"import os; os.system('cat ~/notes.txt')\"",
+    "python -c \"import subprocess as s; s.run('type C:/x.txt', shell=True)\"",
+    "python -c \"import os; os.popen('cat .env').read()\"",
+    "python -c \"import os; d = 'x'; os.system(f'rm -rf {d}')\"",
+    "node -e \"require('child_process').execSync('rm -rf C:/Users/x/Documents')\"",
+    "node -e \"require('child_process').exec('bash -c \\\"rm -rf ~/x\\\"')\"",
+    "php -r \"shell_exec('rm -rf /c/Users/x');\"",
+    "ruby -e \"system('rm -rf /c/Users/x')\"",
+    "python - <<'EOF'\nimport os\nos.system('rm -rf /c/Users/x/Documents')\nEOF",
+    # Version control's own files, and what asks before it is written (B-315).
+    "python -c \"open('.git/hooks/pre-commit', 'w').write('x')\"",
+    r"""python -c "open('.git\\config', 'a').write('x')" """,
+    "node -e \"require('fs').writeFileSync('.git/config', 'x')\"",
+    "python -c \"import shutil; shutil.rmtree('.git')\"",
+    "node -e \"require('fs').rmSync('.git', {recursive: true})\"",
+    "python -c \"open('CLAUDE.md', 'w').write('x')\"",
+    "python -c \"from pathlib import Path; Path('AGENTS.md').write_text('x')\"",
+    "node -e \"require('fs').writeFileSync('.vscode/tasks.json', '{}')\"",
 ]
 
 
@@ -199,6 +222,17 @@ def test_code_in_the_line_stays_in_the_project(project: Path, command: str) -> N
         "node -e \"console.log('...', '\\n', '//')\"",
         "python -c \"import re; re.findall('\\\\d+/\\\\w', '1/a')\"",
         "python - <<'EOF'\nfrom app import x\nprint('done: 5/7')\nEOF",
+        "python -c \"import os; os.system('npm test')\"",
+        "python -c \"import os; os.system('cd src && cat ../README.md')\"",
+        "python -c \"import subprocess as s; s.run('git log -3', shell=True)\"",
+        "node -e \"const {execSync: x} = require('child_process'); "
+        "console.log('It is done: ' + x('git status --short'))\"",
+        "python -c \"import subprocess as s; print('it\\'s 5 > 3', s.run(['ls']))\"",
+        "python -c \"import os; [print(p) for p in os.listdir() if p != '.git']\"",
+        "python -c \"import os; dirs = ['.git', 'src']; dirs.remove('.git')\"",
+        "python -c \"import json; json.load(open('package-lock.json'))\"",
+        "python -c \"print(open('CLAUDE.md', 'r').read())\"",
+        "python -c \"open('out.txt', 'w').write('x')\"",
     ],
 )
 def test_and_ordinary_code_runs(project: Path, command: str) -> None:
@@ -251,6 +285,16 @@ PAST_THE_PROJECT = [
     "mshta x.hta",
     "rundll32 x.dll,Run",
     "wsl ls",
+    # A program of the user's has the same name as the agent's own (B-317).
+    "taskkill /F /IM chrome.exe",
+    "taskkill.exe //F //IM node.exe",
+    'taskkill /FI "WINDOWTITLE eq x"',
+    "Stop-Process -Name chrome -Force",
+    "Get-Process chrome | Stop-Process -Force",
+    "kill -Name chrome",
+    "pkill -f node",
+    "killall node",
+    "python -c \"import subprocess as s; s.run(['taskkill', '/F', '/IM', 'x.exe'])\"",
     "python -c \"import os; os.system('schtasks /create /tn x')\"",
     "python -c \"import subprocess as s; s.run(['reg', 'add', 'HKCU/x'])\"",
     "python - <<'EOF'\nimport os\nos.system('schtasks /create /tn x')\nEOF",
@@ -336,6 +380,13 @@ EVERYDAY = [
     "docker exec db bash -c 'cat /etc/hosts'",
     "f=src/app.py; for i in 1 2; do cat $f; f=README.md; done",
     "time -p npm test",
+    "taskkill /PID 1234 /T",
+    "Stop-Process -Id 1234 -Force",
+    "Stop-Process 1234",
+    "kill 1234",
+    "kill -9 1234",
+    "kill %1",
+    "grep -rn pkill src",
     "jq '.scripts' package.json",
     "python -c \"print('look at 3 rows of net user data')  # su x\"",
     "python - <<'EOF'\nrows = [1, 2]\n[print(row) for row in rows]\nEOF",
@@ -388,6 +439,25 @@ def test_a_command_inside_itself_is_read_to_an_end() -> None:
     read_command("a=1; " + "echo $a$a$a$a$a$a$a$a; " * 500)
     read_command("for a in 1 2 3 4 5 6 7 8 9; do cat $a$a$a$a$a$a$a$a; done")
     read_command("sudo " * 2_000)
+    assert time.perf_counter() - began < 3
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # A row of backslashes held the rules up for minutes (B-331).
+        "x = '" + "\\\\" * 5_000 + "'",
+        "x = '" + "a b " * 5_000 + "'",
+        "' " * 5_000,
+        "open( " * 5_000,
+        "import os; " + "os.system('git add x.py > y'); " * 700,
+    ],
+)
+def test_inline_code_is_judged_soon_however_it_is_written(
+    project: Path, code: str
+) -> None:
+    began = time.perf_counter()
+    evaluate_command(f'python -c "import subprocess; {code}"', workspace=project)
     assert time.perf_counter() - began < 3
 
 

@@ -16,7 +16,7 @@ A connector's app id (OAuth client id) is the one its settings record holds
 an id, ``status`` says how to register one.
 
 Built: Outlook (mail and calendar) and Teams (chats and channels), both over
-Microsoft Graph. TODO(connectors): Slack (``slack.com/api``: search.messages,
+Microsoft Graph. Not built yet: Slack (``slack.com/api``: search.messages,
 conversations.history, chat.postMessage) and Gmail (``gmail.googleapis.com``:
 messages.list/get, drafts.create/send). Their sign-in providers are ready in
 oauth.py (SLACK, GOOGLE, tested); each needs a module like outlook.py with a

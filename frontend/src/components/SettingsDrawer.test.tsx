@@ -1,14 +1,16 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Bootstrap } from "../api/types";
 import { modalIsOpen } from "../lib/shortcuts";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { SettingsDrawer } from "./SettingsDrawer";
 
-vi.mock("../store/app", () => ({
-  useApp: (selector: (state: { refresh: () => Promise<void> }) => unknown) =>
-    selector({ refresh: vi.fn(async () => undefined) }),
-}));
+vi.mock("../store/app", () => {
+  const state = { bootstrap: null, refresh: vi.fn(async () => undefined) };
+  const useApp = (selector: (value: typeof state) => unknown) => selector(state);
+  // The stores that keep what is typed follow the privacy setting.
+  return { useApp: Object.assign(useApp, { getState: () => state, subscribe: () => vi.fn() }) };
+});
 
 const bootstrap = {
   settings: {
@@ -99,6 +101,35 @@ describe("SettingsDrawer", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.keyDown(record, { key: "Escape", code: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("stays open when a notice above it is answered (B-324)", async () => {
+    const onClose = vi.fn();
+    const notices = mountBackdropElement();
+    notices.className = "toast-stack";
+    const read = notices.appendChild(document.createElement("p"));
+    const dismiss = notices.appendChild(document.createElement("button"));
+    dismiss.onclick = () => dismiss.remove();
+    const page = mountBackdropElement();
+    mounted.push(notices, page);
+    render(<SettingsDrawer bootstrap={bootstrap} open section="appearance" onClose={onClose} />);
+    // Radix listens from the next tick on, and answers a click on the one after it.
+    const tick = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+    const click = async (element: HTMLElement) => {
+      // jsdom's own has no button, and Radix waits for the click of the left one only.
+      fireEvent(element, new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+      fireEvent.click(element);
+      await tick();
+    };
+    await tick();
+
+    await click(read);
+    await click(dismiss);
+    expect(dismiss.isConnected).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await click(page);
     expect(onClose).toHaveBeenCalledOnce();
   });
 

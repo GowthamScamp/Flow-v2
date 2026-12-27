@@ -136,7 +136,7 @@
   --text-faint: #575f5a;
   --flow-accent-400: #4ade80;
   --flow-accent-500: #22a35c;
-  --flow-accent-600: #15803d;
+  --flow-accent-600: #127236;
 }
 
 [data-theme-family="forest"].dark,
@@ -165,7 +165,7 @@
   --text-faint: #625b50;
   --flow-accent-400: #f0a868;
   --flow-accent-500: #d97b28;
-  --flow-accent-600: #b45f18;
+  --flow-accent-600: #954c10;
 }
 
 [data-theme-family="sand"].dark,
@@ -217,23 +217,31 @@
  * controls always use the 600 step (`--flow-accent-600`), in both themes:
  * `--accent` resolves to the light 400 step in dark mode, where white text fell
  * to ~3:1. Most 600 steps carry white at 4.5:1 or better; teal and amber do not,
- * so they take a dark ink in both themes. */
+ * so they take a dark ink in both themes.
+ *
+ * `--accent` is the accent as text: links, chosen items, icons. On light
+ * surfaces a 600 step is too faint for that (amber reached 2.6:1, B-312), so
+ * each accent names a deeper tone of itself. Light mode only: `.dark` in
+ * styles.css, which loads later, sets the 400 step for the dark mode. */
 [data-accent="blue"] {
   --flow-accent-400: #60a5fa;
   --flow-accent-500: #3b82f6;
   --flow-accent-600: #2563eb;
+  --accent: #1d4ed8;
 }
 
 [data-accent="violet"] {
   --flow-accent-400: #a78bfa;
   --flow-accent-500: #8b5cf6;
   --flow-accent-600: #7c3aed;
+  --accent: #6d28d9;
 }
 
 [data-accent="teal"] {
   --flow-accent-400: #2dd4bf;
   --flow-accent-500: #14b8a6;
   --flow-accent-600: #0d9488;
+  --accent: #0c6b64;
   /* White on #0d9488 is ~3.7:1; this is 4.7:1. */
   --accent-ink: #021a17;
   --accent-fill-hover: color-mix(in srgb, var(--flow-accent-600) 88%, #ffffff);
@@ -243,6 +251,7 @@
   --flow-accent-400: #fbbf24;
   --flow-accent-500: #f59e0b;
   --flow-accent-600: #d97706;
+  --accent: #9a4a08;
   /* White on #d97706 is ~3.4:1, below AA for body text. Amber is the one ramp
      in the set light enough to need a dark foreground on a filled control. */
   --accent-ink: #291a04;
@@ -253,4 +262,5 @@
   --flow-accent-400: #fb7185;
   --flow-accent-500: #f43f5e;
   --flow-accent-600: #e11d48;
+  --accent: #b3113a;
 }

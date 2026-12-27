@@ -15,9 +15,12 @@ import type { Section } from "./settingsSections";
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(async () => undefined) }));
 
-vi.mock("../store/app", () => ({
-  useApp: (selector: (state: object) => unknown) => selector({ refresh, bootstrap: null }),
-}));
+vi.mock("../store/app", () => {
+  const state = { refresh, bootstrap: null };
+  const useApp = (selector: (value: object) => unknown) => selector(state);
+  // The stores that keep what is typed follow the privacy setting.
+  return { useApp: Object.assign(useApp, { getState: () => state, subscribe: () => vi.fn() }) };
+});
 
 vi.mock("../api/client", () => ({
   backend: {

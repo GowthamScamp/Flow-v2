@@ -492,3 +492,42 @@ test("at twice the text size Code is still whole, and a turn can be rolled back 
   const after = await api<typeof settings>(request, "GET", "/settings");
   expect(after.appearance).toEqual(settings.appearance);
 });
+
+for (const width of [1920, 1280, 900]) {
+  test(`a notice raised in Settings is in front of it, at ${width}px`, async ({ browser }) => {
+    // Importing a file answers with one, and it lay behind the window (B-324).
+    const { context, page } = await openApp(browser, { width, height: 800 }, "light", 36);
+    try {
+      await page.goto("/settings/chat");
+      const input = page.getByLabel("Import a task or session file");
+      await input.setInputFiles({
+        name: "notes.json",
+        mimeType: "application/json",
+        buffer: Buffer.from("[]"),
+      });
+      const notice = page.locator(".toast", { hasText: "Could not import the file" });
+      await expect(notice).toBeVisible();
+      await notice.evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      );
+      const inFront = (selector: string) =>
+        page.locator(selector).evaluate((element) => {
+          const { left, top, right, bottom } = element.getBoundingClientRect();
+          return [
+            [left + 4, top + 4],
+            [right - 4, bottom - 4],
+            [(left + right) / 2, (top + bottom) / 2],
+          ].every(([x, y]) => element.contains(document.elementFromPoint(x, y)));
+        });
+      expect(await inFront(".toast")).toBe(true);
+      expect(await inFront('[aria-label="Close Settings"]')).toBe(true);
+
+      // Answering it leaves Settings open.
+      await notice.getByRole("button", { name: "Dismiss: Could not import the file" }).click();
+      await expect(notice).toHaveCount(0);
+      await expect(page.locator(".settings-drawer")).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+}

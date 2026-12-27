@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,6 +40,47 @@ def test_every_response_has_security_and_request_headers(path):
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert len(response.headers["X-Request-ID"]) == 32
     assert "object-src 'none'" in response.headers["Content-Security-Policy"]
+
+
+def test_the_page_may_show_pictures_it_fetched_itself(tmp_path):
+    # An attachment is fetched with the token and shown from memory (B-319).
+    from app.main import _build_spa_csp
+
+    page = tmp_path / "index.html"
+    page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
+    rules = dict(
+        part.strip().split(" ", 1) for part in _build_spa_csp(page).split(";") if part
+    )
+    assert rules["img-src"].split() == ["'self'", "data:", "blob:"]
+    # Nothing else may come from there: a script above all.
+    assert [name for name, value in rules.items() if "blob:" in value] == ["img-src"]
+
+
+def test_the_page_keeps_its_file_types_whatever_windows_says():
+    # Another program had called `.js` plain text in the registry: the browser
+    # refused the page's scripts, and the window stayed empty (B-320).
+    script = """
+import mimetypes
+real = mimetypes.MimeTypes.read_windows_registry
+def read(self, strict=True):
+    for suffix in (".js", ".css", ".svg"):
+        self.add_type("text/plain", suffix, strict)
+mimetypes.MimeTypes.read_windows_registry = read
+mimetypes.init()
+mimetypes.add_type("text/plain", ".js")
+assert mimetypes.guess_type("a.js")[0] == "text/plain"
+import app.main
+print(*(mimetypes.guess_type("a" + x)[0] for x in (".js", ".css", ".svg")))
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).parents[1],
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["text/javascript", "text/css", "image/svg+xml"]
 
 
 def test_error_code_registry_is_in_the_generated_contract():

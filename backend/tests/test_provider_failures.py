@@ -69,6 +69,10 @@ def test_whole_calls_that_share_an_index_stay_separate_calls():
         ("list_dir", {}),
     ]
     assert len({call.id for call in done}) == 3
+    # The next reply's first call is another call: outputs are kept by id (B-318).
+    after = ToolCallAccumulator(id_prefix="ollama_call")
+    after.add([{"function": {"name": "read_file", "arguments": {}}}])
+    assert after.finish()[0].id not in {call.id for call in done}
 
 
 def test_fragments_with_ids_of_their_own_at_one_index_stay_separate_calls():

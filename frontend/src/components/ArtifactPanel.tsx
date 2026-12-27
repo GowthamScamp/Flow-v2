@@ -320,7 +320,9 @@ export function ArtifactPanel({
           id="artifact-panel-graph"
           aria-labelledby="artifact-tab-graph"
         >
+          {/* Another folder's map starts at its own top, not at a file of the last one. */}
           <GraphPanel
+            key={workspace.id}
             workspaceId={workspace.id}
             onOpenFile={(path, line) => {
               // The editor is in another tab, which is not mounted yet: the

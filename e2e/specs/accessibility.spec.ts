@@ -321,6 +321,57 @@ test.describe("accessibility", () => {
     await context.close();
   });
 
+  for (const scheme of ["light", "dark"] as const) {
+    test(`links are readable in every theme with every accent, in ${scheme}`, async ({
+      browser,
+    }) => {
+      // The stylesheets' values are checked in palette-contrast.test.ts; this
+      // is what the page paints once they are all loaded, in order (B-312).
+      const { context, page } = await openApp(browser, { width: 1280, height: 800 }, scheme);
+      try {
+        await settle(page, "/work/new");
+        await page.locator("textarea.composer-input").waitFor();
+        const painted = await page.evaluate(() => {
+          const html = document.documentElement;
+          const probe = document.body.appendChild(document.createElement("i"));
+          const light = (color: string) => {
+            const [r, g, b] = (color.match(/[\d.]+/g) ?? []).map((part) => {
+              const share = Number(part) / 255;
+              return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const found: { name: string; link: string; contrast: number }[] = [];
+          for (const family of ["", "classic", "aurora", "forest", "sand", "mono"])
+            for (const accent of ["", "blue", "violet", "teal", "amber", "rose"]) {
+              if (family) html.dataset.themeFamily = family;
+              else delete html.dataset.themeFamily;
+              if (accent) html.dataset.accent = accent;
+              else delete html.dataset.accent;
+              for (const surface of ["ground", "surface", "surface-raised", "surface-subtle"]) {
+                probe.style.cssText = `transition: none; color: var(--accent); background: var(--${surface})`;
+                const { color, backgroundColor } = getComputedStyle(probe);
+                const [high, low] = [light(color), light(backgroundColor)].sort((a, b) => b - a);
+                found.push({
+                  name: `${family || "flow"}, ${accent || "its own accent"}, ${surface}`,
+                  link: color,
+                  contrast: (high + 0.05) / (low + 0.05),
+                });
+              }
+            }
+          probe.remove();
+          return found;
+        });
+        expect(painted).toHaveLength(6 * 6 * 4);
+        // Flow and Mono, Forest and Sand, and five accents: each has its own.
+        expect(new Set(painted.map((item) => item.link)).size).toBeGreaterThanOrEqual(9);
+        expect(painted.filter((item) => !(item.contrast >= 4.5))).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
   test("a Windows contrast theme still shows which row is chosen", async ({ browser }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
     try {

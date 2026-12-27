@@ -30,6 +30,7 @@ _SETTINGS = "changes settings outside this project"
 _ACCOUNTS = "reads or changes your saved sign-ins"
 _RIGHTS = "runs with more rights than Flow has"
 _SCRIPTS = "starts a Windows program that can run anything from anywhere"
+_CLOSES = "closes programs by name, and yours may be among them"
 
 #: Each is looked for at the start of a command, and of a command that inline code has
 #: in a string.
@@ -132,6 +133,13 @@ _CHANGES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             r"(?:mshta|rundll32|regsvr32|wscript|cscript|cmstp|msiexec|hh|odbcconf"
             r"|installutil|forfiles|pcalua)\b(?=\s)",
             _SCRIPTS,
+        ),
+        # By number is how the agent ends one it started itself.
+        (r"taskkill\b.*\s/+(?:im|fi)\b|(?:pkill|killall)\b(?=\s)", _CLOSES),
+        (
+            r"(?:stop-process|spps)\b(?!.*\s-id\b)(?!\s+[\d$])"
+            r"|kill\s+-(?:process)?name\b",
+            _CLOSES,
         ),
         (
             r"wsl\b(?=\s+(?!(?:-l|--list|--status|--version)\b))",
@@ -242,7 +250,8 @@ def changes_the_system(parsed: ParsedCommand, lines: Sequence[str]) -> str | Non
     return None
 
 
-_STRING = re.compile(r"""(["'`])((?:\\.|(?!\1).){1,500}?)\1""", re.DOTALL)
+#: A backslash is read one way only: with two, a long row of them never came to an end.
+_STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\]){1,500}?)\1""", re.DOTALL)
 _NEXT_COMMAND = re.compile(r"&&|\|\||[;|\n]|\s/c\s")
 _MAX_STRINGS = 300
 

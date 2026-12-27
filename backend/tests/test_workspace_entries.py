@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import stat
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -102,6 +103,22 @@ def test_create_never_overwrites_an_existing_file(api_client, workspace):
     assert (workspace / "src" / "main.py").read_text(
         encoding="utf-8"
     ) == "print('hi')\n"
+
+
+def test_a_rename_may_change_only_the_case(api_client, workspace):
+    # On Windows both names are one path, and nothing happened (B-321).
+    for old, new in (("src/main.py", "src/Main.py"), ("src", "Src")):
+        response = _rename(api_client, path=old, new_path=new)
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {"path": new, "previous_path": old, "renamed": True}
+        parent = workspace / Path(new).parent
+        assert Path(new).name in [entry.name for entry in parent.iterdir()]
+    assert (workspace / "Src" / "Main.py").read_text(
+        encoding="utf-8"
+    ) == "print('hi')\n"
+    same = _rename(api_client, path="Src/Main.py", new_path="Src/Main.py")
+    assert same.json()["renamed"] is False
 
 
 def test_renames_a_file(api_client, workspace):

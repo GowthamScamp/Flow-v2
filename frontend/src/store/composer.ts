@@ -1,5 +1,7 @@
 import { create } from "zustand";
+import { keepsHistory } from "../lib/keepsHistory";
 import type { AttachmentInfo } from "../ws/events";
+import { useApp } from "./app";
 
 const DRAFT_PREFIX = "flow:prompt-draft:";
 
@@ -34,10 +36,14 @@ export function addToDraft(context: string, text: string): void {
 const DEFAULT_CONTEXT = "draft:coding";
 
 function storageKey(context: string): string {
-  return `${DRAFT_PREFIX}${encodeURIComponent(context).slice(0, 240)}`;
+  // Cut before it is encoded: half an escape could not be read back.
+  return `${DRAFT_PREFIX}${encodeURIComponent(context.slice(0, 80))}`;
 }
 
-/** Drafts that storage did not take (it is full, or blocked), for this window. */
+/**
+ * Drafts for this window only: storage did not take them (it is full, or
+ * blocked), or history is off (Settings, Privacy) and nothing typed is stored.
+ */
 const unstored = new Map<string, string>();
 
 function readDraft(context: string): string {
@@ -50,8 +56,17 @@ function readDraft(context: string): string {
   }
 }
 
+function mayStore(): boolean {
+  return keepsHistory(useApp.getState().bootstrap);
+}
+
 function persistDraft(context: string, draft: string): void {
   try {
+    if (draft && !mayStore()) {
+      localStorage.removeItem(storageKey(context));
+      unstored.set(context, draft);
+      return;
+    }
     if (draft) localStorage.setItem(storageKey(context), draft);
     else localStorage.removeItem(storageKey(context));
     unstored.delete(context);
@@ -61,6 +76,22 @@ function persistDraft(context: string, draft: string): void {
     unstored.set(context, draft);
   }
 }
+
+// Switching history off takes away what is already stored, and leaves it in the box.
+useApp.subscribe((state, previous) => {
+  if (state.bootstrap === previous.bootstrap || mayStore()) return;
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(DRAFT_PREFIX)) continue;
+      const draft = localStorage.getItem(key);
+      const context = decodeURIComponent(key.slice(DRAFT_PREFIX.length));
+      if (draft && !unstored.has(context)) unstored.set(context, draft);
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage is blocked: there is nothing in it to take out.
+  }
+});
 
 /** What was typed and attached in a task's box and never sent. */
 export interface UnsentDraft {

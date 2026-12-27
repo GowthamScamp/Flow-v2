@@ -187,6 +187,13 @@ test.describe("acceptance (scripted model)", () => {
         .or(page.locator('[aria-label="Attached files"]'));
       await expect(attached.first()).toContainText("figures.pdf");
       await expect(attached.first()).toContainText("pixel.png");
+      // The picture itself, not only its name: the page's rules refused it (B-319).
+      const drawn = () =>
+        page
+          .locator('[aria-label="Attached files"] img')
+          .first()
+          .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0);
+      await expect.poll(drawn).toBe(true);
 
       // What the model received: the PDF's text and the image as an image.
       const log = (await (await request.get(`${LLM_BASE_URL}/log`)).json()) as {
@@ -201,6 +208,7 @@ test.describe("acceptance (scripted model)", () => {
       await expect(page.locator('[aria-label="Attached files"]').first()).toContainText(
         "figures.pdf",
       );
+      await expect.poll(drawn).toBe(true);
       await context.close();
     } finally {
       await restoreSettings(request, settings);

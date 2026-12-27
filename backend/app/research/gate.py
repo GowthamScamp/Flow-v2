@@ -171,7 +171,8 @@ async def gate(
         if item.origin != "user":
             item.url = plain_url(item.url)
         item.tier = tier_of(key)
-        if _too_old(item.published, freshness_days, moment):
+        # What the user gave is not for a rule to drop (ADR-034).
+        if item.origin != "user" and _too_old(item.published, freshness_days, moment):
             stale.append(item)
             continue
         unique.append(item)
@@ -208,7 +209,9 @@ async def gate(
             + 0.1 * recency_score(item.published, now=moment),
             4,
         )
-    unique.sort(key=lambda item: item.score, reverse=True)
+    # The user's own files and links come first, all of them: a cover page or an old
+    # date scores low, and pages the search found took their places (B-316).
+    unique.sort(key=lambda item: (item.origin == "user", item.score), reverse=True)
 
     kept: list[Candidate] = []
     per_host: dict[str, int] = {}
@@ -219,7 +222,7 @@ async def gate(
                 Rejected(item.url, f"more than {per_domain} results from {host}")
             )
             continue
-        if len(kept) >= keep:
+        if len(kept) >= keep and item.origin != "user":
             rejected.append(Rejected(item.url, "ranked below the sources kept"))
             continue
         per_host[host] = per_host.get(host, 0) + 1

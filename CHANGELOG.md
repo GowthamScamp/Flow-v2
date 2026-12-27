@@ -11,6 +11,30 @@ Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
 ADR-062 to ADR-087 and the [threat model](docs/v3/THREAT_MODEL.md).
 
+### Final check (2026-12-27)
+
+The code was gone through once more before release. What it found is in the [AUDIT](AUDIT.md) as B-312 to B-331.
+
+- **Pictures are shown.** Attached images and screenshots stayed empty, also on the card that asks before Flow clicks in
+  an app.
+- **Flow opens on every Windows computer.** Where another program had changed what Windows says a `.js` file is, the
+  window stayed empty.
+- **A failed edit no longer shows the model what is in a secret file** such as `.env`. Reading one still asks you.
+- **Full auto asks about more:** a command hidden in inline code (`python -c "os.system('…')"`), inline code that writes into
+  `.git`, and closing programs by name, which could close yours.
+- **Research keeps your own files and links.** Search results could push them out.
+- **With history off, what you type and queue is not stored** on the computer either.
+- **Notices are in front of Settings,** so importing a conversation says how it went.
+- **Code pasted after `/explain`, `/fix` and the others** keeps its lines and indentation.
+- **A waiting message comes back to the box on Stop** also after you looked at another task, and Stop works while Flow is
+  reconnecting.
+- Smaller ones: renaming a file to change only its case works; a workbook cannot be given a link to another one; the code
+  map starts over in another folder; Ctrl+Shift+C in your own shell is the shell's.
+- **Links are easier to read in light mode** in Sand and Forest, and in every theme with the amber, teal, rose or blue
+  accent. Buttons keep the accent you chose (B-312).
+- **Corrected:** several edits in one step do not save time or tokens. The saving measured on 2026-12-12 came from one
+  task ([report](docs/evals/2026-12-12-phase1-engine.md)).
+
 ### One frame around the page (2026-12-27)
 
 - **The title row and the sidebar are one frame (ADR-087),** and the page sits in it a shade lighter, behind a thin line

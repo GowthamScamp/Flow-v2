@@ -29,10 +29,12 @@ if TYPE_CHECKING:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
-#: Formula functions that reach outside the workbook, and DDE's ``cmd|'...'``.
+#: Formula functions that reach outside the workbook, DDE's ``cmd|'...'``, and a cell of
+#: another workbook: ``[a.xlsx]S!A1``, or in quotes with its folder in front.
 _OUTSIDE = re.compile(
     r"\b(WEBSERVICE|FILTERXML|HYPERLINK|RTD|DDE|DDEAUTO|CALL|REGISTER|EXEC|"
-    r"IMPORTXML|IMPORTDATA|IMPORTHTML|IMPORTRANGE|IMAGE)\s*\(|\|",
+    r"IMPORTXML|IMPORTDATA|IMPORTHTML|IMPORTRANGE|IMAGE)\s*\(|\|"
+    r"|\[[^\]]+\][\w .()-]*'?!|'[^']*[\\/][^']*'!",
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r"[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")

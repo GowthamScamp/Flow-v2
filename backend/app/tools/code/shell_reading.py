@@ -8,7 +8,9 @@
 - the command inside ``bash -c``, ``cmd /c``, ``powershell -Command`` and ``eval``
   is read as commands of the line;
 - a program started by another one (``sudo``, ``timeout``, ``xargs``) is read too;
-- a word with backslashes in it is read as Bash does as well: without them.
+- a word with backslashes in it is read as Bash does as well: without them;
+- a command that inline code gives to a shell (``node -e "execSync('...')"``) is
+  read as well.
 
 What it still cannot follow stays in the words, where ``is_decided_elsewhere`` finds
 it, or makes the whole line ``opaque``. The caller asks about both.
@@ -484,8 +486,18 @@ class _Reader:
         if depth < _MAX_DEPTH:
             for inner in _started_by(item):
                 self.take(self.apart(inner), depth + 1)
+            for text, given in _commands_in(item):
+                if given or parse_command(text).opaque is None:
+                    self.inside(item, _Inner(text, 0), depth, other_reading=True)
 
-    def inside(self, item: SimpleCommand, found: _Inner, depth: int) -> None:
+    def inside(
+        self,
+        item: SimpleCommand,
+        found: _Inner,
+        depth: int,
+        *,
+        other_reading: bool = False,
+    ) -> None:
         if depth >= _MAX_DEPTH:
             self.opaque = self.opaque or "shells nested too deeply"
             return
@@ -503,6 +515,7 @@ class _Reader:
                     language=found.language,
                     piped=inner.piped or (at == 0 and item.piped),
                     fed=item.fed,
+                    other_reading=other_reading,
                 ),
                 depth + 1,
             )
@@ -620,6 +633,43 @@ def code_in(item: SimpleCommand) -> list[str]:
         elif word.startswith(("--eval=", "--print=")):
             found.append(word.split("=", 1)[1])
     return found
+
+
+#: What starts another program, in the languages above.
+_STARTS_A_PROGRAM = (
+    r"\b(?:system|popen\w*|exec\w*|spawn\w*|subprocess|check_(?:call|output)"
+    r"|get(?:status)?output|shell_exec|passthru|proc_open|create_subprocess\w*)\b"
+)
+_STARTS = re.compile(_STARTS_A_PROGRAM, re.IGNORECASE)
+#: The first argument of one of those is a command, whatever it looks like.
+_GIVEN = re.compile(rf"{_STARTS_A_PROGRAM}[\w.]*\s*\(\s*[fru]{{0,2}}$", re.IGNORECASE)
+_TEXT_IN_CODE = re.compile(
+    r"""([bfru]{0,2})(["'`])((?:\\.|(?!\2)[^\\\n]){1,2000})\2""", re.IGNORECASE
+)
+_MAX_TEXTS = 50
+
+
+def _commands_in(item: SimpleCommand) -> list[tuple[str, bool]]:
+    """What the strings of inline code could start, when the code starts programs at
+    all, and whether each is certainly one: ``cmd = 'rm -rf x'`` may be used later.
+
+    A name alone, or a list of words, is judged where the paths in strings are.
+    """
+
+    found: list[tuple[str, bool]] = []
+    for code in code_in(item):
+        if not _STARTS.search(code):
+            continue
+        for text in _TEXT_IN_CODE.finditer(code):
+            # As the code reads it: ``\\\\`` is one backslash, and ``\\'`` a quote.
+            command = re.sub(r"\\([\\\"'`])", r"\1", text[3]).strip()
+            if "f" in text[1].lower():
+                # Python's ``f"rm -rf {folder}"``: the code decides that part.
+                command = re.sub(r"(?<!\{)\{[^{}]+\}(?!\})", "${decided}", command)
+            if " " in command:
+                before = code[max(0, text.start() - 60) : text.start()]
+                found.append((command, _GIVEN.search(before) is not None))
+    return found[:_MAX_TEXTS]
 
 
 def commands_as_code(parsed: ParsedCommand) -> Iterator[str]:

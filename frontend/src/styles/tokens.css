@@ -112,6 +112,7 @@
   --z-popover: 60;
   --z-dialog-backdrop: 70;
   --z-dialog: 71;
+  --z-notice: 75; /* above Settings, which raises some of them; below every question */
   --z-palette-backdrop: 80;
   --z-palette: 81;
   --z-modal-backdrop: 90;

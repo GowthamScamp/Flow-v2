@@ -217,6 +217,22 @@ describe("ArtifactPanel", () => {
     expect(seen[0]).toMatchObject({ workspaceId: "w1", path: "src/deep.ts", line: 42 });
   });
 
+  it("starts the map over for another folder (B-327)", () => {
+    // It asked the new folder for a file of the last one.
+    useApp.setState({ artifactTab: "graph" });
+    const panel = (id: string) => (
+      <ConfirmProvider>
+        <ArtifactPanel workspace={{ ...(workspace as object), id } as never} mode="coding" />
+      </ConfirmProvider>
+    );
+    const { rerender } = render(panel("w1"));
+    const first = screen.getByText("Open from the map");
+    rerender(panel("w1"));
+    expect(screen.getByText("Open from the map")).toBe(first);
+    rerender(panel("w2"));
+    expect(screen.getByText("Open from the map")).not.toBe(first);
+  });
+
   it("gives a Work task its documents under In use, and no coding surfaces", async () => {
     useApp.setState({ artifactTab: "library" });
     useSession.setState({

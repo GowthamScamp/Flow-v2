@@ -67,7 +67,7 @@ The newest observation may take a quarter of the window, cut from the middle (`a
 ## What stops a command
 
 The line is read first as the shell will read it (`tools/code/shell_parse.py`, `tools/code/shell_reading.py`): the command
-inside `bash -c`, `cmd /c`, `powershell -Command` and `eval`, the program behind `sudo`, `timeout` and `xargs`, a variable set
+inside `bash -c`, `cmd /c`, `powershell -Command` and `eval`, or given to a shell by inline code (`os.system('…')`, `execSync('…')`), the program behind `sudo`, `timeout` and `xargs`, a variable set
 in the same line, and a word with its spare backslashes gone (`r\m` is `rm`). The text of a here-document is text,
 except for a `$( )` that runs in it, and a script the same line starts. Then, in this order
 (`tools/code/run_command.py`, `tools/code/policy.py`):
@@ -88,6 +88,8 @@ except for a `$( )` that runs in it, and a script the same line starts. Then, in
      (`tools/code/git_history.py`); no answer within 2 seconds counts as a yes. The `git` tool asks the same way.
    - **Past the project** (`tools/code/system_changes.py`): scheduled tasks, services, the registry, Windows' protections,
      global Git and npm settings, saved sign-ins, `sudo` and `runas`, WSL, and programs that run scripts from anywhere.
+     Closing programs by name as well (`taskkill /IM`, `pkill`): yours may be among them. By number does not ask.
+   - **Protected files in inline code:** anything inside `.git`, and writing a file that asks first (`CLAUDE.md`, a lockfile).
 3. **Destructive:** asks, even if its prefix is listed.
 4. **Listed:** every part of the command is on the workspace's list and stays inside it, so it runs unasked. Auto starts from
    `DEFAULT_SAFE_COMMANDS`, and "Always allow" adds to it. The server works the prefix out from the command.
@@ -106,7 +108,8 @@ under a name such as `API_KEY` or `password` count, and under a name that may me
 those that look like a secret. To see one, `read_file` asks the user.
 
 Files are protected separately (`sandbox/protected.py`): `.git` and the app's data folder are refused, while `.env`, keys and
-credentials (`.envrc`, `.pgpass` and `.kube` among them) ask before they are read, searched or written.
+credentials (`.envrc`, `.pgpass` and `.kube` among them) ask before they are read, searched or written. `edit_file` never
+quotes such a file's lines back, whether the edit was made or not.
 
 ### What is enforced, and what is not
 
