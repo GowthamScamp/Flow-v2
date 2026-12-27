@@ -291,6 +291,81 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
+for (const scheme of ["light", "dark"] as const) {
+  test(`the desktop title strip and the sidebar are one frame around the page, in ${scheme}`, async ({
+    browser,
+  }) => {
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      scheme,
+      36,
+    );
+    const look = (selector: string) =>
+      page.locator(selector).evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          ground: style.backgroundColor,
+          top: style.borderTopWidth,
+          left: style.borderLeftWidth,
+          corner: style.borderTopLeftRadius,
+          line: style.borderTopColor,
+        };
+      });
+    try {
+      await answered(page);
+      const [strip, sidebar, main] = [
+        await look(".title-bar"),
+        await look(".app-sidebar"),
+        await look(".app-main"),
+      ];
+      // In the page's colour the strip ran into the top bar below it (ADR-087).
+      expect(strip.ground).toBe(sidebar.ground);
+      expect(strip.ground).not.toBe(main.ground);
+      expect(main).toMatchObject({ top: "1px", left: "1px", corner: "10px" });
+      expect(main.line).not.toBe(main.ground);
+      const stripBox = await box(page.locator(".title-bar"));
+      expect((await box(page.locator(".app-main"))).y).toBe(stripBox.y + stripBox.height);
+      // Every theme family does the same in greys of its own, in light too (B-311).
+      const grounds = new Set([strip.ground]);
+      for (const family of ["classic", "aurora", "forest", "sand", "mono"]) {
+        await page.evaluate(
+          (name) => (document.documentElement.dataset.themeFamily = name),
+          family,
+        );
+        const ground = (await look(".title-bar")).ground;
+        expect(ground, family).toBe((await look(".app-sidebar")).ground);
+        expect(ground, family).not.toBe((await look(".app-main")).ground);
+        grounds.add(ground);
+      }
+      await page.evaluate(() => delete document.documentElement.dataset.themeFamily);
+      expect(grounds.size).toBe(6);
+
+      // The task's title is in the top bar, and only there.
+      await expect(page.locator(".title-bar")).toHaveText("Flow");
+      await expect(page.locator(".topbar-title")).toBeVisible();
+
+      // The handle still shows where the page can be dragged from.
+      const handle = page.locator(".app-panels > .workbench-resize-handle");
+      const drawn = () =>
+        handle.evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
+      expect(await drawn()).toBe("rgba(0, 0, 0, 0)");
+      await handle.hover();
+      await expect.poll(drawn).not.toBe("rgba(0, 0, 0, 0)");
+
+      // Without the sidebar the line runs straight across the window.
+      await page.getByRole("button", { name: "Close sidebar" }).click();
+      await expect(page.locator(".app-sidebar")).toHaveCount(0);
+      expect(await look(".app-main")).toMatchObject({ top: "1px", left: "0px", corner: "0px" });
+      await page.getByRole("button", { name: "Open sidebar" }).click();
+      await expect(page.locator(".app-sidebar")).toBeVisible();
+      expect(problems).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 test("the answer column has the chat box's edges and sits centred, at every window size", async ({
   browser,
 }) => {

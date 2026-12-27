@@ -76,6 +76,13 @@ describe("palettes", () => {
     }
   });
 
+  it("let every family paint its own light colours, not the default's (B-311)", () => {
+    // styles.css loads after themes.css, and `:root` ties with an attribute.
+    const page = css("styles.css");
+    expect(page).toMatch(/\n:where\(:root\) \{[^}]*--ground:/);
+    expect(page).not.toMatch(/(^|\n):root \{/);
+  });
+
   it("preview the default exactly as the page is painted", () => {
     // styles.css paints it; themes.css repeats it for the picker's swatch.
     const page = css("styles.css");
@@ -84,7 +91,7 @@ describe("palettes", () => {
       return colours(page.slice(start, page.indexOf("}", start)));
     };
     for (const [selector, name] of [
-      [":root", "flow, light"],
+      [":where(:root)", "flow, light"],
       [".dark", "flow, dark"],
     ]) {
       const shown = palettes.find((item) => item.name === name)?.palette ?? {};

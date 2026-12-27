@@ -1304,7 +1304,8 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-056 — The app draws its own title bar
 
-- **Status:** Implemented (2026-11-08). The owner asked for a professional title bar and chose a slim strip.
+- **Status:** Implemented (2026-11-08). The owner asked for a professional title bar and chose a slim strip. Its colour and
+  its title are changed by ADR-087.
 - **Context:** the window used the system's title bar. Windows painted it in the account's accent colour, so it met the
   app's own ground at a visible line, a second colour above everything else.
 - **Decision:** on Windows and Linux the shell hides the system bar (`titleBarStyle: "hidden"`) but keeps the system's
@@ -1855,3 +1856,19 @@ Short ADR-style records of significant choices made during the production overha
   stays dark, since programs choose their colours for that.
 - **Consequences:** a family someone chose is not changed for them. "Flow classic" is still there; the default of
   2026-12-20, a little cooler in light and darker in dark, is not.
+
+## ADR-087 — The title row and the sidebar are one frame
+
+- **Status:** Implemented (2026-12-27). Amends ADR-056, which drew the title strip in the page's colour.
+- **Context:** the strip was made to blend in, with no second colour and no line. It blended with the top bar under it: the
+  two read as one block, darker sidebar beside it, with the task's title in both. The owner found it unprofessional.
+- **Decision:** the strip takes the sidebar's colour (`--ground`). The page keeps `--surface` and draws its own edge: a line
+  along its top, and beside the sidebar a rounded corner and a line down its left. With the sidebar closed, or in a narrow
+  window, the line runs straight across.
+- **Decision:** the strip says only "Flow". The task's title is in the top bar, and stays the window's title for the
+  taskbar and Alt+Tab.
+- **Rejected:** a third, darker shade for the strip. It stands out more, but three close shades on one screen read as
+  stripes.
+- **Consequences:** only the desktop app changes; a browser has no strip. The handle between sidebar and page lies over the
+  page's line and shows itself only under the pointer, from the keyboard or while dragged. `layout.spec.ts` checks the
+  frame in light and dark and in every theme family.

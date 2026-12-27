@@ -9,7 +9,15 @@ released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
 
 Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
-ADR-062 to ADR-086 and the [threat model](docs/v3/THREAT_MODEL.md).
+ADR-062 to ADR-087 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### One frame around the page (2026-12-27)
+
+- **The title row and the sidebar are one frame (ADR-087),** and the page sits in it a shade lighter, behind a thin line
+  with a rounded corner. The title row had the page's colour and ran into the bar below it.
+- The task's title is no longer shown twice. It stays in the top bar, and in the Windows taskbar.
+- **The other theme families have their own light colours again.** In light mode, choosing Aurora, Forest, Sand, Mono or
+  Flow classic changed only the accent (B-311).
 
 ### Softer light and dark (2026-12-27)
 

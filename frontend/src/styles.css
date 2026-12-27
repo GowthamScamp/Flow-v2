@@ -31,7 +31,10 @@
    accent ramp in tokens.css. Nothing hardcodes a hex value, so the
    Appearance → accent setting reaches the entire interface. */
 
-:root {
+/* :where(), so a theme family wins in light mode too. This sheet loads after
+   themes.css and `:root` is as specific as a family's attribute: the default
+   painted over the light colours of every other family (B-311). */
+:where(:root) {
   /* The default (2026-12-27, ADR-086): warm paper in light, warm grey in dark. The
      sidebar is a shade deeper than the page, a raised box a shade lighter, and
      lines are quiet, so the conversation carries the page. The 3.0-beta palette

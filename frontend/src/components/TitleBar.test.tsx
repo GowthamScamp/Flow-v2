@@ -46,29 +46,30 @@ test("the desktop app draws the strip above the app and moves overlays below it"
   expect(document.documentElement).not.toHaveClass("has-title-bar");
 });
 
-test("the strip and the window show the open conversation's title, live", () => {
+test("the window shows the open conversation's title, live; the strip says only Flow", () => {
   desktop();
   const { container } = render(
     <WindowFrame>
       <p>app</p>
     </WindowFrame>,
   );
-  expect(container.querySelector(".title-bar-title")).toBeNull();
+  const strip = container.querySelector(".title-bar");
+  expect(strip?.textContent).toBe("Flow");
   expect(document.title).toBe("Flow");
 
   act(() => useSession.setState({ sessionId: "s1", sessionTitle: "Triton and its purpose" }));
-  expect(container.querySelector(".title-bar-title")).toHaveTextContent("Triton and its purpose");
   expect(document.title).toBe("Triton and its purpose – Flow");
+  // The top bar just below shows the title: twice was once too often (ADR-087).
+  expect(strip?.textContent).toBe("Flow");
 
   act(() => useSession.setState({ sessionTitle: "Renamed" }));
   expect(document.title).toBe("Renamed – Flow");
 
   act(() => useSession.setState({ sessionId: null }));
-  expect(container.querySelector(".title-bar-title")).toBeNull();
   expect(document.title).toBe("Flow");
 });
 
-test("inside a project the strip and the window read project / conversation (B-198)", () => {
+test("inside a project the window reads project / conversation (B-198)", () => {
   desktop();
   useProjects.setState({
     projects: [
@@ -83,14 +84,13 @@ test("inside a project the strip and the window read project / conversation (B-1
       },
     ],
   });
-  const { container } = render(
+  render(
     <WindowFrame>
       <p>app</p>
     </WindowFrame>,
   );
 
   act(() => useSession.setState({ sessionId: "s1", sessionTitle: "hi", projectId: "p1" }));
-  expect(container.querySelector(".title-bar-title")).toHaveTextContent("kaggle / hi");
   expect(document.title).toBe("kaggle / hi – Flow");
 
   // Moved out of the project: the title alone again.

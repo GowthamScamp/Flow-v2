@@ -248,8 +248,8 @@ const CUSTOM_TITLE_BAR = process.platform === "win32" || process.platform === "l
 const TITLE_BAR_HEIGHT = 36;
 /** The smallest window the layout is made for. */
 const MIN_WINDOW = { width: 900, height: 600 };
-/** The default dark theme's --surface and --text-soft, until the renderer reports. */
-const DEFAULT_TITLE_BAR = { color: "#17181b", symbolColor: "#b0b2b8" };
+/** The default dark theme's --ground and --text-soft, until the renderer reports. */
+const DEFAULT_TITLE_BAR = { color: DEFAULT_GROUND, symbolColor: "#c2c0b6" };
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 
 function validTitleBar(value) {

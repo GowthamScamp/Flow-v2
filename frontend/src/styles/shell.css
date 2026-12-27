@@ -8,10 +8,11 @@
 /* ---------- Title bar (desktop only, ADR-056) ----------
 
    The shell hides the system's bar on Windows and Linux; this strip takes its
-   place in the app's own surface colour, so the window has no second colour
-   and no line along its top. The system draws its minimise, maximise and close
-   buttons over the strip's right end. --window-top is its height, set by
-   WindowFrame, and 0 in a browser. */
+   place in the sidebar's colour. The two are one frame, and the page sits in it
+   a shade lighter, behind a line of its own (ADR-087): in the page's colour the
+   strip ran into the top bar below it. The system draws its minimise, maximise
+   and close buttons over the strip's right end. --window-top is its height, set
+   by WindowFrame, and 0 in a browser. */
 .window-frame {
   display: flex;
   height: 100%;
@@ -34,7 +35,7 @@
   align-items: center;
   /* The logo sits on the sidebar's column (--flow-space-2 + --sidebar-pad). */
   padding: 0 var(--title-bar-reserve) 0 calc(var(--flow-space-2) + var(--flow-space-3));
-  background: var(--surface);
+  background: var(--ground);
   color: var(--text-soft);
   font-size: var(--text-sm);
   user-select: none;
@@ -54,21 +55,43 @@
   color: var(--accent);
 }
 
-/* Centred on the window, not on what is left beside the buttons. */
-.title-bar-title {
-  position: absolute;
-  left: 50%;
-  max-width: calc(100% - 2 * var(--title-bar-reserve) - 2 * var(--flow-space-6));
-  overflow: hidden;
-  transform: translateX(-50%);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* The strip already says "Flow"; the sidebar's own logo would repeat it just
    below. Hidden, not removed, so the sidebar head keeps its layout. */
 .has-title-bar .sidebar-brand {
   visibility: hidden;
+}
+
+/* The page's edge. With the sidebar closed, or over the page in a narrow
+   window, that is a line along the top. */
+.has-title-bar .app-main {
+  border-top: 1px solid var(--line);
+}
+
+/* Beside the sidebar the line turns the corner and runs down the page's left,
+   in one piece: the handle's own line stood 2px off and could not meet it. */
+.has-title-bar .app-panels > .workbench-resize-handle + [data-panel] > .app-main {
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  border-top-left-radius: var(--flow-radius-md);
+}
+
+/* The handle lies over that line and takes no room of its own, so the lines in
+   the sidebar reach the page. Most of it is on the page's side, clear of the
+   sidebar's scrollbar. */
+.has-title-bar .app-panels > .workbench-resize-handle {
+  margin-inline: -1px -4px;
+}
+
+.has-title-bar .app-panels > .workbench-resize-handle::before {
+  background: transparent;
+}
+
+/* Under the pointer the handle marks the page's edge itself, below the corner. */
+.has-title-bar .app-panels > .workbench-resize-handle:hover::before,
+.has-title-bar .app-panels > .workbench-resize-handle[data-resize-handle-active]::before,
+.has-title-bar .app-panels > .workbench-resize-handle:focus-visible::before {
+  inset: var(--flow-radius-md) 2px 0 0;
+  background: var(--accent);
 }
 
 .app-shell {

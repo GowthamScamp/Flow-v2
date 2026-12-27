@@ -5,8 +5,8 @@ import { FlowLogo } from "./brand/FlowLogo";
 
 /**
  * The window's title bar in the desktop app (ADR-056, the owner's review of
- * 2026-11-08). The shell hides the system bar on Windows and Linux, so there
- * is no second colour and no line between the bar and the app; the system
+ * 2026-11-08). The shell hides the system bar on Windows and Linux and this
+ * strip takes its place, one frame with the sidebar (ADR-087); the system
  * still draws its own minimise, maximise and close buttons over the strip's
  * right end, in the colours reported here. In a browser nothing changes.
  */
@@ -61,7 +61,7 @@ export function WindowFrame({ children }: { children: ReactNode }) {
 function TitleBar() {
   const sessionId = useSession((state) => state.sessionId);
   const sessionTitle = useSession((state) => state.sessionTitle);
-  // Inside a project the strip reads "kaggle / Explain black holes" (B-198).
+  // Inside a project the window reads "kaggle / Explain black holes" (B-198).
   const projectId = useSession((state) => state.projectId);
   const projects = useProjects((state) => state.projects);
   const projectName = projectId ? projects?.find((item) => item.id === projectId)?.name : undefined;
@@ -73,7 +73,8 @@ function TitleBar() {
       : null;
   const strip = useRef<HTMLDivElement>(null);
 
-  // The taskbar and Alt+Tab show the window's title too.
+  // For the taskbar and Alt+Tab. The strip does not repeat it: the top bar just
+  // below shows the same words.
   useEffect(() => {
     document.title = title ? `${title} – Flow` : "Flow";
   }, [title]);
@@ -107,14 +108,13 @@ function TitleBar() {
   }, []);
 
   return (
-    // Hidden from assistive technology: the window's own title carries the
-    // same words, and the strip is only somewhere to grab the window.
+    // Hidden from assistive technology: the window's own title says Flow too,
+    // and the strip is only somewhere to grab the window.
     <div className="title-bar" ref={strip} aria-hidden="true">
       <span className="title-bar-brand">
         <FlowLogo size={14} />
         Flow
       </span>
-      {title && <span className="title-bar-title">{title}</span>}
     </div>
   );
 }

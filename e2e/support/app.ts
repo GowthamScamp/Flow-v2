@@ -36,18 +36,25 @@ export async function openApp(
   browser: Browser,
   viewport: { width: number; height: number },
   colorScheme: Scheme,
+  /** The desktop app's title strip, in px (ADR-056). A browser has none; E2E_TITLE_BAR=36
+      gives a whole run the desktop's look. */
+  titleBarHeight = Number(process.env.E2E_TITLE_BAR ?? 0),
 ): Promise<AppPage> {
   const context = await browser.newContext({ viewport, colorScheme });
-  await context.addInitScript((token: string) => {
-    const bridge = {
-      getAuthToken: () => Promise.resolve(token),
-      rendererReady: () => undefined,
-      reportGround: () => undefined,
-      notify: () => Promise.resolve(true),
-      onOpenRoute: () => () => undefined,
-    };
-    Object.defineProperty(window, "flowDesktop", { value: bridge, configurable: true });
-  }, TOKEN);
+  await context.addInitScript(
+    ({ token, titleBarHeight }: { token: string; titleBarHeight: number }) => {
+      const bridge = {
+        titleBarHeight,
+        getAuthToken: () => Promise.resolve(token),
+        rendererReady: () => undefined,
+        reportGround: () => undefined,
+        notify: () => Promise.resolve(true),
+        onOpenRoute: () => () => undefined,
+      };
+      Object.defineProperty(window, "flowDesktop", { value: bridge, configurable: true });
+    },
+    { token: TOKEN, titleBarHeight },
+  );
   const page = await context.newPage();
   return { context, page, problems: watchProblems(page) };
 }

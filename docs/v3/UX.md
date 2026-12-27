@@ -122,7 +122,7 @@ Clicking a notification brings Flow forward on that task. A run the user stopped
 **Closing Flow while something runs** asks first: **Keep working**, or **Stop and close**.
 
 **Top bar:**
-- **The title** of the task ("New task" / "New session" until it has one), with a flask mark for research tasks. Inside a project it is a breadcrumb: project › title.
+- **The title** of the task ("New task" / "New session" until it has one), with a flask mark for research tasks. Inside a project it is a breadcrumb: project › title. The window's title row above says only Flow; the taskbar shows the task's title.
 - **Using chip** (Work, while Flow acts in an app or the browser): `Using Notepad ■`. ■ stops this task, like the composer's Stop; the stop key (§10) stops everything.
   - **(later)** The chip opens a popover: where each step ran, which data went to the cloud, and the connector consents (PLAN D5).
 - **Search** (the palette), the task's settings and export (Markdown, Word, PDF, HTML or JSON), and the **side panel** toggle ⊟. In the desktop app a saved export or download shows a toast with **Show in folder**; the window gets the file's name and an id for it, never its path.
@@ -512,6 +512,7 @@ The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+
 
 - **Flow's own design:** its tokens and theme families (ADR-056), its mode colours (ADR-060), and the Inter / JetBrains Mono pairing it ships.
 - **The default palette is calm and warm** (ADR-086): in light a paper page (#faf9f5) with the sidebar a shade deeper (#f5f4ed), in dark a warm grey page (#262624) with a darker sidebar (#1f1e1d), quiet borders, a soft composer shadow and Flow's indigo accent. Code boxes are a shade lighter than the page and follow its theme; the user's own shell stays dark. The palette before 3.0 stays selectable as **Flow classic** (Settings → Appearance), beside Aurora, Forest, Sand and Mono.
+- **The title row and the sidebar are one frame** (ADR-087) in the sidebar's shade. The page sits in it behind a thin line with a rounded corner; without the sidebar the line runs straight across.
 - **The user's own message** is a soft bubble on the right; the assistant's text has no box. The conversation column is at most 760 px, centred.
 - **The research colour** marks research activity (the chip, the card), not a mode.
 - **Not used:**

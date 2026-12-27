@@ -60,7 +60,7 @@ function mix(colour: string, ground: string, share: number): string {
 const MODES = ["work", "research", "code"] as const;
 
 describe("mode colours", () => {
-  const root = rules("styles.css").find((item) => item.selector === ":root")?.body ?? "";
+  const root = rules("styles.css").find((item) => item.selector === ":where(:root)")?.body ?? "";
   const dark = rules("styles.css").find((item) => item.selector === ".dark")?.body ?? "";
 
   it("are three tokens, in both themes, and three different colours", () => {
