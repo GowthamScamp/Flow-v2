@@ -15,3 +15,5 @@ Licence texts for packages that ship without one, copied from each project's own
 | `elevate.txt`                                     | `elevate.exe`, which electron-builder adds for the updater        |
 
 Keep each text exactly as published.
+
+[Up: scripts](../README.md) · [Packaging](../../docs/DEVELOPMENT.md#packaging-signing-and-updates)

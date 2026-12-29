@@ -15,3 +15,7 @@ graphology), with details for whatever is selected.
 | `GraphInsights.tsx`                               | The repository at a glance: where to start, its areas, what it leans on, cycles |
 | `useReducedMotion.ts`                             | Whether the map should hold still: the system's setting, or Flow's own          |
 | `ImpactPanel.tsx`, `impact.ts`                    | What a change reaches: the tests to run and what depends on it                  |
+
+Tests: `npm --prefix frontend test -- src/components/graph/`
+
+[Up: frontend/src/components](../README.md) · [Using Flow: the code map](../../../../docs/USING_FLOW.md#the-code-map)

@@ -18,3 +18,13 @@ and the browser closes after it has been idle.
 
 The tools the model calls are in [`../tools/browser/`](../tools/browser/); tests, with a fake
 DevTools server, are in [`../../tests/browser/`](../../tests/browser/).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests/browser -q
+```
+
+[Up: backend/app](../README.md) · [Threat model](../../../docs/v3/THREAT_MODEL.md)

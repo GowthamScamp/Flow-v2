@@ -26,3 +26,5 @@ them in Chromium; the `electron` project runs `electron-shell.spec.ts` in the de
 | `audit-repros.spec.ts`          | Regression guards for defects reproduced in AUDIT.md                                   |
 
 See [`../README.md`](../README.md) for how to run them.
+
+[Up: e2e](../README.md)

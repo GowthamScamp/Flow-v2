@@ -21,3 +21,15 @@ its arguments against the tool's schema.
 | `background.py`                   | Commands that outlive their call, such as a dev server                |
 | `output.py`                       | Bounded, redacted tool output                                         |
 | `echo.py`                         | A trivial tool used to test the loop                                  |
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_tools.py backend/tests/test_argument_schemas.py
+```
+
+More tests: `test_tool_permissions.py` in `backend/tests/`.
+
+[Up: backend/app](../README.md)

@@ -65,7 +65,7 @@ Work is covered by the e2e suite with a scripted model.
 
 ## Upgrades from every 2.x release
 
-The 2.1.3 check (README, "Status of the 3.0.0-beta.1 verification") started from 2.1.3's
+The 2.1.3 check ([VERIFICATION.md](../VERIFICATION.md)) started from 2.1.3's
 schemas, so only the settings moved. The releases before it had older schemas on both databases.
 For each one, the release's own code (a temporary worktree at its version commit) wrote providers,
 a workspace, settings and conversations into a temporary folder; 3.0 opened them; the old release

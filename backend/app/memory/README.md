@@ -12,3 +12,15 @@ locally.
 | `recovery.py`         | A run cut off by a crash, turned back into messages at the next start         |
 | `vector.py`           | Semantic memory on Qdrant                                                     |
 | `research_adapter.py` | Turns a research run's working notes into durable provenance records          |
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_memory.py backend/tests/test_chat_mode_store.py
+```
+
+More tests: `test_cut_off_runs.py`, `test_vector_local_backend.py` in `backend/tests/`.
+
+[Up: backend/app](../README.md) · [Architecture: persistence](../../../docs/ARCHITECTURE.md#persistence) · [Memory and Qdrant](../../../docs/DEVELOPMENT.md#memory-and-qdrant)

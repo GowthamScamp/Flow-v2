@@ -16,3 +16,7 @@ Every screen and control. Each component's test sits beside it (`Name.test.tsx`)
 
 Subfolders: [`brand/`](brand/README.md), [`graph/`](graph/README.md),
 [`research/`](research/README.md), [`settings/`](settings/README.md), [`ui/`](ui/README.md).
+
+Tests: `npm --prefix frontend test -- src/components/`
+
+[Up: frontend/src](../README.md) · [The interface](../../../docs/v3/UX.md) · [Architecture: frontend modules](../../../docs/ARCHITECTURE.md#frontend-modules)

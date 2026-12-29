@@ -13,3 +13,13 @@ one conversation, keeping the prompt sections in a stable order so the model's p
 
 `tests/test_profiles_parity.py` pins each profile's prompt and tool schemas byte for byte
 against [`../../../tests/golden/profiles/`](../../../tests/golden/profiles/).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_agent_profiles.py backend/tests/test_profiles_parity.py
+```
+
+[Up: backend/app/agent](../README.md) · [Architecture: one loop, two modes](../../../../docs/ARCHITECTURE.md#flow-30-one-loop-two-modes)

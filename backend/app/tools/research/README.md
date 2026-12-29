@@ -15,3 +15,13 @@ and Code get `web_search` and `fetch_page` under the web search setting.
 | `synthesize.py`  | Provenance-checked synthesis scaffolding                                       |
 | `web_time.py`    | The limit on time spent on the web in one reply                                |
 | `all.py`         | Builds the research tool sets                                                  |
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_research_tools.py backend/tests/test_web_search_tool.py
+```
+
+[Up: backend/app/tools](../README.md) · [Architecture: research](../../../../docs/ARCHITECTURE.md#research)

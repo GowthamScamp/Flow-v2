@@ -19,3 +19,13 @@ and the model reaches their tools only through Work's `find_tools` and `use_tool
 Per-tool permissions are Always, Ask or Block; a tool that sends is blocked until Sending is on,
 and a changed tool description needs review. Tests, with a fake server, are in
 [`../../tests/mcp/`](../../tests/mcp/).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests/mcp -q
+```
+
+[Up: backend/app](../README.md) · [Threat model](../../../docs/v3/THREAT_MODEL.md)

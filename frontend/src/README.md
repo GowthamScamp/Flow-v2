@@ -1,6 +1,7 @@
 # frontend/src
 
-The renderer's source. `main.tsx` mounts `App.tsx`, which shows onboarding or the workbench.
+The renderer's source. `main.tsx` imports the stylesheets in order and mounts `App.tsx`, which shows
+onboarding or the workbench.
 
 | Path                                  | What it holds                                                          |
 | ------------------------------------- | ---------------------------------------------------------------------- |
@@ -14,7 +15,10 @@ The renderer's source. `main.tsx` mounts `App.tsx`, which shows onboarding or th
 | [`styles/`](styles/README.md)         | Stylesheets, design tokens, and tests that keep them consistent        |
 | [`test/`](test/README.md)             | Test setup and source-wide checks                                      |
 | `providers.ts`                        | The two ways to run a model: Ollama on this computer, or OpenRouter    |
-| `styles.css`                          | Imports the stylesheets in order                                       |
+| `styles.css`                          | The Tailwind directives and the semantic colour layer                  |
+| `vite-env.d.ts`                       | Types of the desktop bridge (`window.flowDesktop`) and of Vite         |
 
 Tests sit beside the code they test (`*.test.ts`, `*.test.tsx`) and run with
 `npm --prefix frontend test`.
+
+[Up: frontend](../README.md) · [Architecture: frontend modules](../../docs/ARCHITECTURE.md#frontend-modules)

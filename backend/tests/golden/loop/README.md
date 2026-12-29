@@ -8,3 +8,5 @@ a decision recorded in the plan, and is then rewritten on purpose:
 ```powershell
 $env:FLOW_UPDATE_GOLDEN = "1"; backend/.venv/Scripts/python.exe -m pytest backend/tests/test_loop_golden.py
 ```
+
+[Up: backend/tests/golden](../README.md)

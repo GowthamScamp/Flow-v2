@@ -23,3 +23,15 @@ project's own checks after a coding turn. How the coding agent behaves is descri
 | `stuck.py`      | Notices a run going round in circles                                            |
 | `cancel.py`     | Cooperative cancellation: the backend half of Stop                              |
 | `flags.py`      | Which of the harness's safeguards are on                                        |
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_loop.py backend/tests/test_coding_run.py
+```
+
+More tests: `test_context_compaction.py`, `test_stuck_detection.py`, `test_verification_scope.py` in `backend/tests/`.
+
+[Up: backend/app](../README.md) · [The coding agent](../../../docs/CODING_AGENT.md)

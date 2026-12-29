@@ -8,3 +8,13 @@ Images Flow makes for the model.
 
 Which screenshots reach the model at all is decided by `ImageWindow` in
 [`../harness/images.py`](../harness/images.py).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_tool_images.py backend/tests/test_work_screenshot_window.py
+```
+
+[Up: backend/app](../README.md)

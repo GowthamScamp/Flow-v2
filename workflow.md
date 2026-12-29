@@ -753,8 +753,8 @@ backend tests
 Outputs are written under `desktop/release/`.
 
 The results of the latest full run (suites, browser, audits, packaging, the
-frozen backend's self-check and the clean-cache FastEmbed gate) are in README's
-"Production verification" section.
+frozen backend's self-check and the clean-cache FastEmbed gate) are in
+[docs/VERIFICATION.md](docs/VERIFICATION.md).
 The Windows binaries are unsigned development artifacts, not a production
 release, until a code-signing certificate is supplied.
 

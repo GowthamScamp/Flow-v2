@@ -19,3 +19,7 @@ The tests check that every class a component uses has a rule, that tokens exist,
 queries come last, that motion is reduced when the user asks, that focus and selection stay visible
 in a Windows contrast theme, that message text takes its direction from its words, that large
 text has the room it needs, and the type scale.
+
+Tests: `npm --prefix frontend test -- src/styles/`
+
+[Up: frontend/src](../README.md) · [Architecture: styling](../../../docs/ARCHITECTURE.md#styling)

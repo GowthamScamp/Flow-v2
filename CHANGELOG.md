@@ -11,6 +11,22 @@ Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in
 and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
 ADR-062 to ADR-087 and the [threat model](docs/v3/THREAT_MODEL.md).
 
+### Ready for GitHub (2026-12-29)
+
+- **Clearer documents.** The README is a short front page with pictures. What it held is in
+  [Using Flow](docs/USING_FLOW.md), [Development](docs/DEVELOPMENT.md) and [Verification](docs/VERIFICATION.md), and the
+  README of every folder says what each file in it does and how to test it.
+- **Full auto asks about more:** other ways to close programs by name (`kill $(pgrep x)`), a command that Perl, PHP or Ruby
+  code starts, and `cp`, `mv` or `sed -i` onto a file that asks before it is written, such as `CLAUDE.md`. It no longer
+  asks because code prints a line such as `[1/3] Building`.
+- **Deep research reads your own files and links first,** however many sources it finds.
+- **Opening a report that is already open keeps your unsaved edits.**
+- Smaller ones: a task's title never shows `**` or backticks; a formula that reads another workbook is refused whatever its
+  sheet is called.
+- **For contributors:** templates for issues and pull requests, a monthly update of the pinned GitHub actions, and
+  `E2E_BROWSER_CHANNEL=chrome` to run the browser tests in an installed browser. What was found is in the
+  [AUDIT](AUDIT.md) as B-332 to B-338.
+
 ### Final check (2026-12-27)
 
 The code was gone through once more before release. What it found is in the [AUDIT](AUDIT.md) as B-312 to B-331.

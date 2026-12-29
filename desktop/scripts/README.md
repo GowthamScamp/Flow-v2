@@ -26,3 +26,9 @@ is a `node --test` suite; the gate runs them all.
 ```powershell
 node --test desktop/scripts/*.test.mjs
 ```
+
+The tests cover these scripts and the modules of [`../electron/`](../electron/README.md). Start the scripts
+through the npm scripts of `desktop/package.json`, which run them in the right order. A pinned download
+(ripgrep, Cua Driver) is updated together with its checksums.
+
+[Up: desktop](../README.md) · [How a release is verified](../../docs/VERIFICATION.md#how-to-verify-a-release)

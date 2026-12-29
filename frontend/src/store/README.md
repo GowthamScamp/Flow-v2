@@ -21,3 +21,7 @@ Zustand stores: the state the components share.
 | `theme.ts`             | Theme, accent and family                                                           |
 | `toasts.ts`            | Client-side notifications                                                          |
 | `taskLists.ts`         | Tells the lists of tasks that one was deleted, brought back, renamed or pinned     |
+
+Tests: `npm --prefix frontend test -- src/store/`
+
+[Up: frontend/src](../README.md)

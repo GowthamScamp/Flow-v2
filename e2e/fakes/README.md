@@ -6,3 +6,5 @@ Stand-in services the end-to-end tests start, so they run offline and the same e
 | ---------------- | -------------------------------------- |
 | `fake_llm.py`    | An Ollama server with scripted replies |
 | `fake_search.py` | A SearXNG endpoint with fixed results  |
+
+[Up: e2e](../README.md)

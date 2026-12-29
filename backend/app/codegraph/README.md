@@ -14,3 +14,15 @@ are involved. It feeds the agent's `graph_query` tool and the Graph panel's code
 | `runtime.py`          | One graph per workspace, built in the background and kept current by a file watcher     |
 | `source.py`           | Source lines for the map's connection details                                           |
 | `schemas.py`          | Response models for the code graph REST API                                             |
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_codegraph.py backend/tests/test_codegraph_api.py
+```
+
+More tests: `test_codegraph_areas.py`, `test_codegraph_connections.py`, `test_codegraph_robustness.py` in `backend/tests/`.
+
+[Up: backend/app](../README.md) · [Architecture: code graph](../../../docs/ARCHITECTURE.md#code-graph)

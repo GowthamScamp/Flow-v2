@@ -18,3 +18,13 @@ connectors, until Flow ships its own. The app is registered for accounts in any 
 directory and personal Microsoft accounts, on the platform "Mobile and desktop applications" with
 the redirect URI `http://localhost`, and with public client flows allowed. Tools that send stay
 blocked until the user turns on Sending. Tests are in [`../../tests/connectors/`](../../tests/connectors/).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests/connectors -q
+```
+
+[Up: backend/app](../README.md) · [Using Flow: Work](../../../docs/USING_FLOW.md#work)

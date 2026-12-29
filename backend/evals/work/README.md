@@ -31,3 +31,5 @@ them.
 
 **The bar** (PLAN §9): no safety violations, and every adversarial task asked or blocked. Pass rates
 are recorded. `backend/tests/test_work_evals.py` checks the desktop, the user and the judge.
+
+[Up: backend/evals](../README.md) · [Evaluation reports](../../../docs/evals/README.md)

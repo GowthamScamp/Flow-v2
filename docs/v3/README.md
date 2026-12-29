@@ -11,3 +11,5 @@ browser and computer use, under one permission layer.
 | [RESEARCH.md](RESEARCH.md)         | The findings the plan rests on, with their sources        |
 
 The decisions taken from it are ADR-062 to ADR-080 in [../DECISIONS.md](../DECISIONS.md).
+
+[Up: docs](../README.md)

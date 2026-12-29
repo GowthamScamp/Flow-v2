@@ -33,3 +33,15 @@ against the user's words (`is_still_asked`), since a small model may answer or s
 both: what the user typed, and the question in full.
 
 The tools research uses are in `../tools/research/`; search providers are in `../search/`.
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_research_engine.py backend/tests/test_research_pipeline.py
+```
+
+More tests: `test_research_depth.py` in `backend/tests/`.
+
+[Up: backend/app](../README.md) · [Architecture: research](../../../docs/ARCHITECTURE.md#research)

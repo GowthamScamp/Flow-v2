@@ -68,7 +68,7 @@ stop key · overlay Stop · Esc ──▶ POST /api/v1/runtime/stop-all ──�
 | `backend/app/computer/` | The `Desktop` interface and `CuaDesktop`, over the bundled, pinned Cua Driver, which reads each window's UI Automation tree and acts without taking focus |
 | `backend/app/browser/` | Edge with Flow's own profile (`launcher.py`), a minimal DevTools Protocol client (`cdp.py`), and the `BrowserSession` interface the tools use |
 | `backend/app/mcp/` | Flow's own MCP client: stdio and Streamable HTTP, OAuth, servers started on first use and stopped when idle (`manager.py`), and each tool's name, pin and permission (`catalog.py`) |
-| `backend/app/connectors/` | Outlook, Teams, Slack and Gmail, written as MCP servers that run inside Flow (`mcp/inprocess.py`), so they are pinned and permitted like any server |
+| `backend/app/connectors/` | Outlook and Teams (Slack and Gmail are planned), written as MCP servers that run inside Flow (`mcp/inprocess.py`), so they are pinned and permitted like any server |
 | `backend/app/tools/apps.py` | `find_tools` and `use_tool`, the model's only view of MCP tools; their schemas never change, so the prompt cache holds whatever servers are added |
 | `backend/app/tools/office/`, `backend/app/skills/` | Office files (read Word, PDF, Excel and PowerPoint; write Word, Excel and PowerPoint) and Skills (`SKILL.md` folders). `previous.py` copies a document before it is written over (ADR-080) |
 | `backend/app/tools/computer/`, `backend/app/tools/browser/` | `computer_apps`, `computer_look`, `computer_act`; `browser_open`, `browser_look`, `browser_act` |
@@ -222,8 +222,8 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 
 `backend/app/rag/`, `backend/app/tools/chat/`
 
-- `ingest.py` reads text, Markdown, source code, and PDF, refusing anything
-  else. PDFs use the isolated research extractor with the library's own limits:
+- `ingest.py` reads text, Markdown, source code, PDF and Word (`.docx`) files, refusing
+  anything else; `POST /documents/url` adds a public web page. PDFs use the isolated research extractor with the library's own limits:
   20 MB, 2,000 pages, 5 million characters, refused rather than truncated.
 - `chunker.py` splits at headings, then paragraphs, then sentences, with
   overlap.
@@ -508,8 +508,8 @@ against a root font size the appearance setting controls. `--text-xs` (11px) is
 the floor; nothing in the product renders smaller.
 
 Stylesheets are split by area: `tokens`, `themes`, `globals`, `shell`, `chat`,
-`hub`, `artifacts`, `settings`, `onboarding`. `styles.css` carries the Tailwind
-directives and the semantic colour layer and is imported before the rest.
+`hub`, `artifacts`, `settings`, `onboarding`. `main.tsx` imports them in order: `tokens` and `themes`, then `styles.css` with the Tailwind
+directives and the semantic colour layer, then the rest.
 
 ## Desktop modules
 
@@ -580,6 +580,30 @@ capabilities, enabled, health, masked credential state
 `kind` is `ollama` or `openrouter`. An Ollama `base_url` must be a loopback
 address; OpenRouter's is fixed. The vLLM runtime fields went with vLLM
 (settings migration v12, ADR-035).
+
+## Security defaults
+
+What a new installation starts with:
+
+- the backend listens on loopback only, and every REST and WebSocket request needs the token of this
+  launch;
+- request schemas are strict and bodies limited (8 MiB; more only for library uploads, attachments and
+  task import, less for a canvas: see invariant 16);
+- WebSocket origins are checked, and Electron refuses navigation and permissions;
+- Code starts in Edit, where every write and command asks;
+- no command runs on the host until the workspace is trusted, and network access is approved separately;
+- subprocesses get an environment without secrets;
+- workspace writes are atomic and hash-checked, and research fetching is guarded against SSRF;
+- `ollama serve` is started with an argument list, never a shell;
+- computer use is off until it is turned on. It acts only in apps the user granted, never in blocklisted
+  apps, password fields or elevated windows, and only while the "Flow is using…" bar is confirmed on
+  screen;
+- sending, submitting, deleting, paying, installing and signing in always ask, in apps and in Flow's
+  browser;
+- MCP tools are pinned by hash when added, so a changed tool needs a review. Tools that send are blocked
+  until Sending is on, and then ask every time;
+- one stop key (Ctrl+Alt+Shift+S, or the one the user chose) cancels every run and interrupts any
+  computer-use, browser or MCP action in progress.
 
 ## Security invariants
 
@@ -662,7 +686,7 @@ bundled.
 The production frontend is route-split and manifest-checked: the entry chunk
 must remain below 500 KiB and any isolated lazy chunk below 700 KiB. The code
 map and the C++ grammar stay in their own lazy chunks. The results of the
-latest full verification are in README's "Production verification" section;
+latest full verification are in [VERIFICATION.md](VERIFICATION.md);
 2.1.3's are in [history/2.1-verification.md](history/2.1-verification.md).
 The local Windows binaries remain unsigned development artifacts pending
 signing and native Ubuntu qualification.

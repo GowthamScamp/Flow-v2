@@ -12,3 +12,13 @@ folder's content rather than the user's instructions; Work does not ask it to ye
 | `prompt.py`      | The system prompt's short section on skills                      |
 
 Tests are in [`../../tests/skills/`](../../tests/skills/).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests/skills -q
+```
+
+[Up: backend/app](../README.md) · [Using Flow: Work](../../../docs/USING_FLOW.md#work)

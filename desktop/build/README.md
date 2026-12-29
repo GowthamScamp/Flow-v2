@@ -6,3 +6,7 @@ window) and `icon.svg` (the vector source). All three are drawn from one geometr
 `../scripts/generate-icons.py` (`npm --prefix desktop run build:icons`), which also writes the
 browser favicon in `frontend/public/`. electron-builder reads these by name; nothing else here
 ships.
+
+Do not edit the files by hand: change the script and run it.
+
+[Up: desktop](../README.md) · [Icons](../../docs/DEVELOPMENT.md#icons)

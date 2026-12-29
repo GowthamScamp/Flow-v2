@@ -16,3 +16,13 @@ computer, and when it must ask. Every computer-use and browser action goes throu
 
 Tests are in [`../../tests/access/`](../../tests/access/). What a user sees of these rules is in
 [docs/USE_FLOW_SAFELY.md](../../../docs/USE_FLOW_SAFELY.md).
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests/access -q
+```
+
+[Up: backend/app](../README.md) · [Threat model](../../../docs/v3/THREAT_MODEL.md)

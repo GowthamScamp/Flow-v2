@@ -24,3 +24,15 @@ OpenRouter with one API key. Everything above this package sees one provider-neu
 | `select.py`                                 | Provider selection for headless development                                       |
 | `mock_client.py`, `scenarios.py`            | A scripted model for tests and demos; no key needed                               |
 | `recordings.py`                             | Redacted recordings of real streams, replayed offline in tests                    |
+
+## Tests
+
+From the repository root:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_ollama_client.py backend/tests/test_ollama_runtime.py
+```
+
+More tests: `test_openrouter_client.py`, `test_openai_compatible_client.py` in `backend/tests/`.
+
+[Up: backend/app](../README.md) · [Architecture: provider runtime](../../../docs/ARCHITECTURE.md#provider-runtime)
