@@ -1,0 +1,15 @@
+# GitHub Actions only: one pull request a month, with every new pin and its
+# version comment. The npm and Python packages are left out on purpose. Their
+# versions are pinned in several files at once, with reviewed exceptions, and
+# ci.yml already fails on a new advisory (scripts/audit-node.mjs, audit-python.py).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(ci)"

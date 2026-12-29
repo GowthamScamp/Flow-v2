@@ -23,7 +23,9 @@ if (!existsSync(path.join(frontendDir, "index.html"))) {
   );
 }
 if (!existsSync(python)) {
-  throw new Error(`Backend virtualenv not found at ${python}. Follow README step 3 first.`);
+  throw new Error(
+    `Backend virtualenv not found at ${python}. Run scripts/setup.ps1 (Windows) or scripts/setup.sh (Linux) first.`,
+  );
 }
 
 // Every run gets its own data and workspace directories, so no test depends on
@@ -92,7 +94,12 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: "browser", testIgnore: "**/electron-shell.spec.ts", use: { browserName: "chromium" } },
+    {
+      name: "browser",
+      testIgnore: "**/electron-shell.spec.ts",
+      // Playwright's own Chromium, or an installed browser: E2E_BROWSER_CHANNEL=chrome or msedge.
+      use: { browserName: "chromium", channel: process.env.E2E_BROWSER_CHANNEL },
+    },
     ...(process.platform === "win32"
       ? [{ name: "electron", testMatch: "**/electron-shell.spec.ts" }]
       : []),

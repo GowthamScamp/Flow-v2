@@ -1,7 +1,7 @@
 /**
  * The workbench keyboard shortcuts.
  *
- * `Ctrl B`, `Ctrl J`, `Ctrl N`, and `Ctrl .` are documented in readme.md and
+ * `Ctrl B`, `Ctrl J`, `Ctrl N`, and `Ctrl .` are documented in docs/USING_FLOW.md and
  * shipped broken in every build: the handler bailed out whenever
  * `document.querySelector('[role="dialog"]')` matched, and the Settings drawer was
  * `forceMount`ed on every screen, so it always matched. Only `Ctrl K` survived,

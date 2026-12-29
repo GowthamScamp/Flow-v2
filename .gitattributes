@@ -8,3 +8,16 @@
 *.exe binary
 *.AppImage binary
 *.deb binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.zip binary
+
+# Written by a script: folded in reviews and left out of the language numbers.
+frontend/src/api/generated.ts linguist-generated
+frontend/src/api/openapi.generated.json linguist-generated
+THIRD_PARTY_NOTICES.txt linguist-generated
+backend/tests/golden/** linguist-generated
+backend/tests/golden/**/README.md -linguist-generated
+backend/app/assets/tokenizer/*.tiktoken linguist-vendored

@@ -1,8 +1,14 @@
 # Contributing
 
-Run `scripts/setup.ps1` on Windows or `scripts/setup.sh` on Linux to install the
-pinned development environments. Use Python 3.12+ and Node 22.13+ (22.x) or 24+. Work on a branch of your own
-and open a pull request; only the maintainer tags releases.
+1. **Talk first** about anything large: open an issue, so that nobody builds what does not fit. A small fix can go
+   straight to a pull request.
+2. **Set up.** You need Python 3.12 or newer and Node 22.13+ (22.x) or 24+. Run `./scripts/setup.ps1` on Windows or
+   `bash scripts/setup.sh` on Linux; it installs the pinned development environments.
+3. **Work on a branch of your own**, from `main`, one concern at a time. A change in behavior comes with a test that
+   failed before it.
+4. **Check.** `scripts/verify.py` (below) runs what GitHub runs.
+5. **Open a pull request.** GitHub checks it on Windows and Ubuntu and builds the packages, and the maintainer reviews
+   it. Only the maintainer merges and tags releases.
 
 Flow is open source under the [MIT License](LICENSE.txt). By sending a change you agree that it is your own work, or
 work you may pass on, and that it is shared under the same license. Report security problems privately, as
@@ -191,9 +197,10 @@ file gets its project's text in `scripts/notices/`, listed in the script's `FROM
 
 `npm --prefix desktop run dist:win` builds the installer. It runs the frozen
 backend's `--self-check`, bundles a checksum-verified ripgrep and verifies the
-Electron fuses. See the README's "Packaging, signing and updates" for signing
-and update feeds. Keep the version unchanged until a release is agreed:
-`desktop/scripts/verify-release-version.mjs` lists every place it lives.
+Electron fuses. See
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#packaging-signing-and-updates) for signing and update feeds.
+Keep the version unchanged until a release is agreed: `desktop/scripts/verify-release-version.mjs` lists
+every place it lives.
 
 ## Commits
 

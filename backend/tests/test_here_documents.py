@@ -10,6 +10,7 @@ judged and none is run.
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -134,11 +135,18 @@ chmod +x scripts/run.sh""",
 }
 
 
+#: Code that names a page of a website by the path of a folder: ``/home`` and
+#: ``/media`` are folders on Linux, ``/Users`` on macOS. Where the folders are on
+#: ``C:`` it is a page; elsewhere nobody can tell, so it is asked about.
+PAGE_OR_FOLDER = os.name != "nt"
+
+
 @pytest.mark.parametrize("name", ORDINARY)
 def test_ordinary_text_is_not_asked_about(project: Path, name: str) -> None:
     result = evaluate_command(ORDINARY[name], workspace=project)
     assert result.verdict is not Verdict.DENY
-    assert not result.always_ask, result.reason
+    asked = PAGE_OR_FOLDER and name == "python tests"
+    assert result.always_ask is asked, result.reason
 
 
 @pytest.mark.parametrize("name", ORDINARY)
@@ -243,6 +251,17 @@ def test_a_command_kept_for_later_is_judged_now(project: Path, command: str) -> 
     [
         "python -c \"client.get('/users/1'); client.get('/home')\"",
         "node -e \"app.use('/media/a.png')\"",
+    ],
+)
+def test_pages_are_no_folders_on_windows(project: Path, command: str) -> None:
+    result = evaluate_command(command, workspace=project)
+    assert result.always_ask is PAGE_OR_FOLDER, result.reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python -c \"client.get('/api/items/1')\"",
         "npx eslint -c eslint.config.js src",
         "trap 'echo done' EXIT; npm test",
     ],

@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in Flow does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        A way around Flow's limits (something that should have asked and did not, a key that leaks)
+        is a security problem: please report it
+        [privately](https://github.com/GowthamScamp/Flow/security/advisories/new), not here.
+        Leave keys, passwords and private files out of what you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps that show it
+      placeholder: |
+        1. In Work, …
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Flow version
+      description: "Settings → About & license"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, Ubuntu, Another Linux]
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model, if one was involved
+      placeholder: "Ollama or OpenRouter, and the model's name"
+  - type: textarea
+    id: more
+    attributes:
+      label: Error text or a screenshot

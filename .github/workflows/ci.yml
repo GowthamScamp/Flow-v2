@@ -25,7 +25,9 @@ jobs:
           - os: ubuntu-24.04
             python: "3.12"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Setup, about 5,000 backend tests with coverage, the window's tests and two
+    # browser passes: the slower Windows runner needs well over half an hour.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

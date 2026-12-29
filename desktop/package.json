@@ -3,7 +3,7 @@
   "productName": "Flow",
   "version": "3.0.0-beta.1",
   "license": "MIT",
-  "author": "Gowtham",
+  "author": "Gowtham S",
   "description": "Flow local-first AI coding and research workspace.",
   "private": true,
   "main": "electron/main.cjs",

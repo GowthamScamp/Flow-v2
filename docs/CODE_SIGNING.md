@@ -55,7 +55,8 @@ No secret is stored anywhere: the thumbprint is public, and the key never leaves
 ## CI
 
 Hosted CI (`.github/workflows/build-windows.yml`) still signs tag builds with a `.pfx` in `WINDOWS_CSC_LINK`, for a
-legacy certificate. A cloud certificate needs SimplySign signed in interactively, so it cannot sign on a hosted runner.
+legacy certificate. Without that secret, `WINDOWS_CSC_KEY_PASSWORD` and `WINDOWS_SIGNING_SUBJECT`, a `v*` tag fails
+on purpose, so do not push one before then; pull requests and `main` build unsigned packages. A cloud certificate needs SimplySign signed in interactively, so it cannot sign on a hosted runner.
 Build releases on your PC with `dist:win:signed`, or move to a CA whose cloud service offers a CI tool (SSL.com's
 CodeSignTool, for example) and add it to the workflow then.
 

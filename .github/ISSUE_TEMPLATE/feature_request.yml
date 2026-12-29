@@ -1,0 +1,21 @@
+name: Feature request
+description: Something Flow should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to get done?
+      description: The task itself, and what makes it hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should Flow do?
+    validations:
+      required: true
+  - type: textarea
+    id: instead
+    attributes:
+      label: What do you do instead today?
