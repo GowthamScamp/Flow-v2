@@ -198,6 +198,32 @@ CODE_OUTSIDE = [
     "python -c \"open('CLAUDE.md', 'w').write('x')\"",
     "python -c \"from pathlib import Path; Path('AGENTS.md').write_text('x')\"",
     "node -e \"require('fs').writeFileSync('.vscode/tasks.json', '{}')\"",
+    # The same things said in another way (B-332).
+    "ruby -e 'puts `cat ../../x`'",
+    "ruby -e 'puts %x(cat ../x)'",
+    "ruby -e 'puts `rm -rf #{d}`'",
+    "perl -e 'print `cat .env`'",
+    "perl -e 'print qx(cat ../x)'",
+    "ruby -e 'puts %x(rm -rf /c/Users/x/Documents)'",
+    "ruby -e 'puts %x<cat /c/Users/x/notes.txt>'",
+    "perl -e 'print qx{cat /c/Users/x/notes.txt}'",
+    "perl -e 'print qx!cat C:/Users/x/notes.txt!'",
+    "php -r 'echo `cat ../x`;'",
+    "python -c \"import os; os.system('rm -rf ' + d)\"",
+    "python -c \"import os; os.system('rm -rf %s' % d)\"",
+    "python -c \"import os; os.system('rm -rf {}'.format(d))\"",
+    "node -e \"require('child_process').execSync('rm -rf ' + d)\"",
+    "python -c \"import os; open(os.path.join('.git', 'config'), 'w')\"",
+    "python -c \"from pathlib import Path; (Path('.git') / 'config').unlink()\"",
+    "node -e \"fs.writeFileSync(path.join(__dirname, '.git', 'config'), 'x')\"",
+    "python -c \"import os; os.chdir('.git')\"",
+    "python -c \"from pathlib import Path; Path('.git').rename('x')\"",
+    "python -c \"import shutil; shutil.rmtree(r'.git')\"",
+    "python -c \"open(r'CLAUDE.md', 'w')\"",
+    "python -c \"open(file='CLAUDE.md', mode='w')\"",
+    "python -c \"open('CLAUDE.md', encoding='utf-8', mode='w')\"",
+    "python -c \"import shutil; shutil.copy('a', 'CLAUDE.md')\"",
+    "node -e \"fs.renameSync('a', '.vscode/tasks.json')\"",
 ]
 
 
@@ -233,12 +259,42 @@ def test_code_in_the_line_stays_in_the_project(project: Path, command: str) -> N
         "python -c \"import json; json.load(open('package-lock.json'))\"",
         "python -c \"print(open('CLAUDE.md', 'r').read())\"",
         "python -c \"open('out.txt', 'w').write('x')\"",
+        # What code prints is not what it starts (B-332).
+        "python -c \"import subprocess as s; print('[1/3] Building'); s.run(['ls'])\"",
+        "python -c \"import subprocess as s; print('Done? See it'); s.run(['ls'])\"",
+        "python -c \"import subprocess as s; print(f'{s.run([1])} is it')\"",
+        "node -e \"child_process.execSync('ls'); console.log('* all done')\"",
+        "python -c \"import os; os.system('git add ' + name)\"",
+        "python -c \"import os; print(os.path.join('src', '.gitignore'))\"",
+        "python -c \"print(','.join(['.git', 'src']))\"",
+        "python -c \"import shutil; shutil.copy('CLAUDE.md', 'b.md')\"",
+        "ruby -e 'puts `git log -3`'",
+        "perl -e 'printf(\"%x\", 255)'",
     ],
 )
 def test_and_ordinary_code_runs(project: Path, command: str) -> None:
     result = evaluate_command(command, workspace=project)
     assert not result.always_ask, result.reason
     assert result.verdict is Verdict.ALLOW
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp a CLAUDE.md",
+        "cp tasks.json .vscode/",
+        "mv a AGENTS.md",
+        "sed -i s/a/b/ CLAUDE.md",
+        "Set-Content CLAUDE.md x",
+        "Out-File -FilePath .vscode/tasks.json",
+        "Copy-Item a -Destination .husky",
+    ],
+)
+def test_a_protected_file_asks_however_it_is_written(
+    project: Path, command: str
+) -> None:
+    # Only a redirect and ``tee`` did (B-333, ADR-047).
+    assert _stopped(command, project)
 
 
 def test_code_may_name_the_project_by_its_full_path(project: Path) -> None:
@@ -294,6 +350,16 @@ PAST_THE_PROJECT = [
     "kill -Name chrome",
     "pkill -f node",
     "killall node",
+    # The same programs with a dash, or one that finds and one that closes (B-332).
+    "taskkill -f -im chrome.exe",
+    "tskill chrome",
+    "Get-Process chrome | kill",
+    "(Get-Process chrome).Kill()",
+    "Stop-Process -Id (Get-Process chrome).Id",
+    "kill $(pgrep node)",
+    "kill -9 `pidof node`",
+    "pgrep node | xargs -r kill -9",
+    "ps aux | grep node | awk '{print $2}' | xargs kill",
     "python -c \"import subprocess as s; s.run(['taskkill', '/F', '/IM', 'x.exe'])\"",
     "python -c \"import os; os.system('schtasks /create /tn x')\"",
     "python -c \"import subprocess as s; s.run(['reg', 'add', 'HKCU/x'])\"",
@@ -386,6 +452,13 @@ EVERYDAY = [
     "kill 1234",
     "kill -9 1234",
     "kill %1",
+    "taskkill -f -pid 1234",
+    "npm start & PID=$!; sleep 2; kill $PID",
+    "kill $(lsof -t -i:3000)",
+    "pgrep -f vite; kill 1234",
+    "cp CLAUDE.md docs/",
+    "cp package-lock.json /tmp/",
+    "sed -n 1,5p CLAUDE.md",
     "grep -rn pkill src",
     "jq '.scripts' package.json",
     "python -c \"print('look at 3 rows of net user data')  # su x\"",
@@ -450,6 +523,7 @@ def test_a_command_inside_itself_is_read_to_an_end() -> None:
         "x = '" + "a b " * 5_000 + "'",
         "' " * 5_000,
         "open( " * 5_000,
+        pytest.param("write" * 20_000, id="one long word"),
         "import os; " + "os.system('git add x.py > y'); " * 700,
     ],
 )

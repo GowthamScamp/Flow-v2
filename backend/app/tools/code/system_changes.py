@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 
 from .shell_folders import program_of
 from .shell_parse import ParsedCommand
-from .shell_reading import commands_as_code
+from .shell_reading import commands_as_code, is_decided_elsewhere
 
 _I = re.IGNORECASE | re.DOTALL
 
@@ -135,7 +135,11 @@ _CHANGES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             _SCRIPTS,
         ),
         # By number is how the agent ends one it started itself.
-        (r"taskkill\b.*\s/+(?:im|fi)\b|(?:pkill|killall)\b(?=\s)", _CLOSES),
+        (
+            r"taskkill\b.*\s(?:/+|-)(?:im|fi)\b|(?:pkill|killall)\b(?=\s)"
+            r"|tskill\s+[^\s\d]|\.kill\b",
+            _CLOSES,
+        ),
         (
             r"(?:stop-process|spps)\b(?!.*\s-id\b)(?!\s+[\d$])"
             r"|kill\s+-(?:process)?name\b",
@@ -247,7 +251,31 @@ def changes_the_system(parsed: ParsedCommand, lines: Sequence[str]) -> str | Non
     for pattern, reason in _CHANGES:
         if any(map(pattern.match, started)):
             return reason
-    return None
+    return _CLOSES if _closes_what_it_finds(parsed) else None
+
+
+_FINDS = frozenset({"get-process", "gps", "pgrep", "pidof", "ps", "tasklist"})
+_ENDS = frozenset({"kill", "spps", "stop-process"})
+
+
+def _closes_what_it_finds(parsed: ParsedCommand) -> bool:
+    """``kill $(pgrep x)``, ``pgrep x | xargs kill``, ``Get-Process x | kill``: one
+    program has the name, and the other closes what it found, by no number here."""
+
+    finds = ends = False
+    for item in parsed.commands:
+        if item.written:
+            continue
+        program, words = program_of(item)
+        finds = finds or program in _FINDS
+        ends = ends or (
+            program in _ENDS
+            and (
+                any(map(is_decided_elsewhere, words))
+                or not any(word.lstrip("%").isdigit() for word in words)
+            )
+        )
+    return finds and ends
 
 
 #: A backslash is read one way only: with two, a long row of them never came to an end.

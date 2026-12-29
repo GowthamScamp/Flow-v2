@@ -487,7 +487,7 @@ class _Reader:
             for inner in _started_by(item):
                 self.take(self.apart(inner), depth + 1)
             for text, given in _commands_in(item):
-                if given or parse_command(text).opaque is None:
+                if given or _may_be_a_command(text):
                     self.inside(item, _Inner(text, 0), depth, other_reading=True)
 
     def inside(
@@ -647,6 +647,37 @@ _TEXT_IN_CODE = re.compile(
     r"""([bfru]{0,2})(["'`])((?:\\.|(?!\2)[^\\\n]){1,2000})\2""", re.IGNORECASE
 )
 _MAX_TEXTS = 50
+#: These languages give a shell what stands in backticks, with no word that says so.
+#: Perl's ``qx(…)`` and Ruby's ``%x(…)`` say it, and end with the sign they began with.
+_TICKS = r"`([^`]{1,2000})`"
+_SIGNS = {"(": ")", "[": "]", "{": "}", "<": ">"} | {sign: sign for sign in "/|!#'"}
+_SIGNED = "|".join(
+    f"{re.escape(first)}([^{re.escape(last)}]{{1,2000}})"
+    for first, last in _SIGNS.items()
+)
+_SHELL_QUOTES = {
+    "perl": re.compile(rf"{_TICKS}|\bqx\s*(?:{_SIGNED})"),
+    "php": re.compile(_TICKS),
+    "ruby": re.compile(rf"{_TICKS}|%x(?:{_SIGNED})"),
+}
+#: What the code itself puts in a string, or after it: ``'rm -rf %s' % d``,
+#: ``'rm -rf {}'.format(d)`` and ``'rm -rf ' + d``.
+_PUT_IN = (
+    (re.compile(r"\s*%\s*[\w(]"), re.compile(r"%\w")),
+    (re.compile(r"\s*\.\s*format\("), re.compile(r"\{[^{}]*\}")),
+    (re.compile(r"\s*(?:\+|\.\s*\$)"), re.compile(r"\Z")),
+)
+_DECIDED = "${decided}"
+
+
+def _may_be_a_command(text: str) -> bool:
+    """Whether a string that may only be text reads as a command. ``[1/3] Building`` and
+    ``Done? Yes`` name no program (B-332)."""
+
+    parsed = parse_command(text)
+    return parsed.opaque is None and not any(
+        map(starts_the_unknown, parsed.commands[:1])
+    )
 
 
 def _commands_in(item: SimpleCommand) -> list[tuple[str, bool]]:
@@ -657,7 +688,13 @@ def _commands_in(item: SimpleCommand) -> list[tuple[str, bool]]:
     """
 
     found: list[tuple[str, bool]] = []
+    quotes = _SHELL_QUOTES.get(program_of(item)[0])
     for code in code_in(item):
+        if quotes is not None:
+            for quote in quotes.finditer(code):
+                # Ruby's ``#{folder}``: the code decides that part.
+                command = next(filter(None, quote.groups()))
+                found.append((re.sub(r"#\{[^{}]*\}", _DECIDED, command), True))
         if not _STARTS.search(code):
             continue
         for text in _TEXT_IN_CODE.finditer(code):
@@ -665,10 +702,17 @@ def _commands_in(item: SimpleCommand) -> list[tuple[str, bool]]:
             command = re.sub(r"\\([\\\"'`])", r"\1", text[3]).strip()
             if "f" in text[1].lower():
                 # Python's ``f"rm -rf {folder}"``: the code decides that part.
-                command = re.sub(r"(?<!\{)\{[^{}]+\}(?!\})", "${decided}", command)
+                command = re.sub(r"(?<!\{)\{[^{}]+\}(?!\})", _DECIDED, command)
+            before = code[max(0, text.start() - 60) : text.start()]
+            given = _GIVEN.search(before) is not None
+            if given:
+                after = code[text.end() : text.end() + 20]
+                for follows, place in _PUT_IN:
+                    if follows.match(after):
+                        end = " " if text[3].endswith(" ") else ""
+                        command = place.sub(lambda _: _DECIDED, command + end)
             if " " in command:
-                before = code[max(0, text.start() - 60) : text.start()]
-                found.append((command, _GIVEN.search(before) is not None))
+                found.append((command, given))
     return found[:_MAX_TEXTS]
 
 

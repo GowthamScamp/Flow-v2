@@ -725,18 +725,26 @@ def _decided_elsewhere(parsed: ParsedCommand) -> str | None:
     return None
 
 
-_NAME_IN_CODE = r"""['"`]([^'"`\s]{1,200})['"`]"""
+_NAME_IN_CODE = r"""(?:\b[bfru]{1,2})?['"`]([^'"`\s]{1,200})['"`]"""
 _QUOTED = re.compile(_NAME_IN_CODE)
-#: ``open('x', 'w')``, ``writeFileSync('x', ...)``, ``Path('x').write_text(...)``.
+#: ``open('x', 'w')``, ``writeFileSync('x', ...)``, ``Path('x').write_text(...)`` and
+#: ``copy('a', 'x')``.
 _WRITTEN_IN_CODE = re.compile(
-    rf"""\bopen\w*\(\s*{_NAME_IN_CODE}\s*,\s*(?:mode\s*=\s*)?['"`]\w*[wax+]"""
-    rf"""|(?:write|append)\w*\(\s*{_NAME_IN_CODE}|file_put_contents\(\s*{_NAME_IN_CODE}"""
-    rf"""|\({_NAME_IN_CODE}\)\s*\.(?:write_|open\(\s*['"`]\w*[wax+])""",
+    rf"""\bopen\w*\(\s*(?:file\s*=\s*)?{_NAME_IN_CODE}\s*,"""
+    rf"""\s*(?:[^()]{{0,80}}?\bmode\s*=\s*)?['"`]\w*[wax+]"""
+    rf"""|(?:write|append)\w{{0,30}}\(\s*{_NAME_IN_CODE}|file_put_contents\(\s*{_NAME_IN_CODE}"""
+    rf"""|\({_NAME_IN_CODE}\)\s*\.(?:write_|open\(\s*['"`]\w*[wax+])"""
+    rf"""|\b(?:copy\w*|cp|cpsync|move|rename\w*|replace)\([^(),]{{1,200}},\s*{_NAME_IN_CODE}""",
     re.IGNORECASE,
 )
-#: The folder itself, by name, is what a walk through the project leaves out.
-_LOST_IN_CODE = re.compile(
-    rf"\b(?:rmtree|rm|rmsync|rmdir\w*|removedirs|rename\w*|move)\(\s*{_NAME_IN_CODE}",
+#: The folder itself, by name, is what a walk through the project leaves out. It counts
+#: where the folder is lost, gone to, or starts a path: ``Path('.git') / 'hooks'``.
+_FOLDER_IN_CODE = re.compile(
+    rf"\b(?:rmtree|rm|rmsync|rmdir\w*|removedirs|rename\w*|move|chdir)\("
+    rf"\s*{_NAME_IN_CODE}"
+    rf"|\({_NAME_IN_CODE}\)\s*\.(?:rename|replace|rmdir)\("
+    r"|\b(?:join|resolve|path)\([^()\[]{0,80}?['\"`](\.(?:git|hg|svn))['\"`]\s*,"
+    rf"|{_NAME_IN_CODE}\s*\)?\s*/\s*['\"\w]",
     re.IGNORECASE,
 )
 
@@ -750,8 +758,8 @@ def _protected_in_code(code: str) -> str | None:
         *folders, _ = name.replace("\\", "/").rstrip("/").split("/")
         if _VCS_PARTS.intersection(_parts("/".join(folders))):
             return "touching version control's own files"
-    for name in _LOST_IN_CODE.findall(code):
-        if _VCS_PARTS.intersection(_parts(name)):
+    for names in _FOLDER_IN_CODE.findall(code):
+        if any(_VCS_PARTS.intersection(_parts(name)) for name in names):
             return "touching version control's own files"
     for names in _WRITTEN_IN_CODE.findall(code):
         name = next(filter(None, names))
@@ -759,6 +767,13 @@ def _protected_in_code(code: str) -> str | None:
         if reason:
             return f"writing {name}: {reason}"
     return None
+
+
+def _placed(words: Sequence[str]) -> list[str]:
+    """What ``cp a b`` writes: its last word, or something in that folder."""
+
+    last = list(_paths_in(words))[1:][-1:]
+    return [*last, *(f"{folder.rstrip('/')}/*" for folder in last)]
 
 
 def _touches_protected(parsed: ParsedCommand) -> str | None:
@@ -791,8 +806,12 @@ def _touches_protected(parsed: ParsedCommand) -> str | None:
         written = [target for sign, target in item.redirects if sign in _WRITES]
         if any("$" in target.replace("$null", "") for target in written):
             return "writing to a path a variable decides"
-        if program == "tee":
+        if program in _WRITERS:
             written += _paths_in(words)
+        elif program in _MOVES:
+            written += _placed(words)
+        elif changes_in_place(program, words):
+            written += files_named(program, words)
         for target in written:
             path = f"{folder}/{target}".replace("\\", "/")
             reason = ask_before_write(posixpath.normpath(path))
