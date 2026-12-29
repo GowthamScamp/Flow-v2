@@ -258,6 +258,8 @@ function ReportEditor({
   }
 
   async function chooseArtifact(id: string): Promise<boolean> {
+    // The card in the chat names the report that is open already.
+    if (id === current.id) return true;
     if (
       dirty &&
       !(await confirm({

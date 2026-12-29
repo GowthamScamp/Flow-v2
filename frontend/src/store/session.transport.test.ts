@@ -1072,13 +1072,16 @@ describe("a message the server does not take", () => {
 
     it("goes back in the box after a look at another task as well", async () => {
       // The events are played again then, as another window's would be (B-323).
-      const socket = await working();
+      const first = await working();
       const { sessionId } = useSession.getState();
       useSession.getState().steerAgent("in metres");
       const taken = run("steer_accepted", { text: "in metres" }, 2);
+      first.message(taken);
+      await openTask("b");
+      expect(useSession.getState().waitingMessages).toEqual([]);
+      const socket = await openTask("a", before);
+      socket.message(run("prompt_started", { text: "Third" }, 1));
       socket.message(taken);
-      useSession.setState({ pendingSteers: [], waitingMessages: [] });
-      socket.message(run("steer_accepted", { text: "in metres" }, 3));
       expect(useSession.getState().waitingMessages).toMatchObject([{ own: true }]);
 
       socket.message(run("run_completed", { status: "cancelled", stopped: true }, 4));

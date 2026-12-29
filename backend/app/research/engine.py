@@ -1405,9 +1405,13 @@ class Engine:
                 )
         # No passage shares a word with the plan when the pages are in another
         # script: the evidence is then taken from the pages as they are ranked.
-        readable = sorted(
+        ranked = sorted(
             picked.values() or sources, key=lambda item: item.score, reverse=True
-        )[:16]
+        )
+        # What the user gave is read whatever ranks above it (B-335, ADR-034).
+        own = [picked.get(item.url, item) for item in sources if item.origin == "user"]
+        found = [item for item in ranked if item.origin != "user"]
+        readable = [*own, *found[: max(0, 16 - len(own))]]
         return await self._evidence(self._question, readable, self._ends("read"))
 
     def _from_sources(self, ledger: list[Evidence]) -> str:

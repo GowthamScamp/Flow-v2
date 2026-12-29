@@ -30,6 +30,7 @@ from app.llm.base import (
 )
 from app.research import scholarly
 from app.research.clock import RunClock, RunStopped, run_stage
+from app.research.engine import Engine
 from app.research.evidence import (
     Evidence,
     floor_evidence,
@@ -39,7 +40,7 @@ from app.research.evidence import (
 from app.research.gate import Candidate, gate, tier_of
 from app.research.pipeline import PipelineConfig, ResearchPipeline, output_format
 from app.research.presets import DEEP_ENDS, PRESETS, STANDARD_ENDS, Preset, resolve
-from app.research.router import heuristic_route, parse_plan, parse_route
+from app.research.router import SubPlan, heuristic_route, parse_plan, parse_route
 from app.research.scholarly import Paper
 from app.research.writer import CitationStream, check, cite, source_numbers
 from app.search.base import ExtractedPage, SearchFilters, SearchResult
@@ -730,6 +731,49 @@ async def test_the_gate_keeps_everything_the_user_gave():
         "q", [*files, *found], keep=10, freshness_days=None, reranker=None
     )
     assert len(result.kept) == 12
+
+
+async def test_deep_reads_everything_the_user_gave():
+    # Of 25 sources it read the 16 that ranked best, and only those with a passage
+    # among the best: the user's own could be neither (B-335, ADR-034).
+    pipeline, _, _ = _pipeline(RoleModel(), None, PRESETS["deep"])
+    engine = Engine(
+        hooks=pipeline,
+        preset=PRESETS["deep"],
+        output="detailed",
+        question="How did revenue change this year?",
+        notes=NotesStore(),
+        search=None,
+        reranker=None,
+        slots=1,
+        local_model=True,
+        cancel=CancelToken(),
+    )
+    plan = [SubPlan(question=f"topic{n} revenue") for n in range(6)]
+    pages = [
+        Candidate(
+            f"https://site{n}.org/p",
+            f"P{n}",
+            f"The topic{n % 6} revenue of company number {n} grew by {n} percent.",
+            score=0.9,
+        )
+        for n in range(24)
+    ]
+    mine = [
+        Candidate(
+            "attachment:f1",
+            "report.pdf",
+            "Our own revenue fell by a third over the year, against the plan. "
+            + "Nothing else in this long file has to do with it at all. " * 40,
+            origin="user",
+            score=0.1,
+        )
+    ]
+
+    ledger = await engine._read(plan, [*mine, *pages])
+
+    assert "attachment:f1" in {item.url for item in ledger}
+    assert len({item.url for item in ledger}) == 16
 
 
 def test_the_router_reads_the_model_or_falls_back_to_heuristics():

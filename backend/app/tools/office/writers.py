@@ -30,11 +30,13 @@ if TYPE_CHECKING:
     from docx.text.paragraph import Paragraph
 
 #: Formula functions that reach outside the workbook, DDE's ``cmd|'...'``, and a cell of
-#: another workbook: ``[a.xlsx]S!A1``, or in quotes with its folder in front.
+#: another workbook: ``[a.xlsx]S!A1``, or in quotes with its folder in front. In there
+#: a quote is written twice.
 _OUTSIDE = re.compile(
     r"\b(WEBSERVICE|FILTERXML|HYPERLINK|RTD|DDE|DDEAUTO|CALL|REGISTER|EXEC|"
     r"IMPORTXML|IMPORTDATA|IMPORTHTML|IMPORTRANGE|IMAGE)\s*\(|\|"
-    r"|\[[^\]]+\][\w .()-]*'?!|'[^']*[\\/][^']*'!",
+    r"|\[[^\]]+\][\w .()-]*'?!"
+    r"|'(?:[^']|''){0,400}[\\/\[](?:[^']|''){0,400}'!",
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r"[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")

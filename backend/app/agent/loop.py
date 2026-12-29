@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -87,6 +88,11 @@ from .tokens import TokenCounter
 
 #: Resolves attachment references in a request's messages to inline bytes.
 ContentResolver = Callable[[list[ChatMessage]], Awaitable[list[ChatMessage]]]
+
+
+#: Code and bold in a title a model wrote although it was asked for plain text.
+#: Bold first: it often stands around code.
+_TITLE_MARKS = (re.compile(r"\*\*(\S(?:.*?\S)?)\*\*"), re.compile(r"`([^`]+)`"))
 
 
 class AgentLoop:
@@ -726,6 +732,8 @@ class AgentLoop:
             return None
         title = (content_text(result.message.content) or "".join(text)).strip()
         title = title.splitlines()[0] if title else ""
+        for mark in _TITLE_MARKS:
+            title = mark.sub(r"\1", title)
         title = title.strip(" \"'`*#.").strip()
         return title[:80] or None
 

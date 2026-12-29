@@ -2,6 +2,7 @@ import { act, fireEvent, render as renderBare, screen, waitFor } from "@testing-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { ArtifactRecord, ResearchDocument, ResearchSource } from "../api/types";
+import { useApp } from "../store/app";
 import { flushDrafts, reloadDrafts } from "../store/unsavedDrafts";
 import { useSession } from "../store/session";
 import { ConfirmProvider } from "./ConfirmDialog";
@@ -139,6 +140,19 @@ describe("ResearchWorkspace", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Saved.");
     flushDrafts();
     expect(Object.keys(localStorage)).not.toContain("flow:unsaved:report:session-1:report-1");
+  });
+
+  it("keeps an unsaved edit when the chat's card opens the same report (B-336)", async () => {
+    // It asked whether to discard the edit, for "the other report" to open.
+    render(<ResearchWorkspace view="report" sessionId="session-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Edit research report Markdown"), {
+      target: { value: "My wording" },
+    });
+    act(() => useApp.getState().openReport("report-1"));
+    await waitFor(() => expect(useApp.getState().reportId).toBeNull());
+    expect(screen.queryByText("Discard unsaved report changes?")).toBeNull();
+    expect(screen.getByLabelText("Edit research report Markdown")).toHaveValue("My wording");
   });
 
   it("says why a save was refused, and lets it be sent again", () => {

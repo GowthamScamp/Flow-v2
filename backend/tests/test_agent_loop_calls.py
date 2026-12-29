@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 
+import pytest
+
 from app.agent.events import ToolCall
 from app.agent.loop import AgentLoop
 from app.llm.base import CompletionRequest, StreamEvent
@@ -43,6 +45,22 @@ async def test_a_title_request_leaves_room_for_a_model_that_thinks_first() -> No
 
     assert title == "Greeting the user"
     assert model.requests[0].max_tokens == 1_024
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("**Fix** the cart total", "Fix the cart total"),
+        ("Fix `Cart.total()` for two mugs", "Fix Cart.total() for two mugs"),
+        ("## **Fix `total()`** today.", "Fix total() today"),
+        ("Why __init__ takes **kwargs", "Why __init__ takes **kwargs"),
+    ],
+)
+async def test_a_title_is_plain_text(written: str, shown: str) -> None:
+    # The list and the top bar show a title as it is, marks and all.
+    loop = AgentLoop(_Recording([MockTurn(text=written)]), ToolRegistry(), "")
+
+    assert await loop.suggest_title("The total is wrong", "Fixed.") == shown
 
 
 # -- what a failed tool call tells the model (B-076) ----------------------------

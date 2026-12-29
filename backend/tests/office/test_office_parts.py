@@ -100,6 +100,8 @@ def test_empty_content_and_formulas_that_reach_out_are_refused() -> None:
         "='My sheet'!B2",
         "=SUM(Table1[Net])+Sheet2!A1",
         '=IF(A1>0,"see [1] a/b!","")',
+        "='It''s'!B2",
+        "=A1/'My sheet'!B2*'Other'!C1",
     ):
         assert _cell(inside) == inside
     for formula in (
@@ -112,6 +114,9 @@ def test_empty_content_and_formulas_that_reach_out_are_refused() -> None:
         "='https://evil.test/x/[a.xlsx]S'!A1",
         "=[a.xlsx]S!A1",
         "='C:\\x\\a.xlsx'!Total",
+        # A sheet's name may hold a quote, or a sign (B-334).
+        "='\\\\host\\share\\[a.xlsx]It''s'!A1",
+        "='[a.xlsx]S&T'!A1",
     ):
         with pytest.raises(ContentError, match="outside the workbook"):
             _cell(formula)
