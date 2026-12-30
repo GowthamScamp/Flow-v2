@@ -42,6 +42,15 @@ const SEVERITIES = new Set(["moderate", "high", "critical"]);
  * GHSA-ph3c-p786-j4rp, but brings four new ones (19 advisories at 7.5.21, 22 at
  * 7.5.24, checked 2026-12-14), so 7.5.21 stays. Drop this when electron-builder
  * moves to 8.
+ *
+ * Seven more came out on 2026-12-29 (AUDIT B-340, the IDs in TAR_DECEMBER), all
+ * moderate and fixed only in 8.0.0 to 8.1.4; electron-builder 26.18.1 still
+ * wants 7. With five of them a crafted archive shows other files to node-tar
+ * than to GNU tar or Python; with two a crafted path uses up the CPU, on
+ * extracting or on writing an archive. Neither reaches Flow: each archive that
+ * electron-builder downloads for Flow's targets has its SHA-256 written in
+ * electron-builder, and none of the targets writes a tar with it (checked
+ * 2026-12-30).
  */
 const TAR_BEFORE_8 = [
   "GHSA-343g-5v7x-x325",
@@ -64,11 +73,21 @@ const TAR_BEFORE_8 = [
   "GHSA-wpwg-r92p-fjjh",
   "GHSA-xm6h-2993-3ch9",
 ];
+const TAR_DECEMBER = [
+  "GHSA-5mp5-f8vr-fwgg",
+  "GHSA-5vw7-xqq4-x9hg",
+  "GHSA-8282-h5g3-523j",
+  "GHSA-844h-fxvq-x544",
+  "GHSA-fv35-hr65-fh5c",
+  "GHSA-p4w4-63wp-74wq",
+  "GHSA-qm2x-gh7j-rqqf",
+];
 const ACCEPTED = new Set([
   "GHSA-g3hv-75wg-m249",
   "GHSA-c859-jr93-m5j4",
   "GHSA-c6wh-w8c3-cv3g",
   ...TAR_BEFORE_8,
+  ...TAR_DECEMBER,
 ]);
 
 /** The advisories `npm audit` reports for one package, by ID. */

@@ -25,7 +25,7 @@ ADR-062 to ADR-087 and the [threat model](docs/v3/THREAT_MODEL.md).
   sheet is called.
 - **For contributors:** templates for issues and pull requests, a monthly update of the pinned GitHub actions, and
   `E2E_BROWSER_CHANNEL=chrome` to run the browser tests in an installed browser. What was found is in the
-  [AUDIT](AUDIT.md) as B-332 to B-338.
+  [AUDIT](AUDIT.md) as B-332 to B-338, and what the first checks on GitHub found as B-339 and B-340.
 
 ### Final check (2026-12-27)
 
