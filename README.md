@@ -47,8 +47,8 @@ newer in 22.x, or 24 and newer, and [Git](https://git-scm.com/). Everything else
 **Windows** (PowerShell):
 
 ```powershell
-git clone https://github.com/GowthamScamp/Flow.git
-cd Flow
+git clone https://github.com/GowthamScamp/Flow-v2.git
+cd Flow-v2
 ./scripts/setup.ps1
 npm --prefix desktop start
 ```
@@ -59,8 +59,8 @@ If Windows does not let scripts run, use
 **Linux:**
 
 ```bash
-git clone https://github.com/GowthamScamp/Flow.git
-cd Flow
+git clone https://github.com/GowthamScamp/Flow-v2.git
+cd Flow-v2
 bash scripts/setup.sh
 npm --prefix desktop start
 ```

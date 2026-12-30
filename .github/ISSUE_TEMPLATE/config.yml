@@ -3,5 +3,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security problem
-    url: https://github.com/GowthamScamp/Flow/security/advisories/new
+    url: https://github.com/GowthamScamp/Flow-v2/security/advisories/new
     about: Report it privately. SECURITY.md says what counts and what to send.

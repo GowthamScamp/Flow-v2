@@ -7,7 +7,7 @@ body:
       value: >-
         A way around Flow's limits (something that should have asked and did not, a key that leaks)
         is a security problem: please report it
-        [privately](https://github.com/GowthamScamp/Flow/security/advisories/new), not here.
+        [privately](https://github.com/GowthamScamp/Flow-v2/security/advisories/new), not here.
         Leave keys, passwords and private files out of what you paste.
   - type: textarea
     id: what

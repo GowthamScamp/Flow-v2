@@ -6,7 +6,7 @@ it can be fixed before it is public.
 
 ## Report a problem
 
-1. Open [Report a vulnerability](https://github.com/GowthamScamp/Flow/security/advisories/new) on GitHub (the
+1. Open [Report a vulnerability](https://github.com/GowthamScamp/Flow-v2/security/advisories/new) on GitHub (the
    **Security** tab of the repository). Only the maintainer sees what you write there.
 2. Say which version you used (Settings → About & license), what you did, what happened and what you expected.
    The shortest steps that show the problem help most.
